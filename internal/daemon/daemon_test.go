@@ -1,0 +1,108 @@
+package daemon_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"herd/internal/api"
+	"herd/internal/clock"
+	"herd/internal/daemon"
+)
+
+// shortHome is a $HERD_HOME short enough for the Unix socket path limit.
+func shortHome(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dir) > 80 {
+		_ = os.Remove(dir)
+		if dir, err = os.MkdirTemp("/tmp", "hd"); err != nil {
+			t.Skip("no short temp dir:", err)
+		}
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func waitUp(t *testing.T, c *api.Client) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		if _, err := c.Health(t.Context()); err == nil {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("daemon never came up")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func TestDaemonServesTheHomeAndStopsCleanly(t *testing.T) {
+	home := shortHome(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- daemon.Run(ctx, daemon.Options{Home: home, Clock: clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)), Version: "t"})
+	}()
+
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	it, err := c.Add(t.Context(), api.AddRequest{Title: "from the daemon"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "items", "from-the-daemon--"+it.ShortID+".md")); err != nil {
+		t.Fatal("item file missing:", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "state", "index.db")); err != nil {
+		t.Fatal("index missing:", err)
+	}
+
+	if _, err := c.Events(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("daemon didn't stop promptly with an event stream open")
+	}
+	if _, err := os.Stat(daemon.SocketPath(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+}
+
+func TestBadConfigStopsTheDaemonWithAClearError(t *testing.T) {
+	home := shortHome(t)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("nonsense_key: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := daemon.Run(t.Context(), daemon.Options{Home: home, Clock: clock.NewFake(time.Time{})})
+	if err == nil {
+		t.Fatal("bad config accepted")
+	}
+}
+
+func TestSecondDaemonRefusesToStart(t *testing.T) {
+	home := shortHome(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clock.NewFake(time.Time{})}) }()
+	waitUp(t, api.Dial(daemon.SocketPath(home)))
+
+	err := daemon.Run(t.Context(), daemon.Options{Home: home, Clock: clock.NewFake(time.Time{})})
+	if !errors.Is(err, api.ErrAlreadyRunning) {
+		t.Fatalf("got %v", err)
+	}
+}
