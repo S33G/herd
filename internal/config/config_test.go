@@ -1,0 +1,95 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"herd/internal/config"
+)
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMissingFileGivesDefaultsWithEverythingOff(t *testing.T) {
+	cfg, err := config.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Duration(cfg.Board.DoingTimeout) != 72*time.Hour {
+		t.Errorf("doing timeout = %v", cfg.Board.DoingTimeout)
+	}
+	if cfg.Modules != (config.Modules{}) {
+		t.Errorf("a module is on by default: %+v", cfg.Modules)
+	}
+	if cfg.Web.Enabled || cfg.Metrics.Enabled || cfg.Mesh.Enabled {
+		t.Error("nothing may listen on the network by default")
+	}
+}
+
+func TestLoadReadsFriendlyDurationsAndSpaces(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), `
+board:
+  doing_timeout: 2d
+spaces:
+  work: [/src/work]
+modules:
+  auto_record: true
+`)
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Duration(cfg.Board.DoingTimeout) != 48*time.Hour {
+		t.Errorf("doing timeout = %v", cfg.Board.DoingTimeout)
+	}
+	if !cfg.Modules.AutoRecord {
+		t.Error("auto_record not read")
+	}
+	if got := cfg.SpacesFor("/src/work/gantry"); len(got) != 1 || got[0] != "work" {
+		t.Errorf("SpacesFor = %v", got)
+	}
+	if got := cfg.SpacesFor("/src/workshop"); len(got) != 0 {
+		t.Errorf("a sibling folder with a shared prefix matched: %v", got)
+	}
+}
+
+func TestLoadRejectsTypos(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), "board:\n  doing_timout: 2d\n")
+	if _, err := config.Load(home); err == nil {
+		t.Fatal("a misspelt field was accepted")
+	}
+}
+
+func TestRepoConfigOverridesTimeout(t *testing.T) {
+	repo := t.TempDir()
+	write(t, filepath.Join(repo, ".herd", "config.yaml"), "doing_timeout: 1d\nspaces: [personal]\n")
+	r, err := config.LoadRepo(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if got := cfg.DoingTimeoutFor(r); got != 24*time.Hour {
+		t.Errorf("timeout = %v, want 24h", got)
+	}
+	if got := cfg.DoingTimeoutFor(config.Repo{}); got != 72*time.Hour {
+		t.Errorf("default timeout = %v, want 72h", got)
+	}
+}
+
+func TestHomeHonoursEnv(t *testing.T) {
+	t.Setenv("HERD_HOME", "/tmp/herd-test-home")
+	if h, _ := config.Home(); h != "/tmp/herd-test-home" {
+		t.Fatalf("Home() = %q", h)
+	}
+}

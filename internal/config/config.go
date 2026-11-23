@@ -1,0 +1,286 @@
+// Package config loads Herd's machine config (~/.herd/config.yaml) and
+// per-repo config (.herd/config.yaml), with repo values overriding the
+// machine's for that repo.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"herd/internal/contract"
+	"herd/internal/item"
+)
+
+// Config is the machine config. Every module is off by default.
+type Config struct {
+	Scan    Scan                `yaml:"scan"`
+	Board   Board               `yaml:"board"`
+	Spaces  map[string][]string `yaml:"spaces"` // space name -> folders auto-tagged to it
+	Nudges  Nudges              `yaml:"nudges"`
+	Modules Modules             `yaml:"modules"`
+	LLM     LLM                 `yaml:"llm"`
+	Git     Git                 `yaml:"git"`
+	Web     Listen              `yaml:"web"`
+	Metrics Listen              `yaml:"metrics"`
+	Mesh    Mesh                `yaml:"mesh"`
+	Plugins Plugins             `yaml:"plugins"`
+	Sources Sources             `yaml:"sources"`
+	Handoff Handoff             `yaml:"handoff"`
+}
+
+// Scan configures repo discovery.
+type Scan struct {
+	Paths    []string      `yaml:"paths"`
+	Ignore   []string      `yaml:"ignore"`
+	Depth    int           `yaml:"depth"`
+	Interval item.Duration `yaml:"interval"`
+}
+
+// Board configures the Kanban board.
+type Board struct {
+	DoingTimeout   item.Duration   `yaml:"doing_timeout"`
+	ColdNudgeAfter item.Duration   `yaml:"cold_nudge_after"`
+	Activity       map[string]bool `yaml:"activity"` // commits, pushes, saves, edits, sessions
+}
+
+// ActivityOn reports whether an activity source counts. Unlisted ones do.
+func (b Board) ActivityOn(name string) bool {
+	on, ok := b.Activity[name]
+	return !ok || on
+}
+
+// Nudges configures nudges and the daily digest.
+type Nudges struct {
+	DigestTime      string            `yaml:"digest_time"`       // "09:00"; empty means no digest
+	QuietHours      string            `yaml:"quiet_hours"`       // "18:00-08:30"
+	SpaceQuietHours map[string]string `yaml:"space_quiet_hours"` // space -> "18:00-08:30" or "weekends"
+}
+
+// Modules switches optional modules on. All default to off.
+type Modules struct {
+	AutoRecord     bool `yaml:"auto_record"`
+	Discovery      bool `yaml:"discovery"`
+	FileSave       bool `yaml:"file_save"`
+	LooseEnds      bool `yaml:"worktrees_and_stashes"`
+	Timebox        bool `yaml:"timebox"`
+	QuickCapture   bool `yaml:"quick_capture"`
+	SessionResume  bool `yaml:"session_resume"`
+	Churn          bool `yaml:"churn"`
+	TokenSpend     bool `yaml:"token_spend"`
+	LocalLLM       bool `yaml:"local_llm"`
+	Handoff        bool `yaml:"handoff"`
+	MCP            bool `yaml:"mcp"`
+	Divergence     bool `yaml:"divergence"`
+	DuplicateRepos bool `yaml:"duplicate_repos"`
+}
+
+// LLM points at an optional local model runtime (Ollama or any
+// OpenAI-compatible server). Used only for nicer titles.
+type LLM struct {
+	URL   string `yaml:"url"`
+	Model string `yaml:"model"`
+}
+
+// Git configures how Herd reads repos.
+type Git struct {
+	Fetch bool `yaml:"fetch"` // opt-in background fetch; off by default
+}
+
+// Listen is an optional network listener. Off unless enabled.
+type Listen struct {
+	Enabled bool   `yaml:"enabled"`
+	Addr    string `yaml:"addr"`
+}
+
+// Mesh configures sync between your own machines.
+type Mesh struct {
+	Enabled   bool            `yaml:"enabled"`
+	Name      string          `yaml:"name"`      // this machine's name
+	Listen    string          `yaml:"listen"`    // e.g. 100.64.0.2:7071 on a tailnet
+	Transport string          `yaml:"transport"` // mtls (default) or plain (only over WireGuard or Tailscale)
+	Peers     []contract.Peer `yaml:"peers"`
+	Interval  item.Duration   `yaml:"interval"`
+}
+
+// Plugins lists enabled plugins and the checksum each was enabled with.
+type Plugins struct {
+	Dir     string            `yaml:"dir"`
+	Enabled map[string]string `yaml:"enabled"` // name -> sha256 of the binary
+}
+
+// Sources configures optional context sources.
+type Sources struct {
+	GitLab     HostSource `yaml:"gitlab"`
+	GitHub     HostSource `yaml:"github"`
+	ClaudeCode ToolSource `yaml:"claude_code"`
+	Codex      ToolSource `yaml:"codex"`
+	Cursor     ToolSource `yaml:"cursor"`
+}
+
+// HostSource is a Git host API. The token is read from an environment
+// variable, never stored in config.
+type HostSource struct {
+	Enabled  bool          `yaml:"enabled"`
+	URL      string        `yaml:"url"`
+	TokenEnv string        `yaml:"token_env"`
+	Interval item.Duration `yaml:"interval"`
+}
+
+// ToolSource is an AI tool connector.
+type ToolSource struct {
+	Enabled bool   `yaml:"enabled"`
+	Dir     string `yaml:"dir"` // where the tool keeps its local data; default per tool
+}
+
+// Handoff configures Send to tool targets.
+type Handoff struct {
+	Dir string `yaml:"dir"` // default folder for the file target
+}
+
+// Default returns the config used when no file exists.
+func Default() Config {
+	return Config{
+		Scan:    Scan{Ignore: []string{"node_modules", "vendor", "build", "dist", "target", ".venv"}, Depth: 4, Interval: item.Duration(10 * time.Minute)},
+		Board:   Board{DoingTimeout: item.Duration(72 * time.Hour), ColdNudgeAfter: item.Duration(14 * 24 * time.Hour)},
+		Web:     Listen{Addr: "127.0.0.1:7070"},
+		Metrics: Listen{Addr: "127.0.0.1:9477"},
+		Mesh:    Mesh{Transport: "mtls", Interval: item.Duration(30 * time.Second)},
+	}
+}
+
+// Home returns Herd's home folder: $HERD_HOME, or ~/.herd.
+func Home() (string, error) {
+	if h := os.Getenv("HERD_HOME"); h != "" {
+		return h, nil
+	}
+	u, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find home folder: %w", err)
+	}
+	return filepath.Join(u, ".herd"), nil
+}
+
+// Load reads the machine config from home/config.yaml. A missing file
+// gives the defaults. Unknown fields are an error, to catch typos.
+func Load(home string) (Config, error) {
+	cfg := Default()
+	data, err := os.ReadFile(filepath.Join(home, "config.yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return cfg.expand(), nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	if err := decodeStrict(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("%s: %w", filepath.Join(home, "config.yaml"), err)
+	}
+	if cfg.Plugins.Dir == "" {
+		cfg.Plugins.Dir = filepath.Join(home, "plugins")
+	}
+	return cfg.expand(), nil
+}
+
+func decodeStrict(data []byte, v any) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	return dec.Decode(v)
+}
+
+func (c Config) expand() Config {
+	for i, p := range c.Scan.Paths {
+		c.Scan.Paths[i] = ExpandHome(p)
+	}
+	for k, dirs := range c.Spaces {
+		for i, d := range dirs {
+			c.Spaces[k][i] = ExpandHome(d)
+		}
+	}
+	c.Plugins.Dir = ExpandHome(c.Plugins.Dir)
+	c.Handoff.Dir = ExpandHome(c.Handoff.Dir)
+	return c
+}
+
+// ExpandHome replaces a leading ~ with the user's home folder.
+func ExpandHome(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	u, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(u, strings.TrimPrefix(p, "~"))
+}
+
+// SpacesFor returns the spaces whose folders contain path.
+func (c Config) SpacesFor(path string) []string {
+	var out []string
+	for name, dirs := range c.Spaces {
+		for _, d := range dirs {
+			if within(path, d) {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	sortStrings(out)
+	return out
+}
+
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func sortStrings(xs []string) {
+	for i := 1; i < len(xs); i++ {
+		for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
+			xs[j], xs[j-1] = xs[j-1], xs[j]
+		}
+	}
+}
+
+// Repo is a repo's .herd/config.yaml. Fields left out inherit the machine
+// config.
+type Repo struct {
+	DoingTimeout *item.Duration  `yaml:"doing_timeout"`
+	Spaces       []string        `yaml:"spaces"`
+	Ignore       []string        `yaml:"ignore"`
+	Modules      map[string]bool `yaml:"modules"`
+}
+
+// LoadRepo reads repoRoot/.herd/config.yaml. A missing file is not an error.
+func LoadRepo(repoRoot string) (Repo, error) {
+	var r Repo
+	path := filepath.Join(repoRoot, ".herd", "config.yaml")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return r, nil
+	}
+	if err != nil {
+		return r, err
+	}
+	if err := decodeStrict(data, &r); err != nil {
+		return r, fmt.Errorf("%s: %w", path, err)
+	}
+	return r, nil
+}
+
+// DoingTimeoutFor returns the repo's timeout override, or the machine default.
+func (c Config) DoingTimeoutFor(r Repo) time.Duration {
+	if r.DoingTimeout != nil && *r.DoingTimeout > 0 {
+		return time.Duration(*r.DoingTimeout)
+	}
+	return time.Duration(c.Board.DoingTimeout)
+}
