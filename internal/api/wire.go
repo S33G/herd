@@ -1,0 +1,96 @@
+package api
+
+import (
+	"time"
+
+	"herd/internal/item"
+)
+
+// Item is an item as the API sends it. Clients read items in this shape
+// and change them through requests, never by sending a whole item back,
+// so fields the API doesn't know about are never lost.
+type Item struct {
+	ID           string            `json:"id"`
+	ShortID      string            `json:"short_id"`
+	Type         string            `json:"type"`
+	Title        string            `json:"title"`
+	State        string            `json:"state,omitempty"`
+	Column       string            `json:"column,omitempty"`
+	Spaces       []string          `json:"spaces,omitempty"`
+	Parent       string            `json:"parent,omitempty"`
+	Links        map[string]string `json:"links,omitempty"`
+	Origin       string            `json:"origin,omitempty"`
+	Author       string            `json:"author,omitempty"`
+	Created      time.Time         `json:"created"`
+	Updated      time.Time         `json:"updated"`
+	Breadcrumb   string            `json:"breadcrumb,omitempty"`
+	DoingTimeout string            `json:"doing_timeout,omitempty"`
+	Timebox      string            `json:"timebox,omitempty"`
+	ParkUntil    string            `json:"park_until,omitempty"`
+	DropReason   string            `json:"drop_reason,omitempty"`
+	Tags         []string          `json:"tags,omitempty"`
+	Private      bool              `json:"private,omitempty"`
+	Plan         bool              `json:"plan,omitempty"`
+	Pinned       bool              `json:"pinned,omitempty"`
+	Body         string            `json:"body,omitempty"`
+}
+
+// FromItem converts a stored item to its API shape.
+func FromItem(it item.Item) Item {
+	out := Item{
+		ID: it.ID.String(), ShortID: it.ShortID(), Type: string(it.Type), Title: it.Title,
+		State: string(it.State), Spaces: it.Spaces, Parent: it.Parent, Links: it.Links,
+		Origin: string(it.Origin), Author: it.Author, Created: it.Created, Updated: it.Updated,
+		Breadcrumb: it.Breadcrumb, DropReason: it.DropReason, Tags: it.Tags, Private: it.Private,
+		Plan: it.IsPlan(), Pinned: it.Pinned, Body: it.Body,
+	}
+	if it.State != "" {
+		out.Column = string(it.State.Column())
+	}
+	if it.DoingTimeout != 0 {
+		out.DoingTimeout = it.DoingTimeout.String()
+	}
+	if it.Timebox != 0 {
+		out.Timebox = it.Timebox.String()
+	}
+	if !it.ParkUntil.IsZero() {
+		out.ParkUntil = it.ParkUntil.Format(time.DateOnly)
+	}
+	return out
+}
+
+// AddRequest creates a task or note.
+type AddRequest struct {
+	Type   string            `json:"type,omitempty"`
+	Title  string            `json:"title"`
+	Body   string            `json:"body,omitempty"`
+	Spaces []string          `json:"spaces,omitempty"`
+	Tags   []string          `json:"tags,omitempty"`
+	Parent string            `json:"parent,omitempty"`
+	Links  map[string]string `json:"links,omitempty"`
+}
+
+// MoveRequest changes a task's state.
+type MoveRequest struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Health is the daemon's answer to "are you there?".
+type Health struct {
+	Version string    `json:"version"`
+	Started time.Time `json:"started"`
+	Items   int       `json:"items"`
+}
+
+// Error is the body of every failed request.
+type Error struct {
+	Error string `json:"error"`
+}
+
+// Event is one change on the live feed.
+type Event struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Item *Item  `json:"item,omitempty"`
+}

@@ -1,0 +1,203 @@
+package api
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// ErrNotRunning means no daemon answered on the socket.
+var ErrNotRunning = errors.New("the herd daemon isn't running (start it with `herd daemon`)")
+
+// StatusError is a request the daemon refused.
+type StatusError struct {
+	Code    int
+	Message string
+}
+
+func (e *StatusError) Error() string { return e.Message }
+
+// Client talks to a running daemon.
+type Client struct {
+	base string
+	http *http.Client
+}
+
+// Dial returns a client for the daemon listening on socket.
+func Dial(socket string) *Client {
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}
+	return &Client{base: "http://herd", http: &http.Client{Transport: tr}}
+}
+
+// NewClient returns a client for an API at base, using hc. Tests and the
+// web UI's proxy use it.
+func NewClient(base string, hc *http.Client) *Client {
+	return &Client{base: strings.TrimSuffix(base, "/"), http: hc}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if err != nil {
+		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return ErrNotRunning
+		}
+		return err
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only
+	if resp.StatusCode >= 300 {
+		var e Error
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		if e.Error == "" {
+			e.Error = resp.Status
+		}
+		return &StatusError{Code: resp.StatusCode, Message: e.Error}
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Health checks the daemon is up.
+func (c *Client) Health(ctx context.Context) (Health, error) {
+	var h Health
+	return h, c.do(ctx, http.MethodGet, "/v1/health", nil, &h)
+}
+
+// Add creates an item.
+func (c *Client) Add(ctx context.Context, r AddRequest) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/items", r, &it)
+}
+
+// Get fetches an item by full or short id.
+func (c *Client) Get(ctx context.Context, ref string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodGet, "/v1/items/"+url.PathEscape(ref), nil, &it)
+}
+
+// ListOptions narrows List.
+type ListOptions struct {
+	Type   string
+	States []string
+	Space  string
+}
+
+// List returns items, oldest first.
+func (c *Client) List(ctx context.Context, o ListOptions) ([]Item, error) {
+	v := url.Values{}
+	set(v, "type", o.Type)
+	set(v, "state", strings.Join(o.States, ","))
+	set(v, "space", o.Space)
+	var items []Item
+	return items, c.do(ctx, http.MethodGet, "/v1/items?"+v.Encode(), nil, &items)
+}
+
+// SearchOptions is a search.
+type SearchOptions struct {
+	Text   string
+	Type   string
+	States []string
+	Space  string
+	Repo   string
+	Limit  int
+}
+
+// Search returns matching items, best first.
+func (c *Client) Search(ctx context.Context, o SearchOptions) ([]Item, error) {
+	v := url.Values{}
+	set(v, "q", o.Text)
+	set(v, "type", o.Type)
+	set(v, "state", strings.Join(o.States, ","))
+	set(v, "space", o.Space)
+	set(v, "repo", o.Repo)
+	if o.Limit > 0 {
+		v.Set("limit", fmt.Sprint(o.Limit))
+	}
+	var items []Item
+	return items, c.do(ctx, http.MethodGet, "/v1/search?"+v.Encode(), nil, &items)
+}
+
+// Move changes a task's state.
+func (c *Client) Move(ctx context.Context, ref, state, reason string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/move", MoveRequest{State: state, Reason: reason}, &it)
+}
+
+// Rescan asks the daemon to re-read item files edited outside Herd.
+func (c *Client) Rescan(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/v1/rescan", nil, nil)
+}
+
+// Events streams changes until ctx ends or the daemon goes away.
+func (c *Client) Events(ctx context.Context) (<-chan Event, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/events", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req) //nolint:bodyclose // closed by the reading goroutine below
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, &StatusError{Code: resp.StatusCode, Message: resp.Status}
+	}
+	ch := make(chan Event)
+	go func() {
+		defer close(ch)
+		defer resp.Body.Close() //nolint:errcheck // stream ends
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			data, ok := strings.CutPrefix(sc.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var ev Event
+			if json.Unmarshal([]byte(data), &ev) != nil {
+				continue
+			}
+			select {
+			case ch <- ev:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return ch, nil
+}
+
+func set(v url.Values, k, val string) {
+	if val != "" {
+		v.Set(k, val)
+	}
+}

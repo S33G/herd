@@ -1,0 +1,239 @@
+// Package api is the daemon's local API: JSON over HTTP on a Unix socket
+// in $HERD_HOME, with a live feed of changes as server-sent events. The
+// CLI, TUI and web UI are all clients of it. Nothing here listens on the
+// network.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"herd/internal/clock"
+	"herd/internal/contract"
+	"herd/internal/core"
+	"herd/internal/index"
+	"herd/internal/item"
+	"herd/internal/lifecycle"
+)
+
+// Server serves the API for one Core.
+type Server struct {
+	core    *core.Core
+	version string
+	started time.Time
+	mux     *http.ServeMux
+}
+
+// NewServer returns the API handler.
+func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
+	s := &Server{core: c, version: version, started: clk.Now().UTC(), mux: http.NewServeMux()}
+	s.mux.HandleFunc("GET /v1/health", s.health)
+	s.mux.HandleFunc("GET /v1/items", s.list)
+	s.mux.HandleFunc("POST /v1/items", s.add)
+	s.mux.HandleFunc("GET /v1/items/{ref}", s.get)
+	s.mux.HandleFunc("POST /v1/items/{ref}/move", s.move)
+	s.mux.HandleFunc("GET /v1/search", s.search)
+	s.mux.HandleFunc("POST /v1/rescan", s.rescan)
+	s.mux.HandleFunc("GET /v1/events", s.events)
+	return s
+}
+
+// ServeHTTP implements http.Handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	all, err := s.core.List(r.Context(), contract.Filter{})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, Health{Version: s.version, Started: s.started, Items: len(all)})
+}
+
+func parseStates(raw string) ([]lifecycle.State, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var out []lifecycle.State
+	for _, p := range strings.Split(raw, ",") {
+		st, err := lifecycle.ParseState(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+func (s *Server) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	states, err := parseStates(q.Get("state"))
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	items, err := s.core.List(r.Context(), contract.Filter{Type: item.Type(q.Get("type")), States: states, Space: q.Get("space")})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, many(items))
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	states, err := parseStates(q.Get("state"))
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	limit := 0
+	if l := q.Get("limit"); l != "" {
+		if limit, err = strconv.Atoi(l); err != nil || limit < 0 {
+			badRequest(w, fmt.Errorf("bad limit %q", l))
+			return
+		}
+	}
+	items, err := s.core.Search(r.Context(), index.Query{
+		Text: q.Get("q"), Type: item.Type(q.Get("type")), States: states,
+		Space: q.Get("space"), Repo: q.Get("repo"), Limit: limit,
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, many(items))
+}
+
+func (s *Server) add(w http.ResponseWriter, r *http.Request) {
+	var req AddRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	switch item.Type(req.Type) {
+	case "", item.Task, item.Note:
+	default:
+		badRequest(w, fmt.Errorf("unknown type %q", req.Type))
+		return
+	}
+	it, err := s.core.Add(r.Context(), core.AddRequest{
+		Type: item.Type(req.Type), Title: req.Title, Body: req.Body, Spaces: req.Spaces,
+		Tags: req.Tags, Parent: req.Parent, Links: req.Links,
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusCreated, FromItem(it))
+}
+
+func (s *Server) get(w http.ResponseWriter, r *http.Request) {
+	it, err := s.core.Get(r.Context(), r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) move(w http.ResponseWriter, r *http.Request) {
+	var req MoveRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	st, err := lifecycle.ParseState(req.State)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	it, err := s.core.Move(r.Context(), r.PathValue("ref"), st, req.Reason)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) rescan(w http.ResponseWriter, r *http.Request) {
+	if err := s.core.Rescan(r.Context()); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, errors.New("streaming unsupported"))
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	ch := s.core.Subscribe(ctx)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, ": herd\n\n")
+	flusher.Flush()
+	for ev := range ch {
+		out := Event{Kind: string(ev.Kind), ID: ev.ID.String()}
+		if ev.Kind == core.ItemChanged {
+			it := FromItem(ev.Item)
+			out.Item = &it
+		}
+		data, _ := json.Marshal(out)
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", out.Kind, data); err != nil {
+			return
+		}
+		flusher.Flush()
+	}
+}
+
+func many(items []item.Item) []Item {
+	out := make([]Item, len(items))
+	for i, it := range items {
+		out[i] = FromItem(it)
+	}
+	return out
+}
+
+const maxBody = 1 << 20
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		badRequest(w, fmt.Errorf("bad request body: %w", err))
+		return false
+	}
+	return true
+}
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func badRequest(w http.ResponseWriter, err error) {
+	reply(w, http.StatusBadRequest, Error{Error: err.Error()})
+}
+
+func fail(w http.ResponseWriter, err error) {
+	code := http.StatusUnprocessableEntity
+	var amb *core.AmbiguousError
+	switch {
+	case errors.Is(err, contract.ErrNotFound):
+		code = http.StatusNotFound
+	case errors.As(err, &amb):
+		code = http.StatusConflict
+	}
+	reply(w, code, Error{Error: err.Error()})
+}
