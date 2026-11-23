@@ -1,0 +1,146 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"herd/internal/api"
+	"herd/internal/clock"
+	"herd/internal/daemon"
+)
+
+func shortHome(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dir) > 80 {
+		_ = os.Remove(dir)
+		if dir, err = os.MkdirTemp("/tmp", "hc"); err != nil {
+			t.Skip("no short temp dir:", err)
+		}
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// withDaemon starts a daemon on a fresh home and returns the home.
+func withDaemon(t *testing.T) string {
+	t.Helper()
+	home := shortHome(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clock.NewFake(time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)), Version: "t"})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	c := api.Dial(daemon.SocketPath(home))
+	deadline := time.After(5 * time.Second)
+	for {
+		if _, err := c.Health(t.Context()); err == nil {
+			return home
+		}
+		select {
+		case <-deadline:
+			t.Fatal("daemon never came up")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func herd(t *testing.T, home string, args ...string) (string, string, int) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := run(append([]string{"--home", home}, args...), &out, &errOut)
+	return out.String(), errOut.String(), code
+}
+
+func TestStatusWithoutADaemonSaysHowToStartOne(t *testing.T) {
+	_, errOut, code := herd(t, shortHome(t), "status")
+	if code != 1 || !strings.Contains(errOut, "herd daemon") {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestAddListShowMoveDropSearch(t *testing.T) {
+	home := withDaemon(t)
+
+	out, errOut, code := herd(t, home, "add", "--space", "personal", "--tag", "spike", "Price", "tracker", "spike")
+	if code != 0 {
+		t.Fatalf("add: %d %s", code, errOut)
+	}
+	short := strings.Fields(out)[0]
+	if len(short) != 4 {
+		t.Fatalf("add printed %q, want the short id first", out)
+	}
+	if _, _, code := herd(t, home, "add", "--note", "ferry idea"); code != 0 {
+		t.Fatal("add note failed")
+	}
+
+	out, _, _ = herd(t, home, "ls")
+	if !strings.Contains(out, "Price tracker spike") || !strings.Contains(out, "captured") || strings.Contains(out, "ferry") {
+		t.Fatalf("ls (tasks by default):\n%s", out)
+	}
+	out, _, _ = herd(t, home, "ls", "--notes")
+	if !strings.Contains(out, "ferry idea") {
+		t.Fatalf("ls --notes:\n%s", out)
+	}
+
+	out, _, code = herd(t, home, "show", short)
+	if code != 0 || !strings.Contains(out, "title: Price tracker spike") || !strings.Contains(out, "spaces: personal") {
+		t.Fatalf("show:\n%s", out)
+	}
+
+	if out, errOut, code = herd(t, home, "move", short, "moving"); code != 0 || !strings.Contains(out, "moving") {
+		t.Fatalf("move: %d %s %s", code, out, errOut)
+	}
+	if _, errOut, code = herd(t, home, "move", short, "captured"); code != 1 || !strings.Contains(errOut, "can't move") {
+		t.Fatalf("bad move: %d %s", code, errOut)
+	}
+
+	out, _, _ = herd(t, home, "search", "track")
+	if !strings.Contains(out, "Price tracker spike") {
+		t.Fatalf("search:\n%s", out)
+	}
+
+	out, _, code = herd(t, home, "status")
+	if code != 0 || !strings.Contains(out, "2 items") {
+		t.Fatalf("status: %d %s", code, out)
+	}
+}
+
+func TestDropNeedsAReason(t *testing.T) {
+	home := withDaemon(t)
+	out, _, _ := herd(t, home, "add", "maybe")
+	short := strings.Fields(out)[0]
+	if _, _, code := herd(t, home, "drop", short); code != 2 {
+		t.Fatalf("drop without reason: code %d", code)
+	}
+	if out, errOut, code := herd(t, home, "drop", short, "not", "worth", "it"); code != 0 || !strings.Contains(out, "dropped") {
+		t.Fatalf("drop: %d %s %s", code, out, errOut)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	home := shortHome(t)
+	for _, args := range [][]string{{"add"}, {"show"}, {"move", "abcd"}, {"ls", "--bogus"}, {"--home"}} {
+		var out, errOut bytes.Buffer
+		if code := run(append([]string{"--home", home}, args...), &out, &errOut); code != 2 {
+			t.Errorf("%v: code %d, stderr %q", args, code, errOut.String())
+		}
+	}
+}
+
+func TestServicePrintShowsTheUnitWithoutWritingIt(t *testing.T) {
+	home := shortHome(t)
+	out, errOut, code := herd(t, home, "service", "print")
+	if code != 0 || !strings.Contains(out, "daemon") {
+		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
+	}
+}

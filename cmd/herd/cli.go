@@ -1,0 +1,257 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+
+	"herd/internal/api"
+	"herd/internal/clock"
+	"herd/internal/daemon"
+	"herd/internal/lifecycle"
+	"herd/internal/service"
+)
+
+// multi is a repeatable string flag.
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+func flags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+func parse(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	return nil
+}
+
+func client(e env) *api.Client { return api.Dial(daemon.SocketPath(e.home)) }
+
+func cmdDaemon(e env, args []string) error {
+	fs := flags("daemon")
+	home := fs.String("home", e.home, "Herd home folder")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return daemon.Run(ctx, daemon.Options{
+		Home: *home, Clock: clock.Real{}, Version: version,
+		Logf: func(f string, a ...any) { fmt.Fprintf(e.stderr, f+"\n", a...) },
+	})
+}
+
+func cmdStatus(e env, _ []string) error {
+	h, err := client(e).Health(context.Background())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stdout, "herd %s running since %s, %d items, home %s\n",
+		h.Version, h.Started.Local().Format("2 Jan 15:04"), h.Items, e.home)
+	return nil
+}
+
+func cmdAdd(e env, args []string) error {
+	fs := flags("add")
+	note := fs.Bool("note", false, "capture a note instead of a task")
+	parent := fs.String("parent", "", "parent item, folder or file")
+	var spaces, tags multi
+	fs.Var(&spaces, "space", "space (repeatable)")
+	fs.Var(&tags, "tag", "tag (repeatable)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	title := strings.Join(fs.Args(), " ")
+	if strings.TrimSpace(title) == "" {
+		return errUsage
+	}
+	typ := "task"
+	if *note {
+		typ = "note"
+	}
+	it, err := client(e).Add(context.Background(), api.AddRequest{Type: typ, Title: title, Spaces: spaces, Tags: tags, Parent: *parent})
+	if err != nil {
+		return err
+	}
+	printRows(e.stdout, []api.Item{it})
+	return nil
+}
+
+func cmdList(e env, args []string) error {
+	fs := flags("ls")
+	notes := fs.Bool("notes", false, "list notes instead of tasks")
+	all := fs.Bool("all", false, "include done and dropped tasks")
+	space := fs.String("space", "", "only this space")
+	var states multi
+	fs.Var(&states, "state", "only this state (repeatable)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	o := api.ListOptions{Type: "task", States: states, Space: *space}
+	if *notes {
+		o.Type = "note"
+	} else if len(states) == 0 && !*all {
+		for _, s := range lifecycle.All() {
+			if s.Column() != lifecycle.DoneColumn {
+				o.States = append(o.States, string(s))
+			}
+		}
+	}
+	items, err := client(e).List(context.Background(), o)
+	if err != nil {
+		return err
+	}
+	printRows(e.stdout, items)
+	return nil
+}
+
+func cmdShow(e env, args []string) error {
+	if len(args) != 1 {
+		return errUsage
+	}
+	it, err := client(e).Get(context.Background(), args[0])
+	if err != nil {
+		return err
+	}
+	printItem(e.stdout, it)
+	return nil
+}
+
+func cmdMove(e env, args []string) error {
+	if len(args) != 2 {
+		return errUsage
+	}
+	it, err := client(e).Move(context.Background(), args[0], args[1], "")
+	if err != nil {
+		return err
+	}
+	printRows(e.stdout, []api.Item{it})
+	return nil
+}
+
+func cmdDrop(e env, args []string) error {
+	if len(args) < 2 {
+		return errUsage
+	}
+	it, err := client(e).Move(context.Background(), args[0], string(lifecycle.Dropped), strings.Join(args[1:], " "))
+	if err != nil {
+		return err
+	}
+	printRows(e.stdout, []api.Item{it})
+	return nil
+}
+
+func cmdSearch(e env, args []string) error {
+	fs := flags("search")
+	space := fs.String("space", "", "only this space")
+	var states multi
+	fs.Var(&states, "state", "only this state (repeatable)")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	text := strings.Join(fs.Args(), " ")
+	if text == "" {
+		return errUsage
+	}
+	items, err := client(e).Search(context.Background(), api.SearchOptions{Text: text, Space: *space, States: states, Limit: 50})
+	if err != nil {
+		return err
+	}
+	printRows(e.stdout, items)
+	return nil
+}
+
+func cmdRescan(e env, _ []string) error { return client(e).Rescan(context.Background()) }
+
+func cmdService(e env, args []string) error {
+	if len(args) != 1 || (args[0] != "print" && args[0] != "install") {
+		return errUsage
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	u, err := service.For(runtime.GOOS, bin, e.home, userHome)
+	if err != nil {
+		return err
+	}
+	if args[0] == "print" {
+		fmt.Fprintf(e.stdout, "# %s\n%s", u.Path, u.Content)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(u.Path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(u.Path, u.Content, 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stdout, "Wrote %s\nTo start it now and at every login, run:\n  %s\n", u.Path, u.Enable)
+	return nil
+}
+
+func cmdStates(e env, _ []string) error {
+	for _, s := range lifecycle.All() {
+		fmt.Fprintf(e.stdout, "%-11s %s\n", s, s.Column())
+	}
+	return nil
+}
+
+func cmdVersion(e env, _ []string) error {
+	fmt.Fprintf(e.stdout, "herd %s\n", version)
+	return nil
+}
+
+func printRows(w io.Writer, items []api.Item) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, it := range items {
+		state := it.State
+		if state == "" {
+			state = it.Type
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.ShortID, state, it.Title, strings.Join(it.Spaces, ","))
+	}
+	_ = tw.Flush()
+}
+
+func printItem(w io.Writer, it api.Item) {
+	line := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(w, "%s: %s\n", k, v)
+		}
+	}
+	line("id", it.ID)
+	line("type", it.Type)
+	line("title", it.Title)
+	line("state", it.State)
+	line("spaces", strings.Join(it.Spaces, ", "))
+	line("parent", it.Parent)
+	for _, k := range []string{"repo", "branch", "worktree"} {
+		line(k, it.Links[k])
+	}
+	line("tags", strings.Join(it.Tags, ", "))
+	line("created", it.Created.Local().Format("2 Jan 2006 15:04"))
+	line("updated", it.Updated.Local().Format("2 Jan 2006 15:04"))
+	line("breadcrumb", it.Breadcrumb)
+	line("drop_reason", it.DropReason)
+	if it.Body != "" {
+		fmt.Fprintf(w, "\n%s", it.Body)
+	}
+}

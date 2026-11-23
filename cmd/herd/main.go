@@ -1,15 +1,15 @@
-// Command herd is the single Herd binary: daemon, TUI and quick commands.
-//
-// Only "version" and "states" exist so far. Everything else is planned;
-// see HERD-PLAN.md.
+// Command herd is the single Herd binary: the daemon and the quick
+// commands that talk to it. See HERD-PLAN.md for what is planned.
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 
-	"herd/internal/lifecycle"
+	"herd/internal/config"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -19,32 +19,90 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		args = []string{"help"}
-	}
-	switch args[0] {
-	case "version", "--version":
-		fmt.Fprintf(stdout, "herd %s\n", version)
-	case "states":
-		for _, s := range lifecycle.All() {
-			fmt.Fprintf(stdout, "%-11s %s\n", s, s.Column())
-		}
-	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
-	default:
-		fmt.Fprintf(stderr, "herd: unknown command %q\n\n%s", args[0], usage)
-		return 2
-	}
-	return 0
+// errUsage marks a mistake in how a command was called (exit code 2).
+var errUsage = errors.New("usage")
+
+type env struct {
+	home   string
+	stdout io.Writer
+	stderr io.Writer
 }
 
-const usage = `Herd your projects before they scatter.
+type command struct {
+	name    string
+	args    string
+	summary string
+	run     func(e env, args []string) error
+}
 
-Usage:
-  herd version   print the version
-  herd states    list lifecycle states and their board column
-  herd help      show this help
+var commands []command
 
-Herd is at the design stage. The daemon, TUI and the rest are planned.
-`
+func init() {
+	commands = []command{
+		{"daemon", "", "run the background daemon in the foreground", cmdDaemon},
+		{"status", "", "check the daemon is running", cmdStatus},
+		{"add", "[--note] [--space s] [--tag t] [--parent ref] <title>", "capture a task or note", cmdAdd},
+		{"ls", "[--notes] [--all] [--state s] [--space s]", "list tasks", cmdList},
+		{"show", "<ref>", "show one item", cmdShow},
+		{"move", "<ref> <state>", "change a task's state", cmdMove},
+		{"drop", "<ref> <reason>", "drop a task, saying why", cmdDrop},
+		{"search", "[--space s] [--state s] <words>", "search everything", cmdSearch},
+		{"rescan", "", "re-read item files edited outside Herd", cmdRescan},
+		{"service", "print|install", "start the daemon at login", cmdService},
+		{"states", "", "list lifecycle states and their board column", cmdStates},
+		{"version", "", "print the version", cmdVersion},
+	}
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	e := env{stdout: stdout, stderr: stderr}
+	for len(args) > 0 && args[0] == "--home" {
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "herd: --home needs a folder")
+			return 2
+		}
+		e.home, args = args[1], args[2:]
+	}
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		usage(stdout)
+		return 0
+	}
+	if args[0] == "--version" {
+		args[0] = "version"
+	}
+	if e.home == "" {
+		h, err := config.Home()
+		if err != nil {
+			fmt.Fprintln(stderr, "herd:", err)
+			return 1
+		}
+		e.home = h
+	}
+	for _, c := range commands {
+		if c.name != args[0] {
+			continue
+		}
+		err := c.run(e, args[1:])
+		switch {
+		case err == nil:
+			return 0
+		case errors.Is(err, errUsage), errors.Is(err, flag.ErrHelp):
+			fmt.Fprintf(stderr, "usage: herd %s %s\n", c.name, c.args)
+			return 2
+		default:
+			fmt.Fprintln(stderr, "herd:", err)
+			return 1
+		}
+	}
+	fmt.Fprintf(stderr, "herd: unknown command %q\n\n", args[0])
+	usage(stderr)
+	return 2
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, "Herd your projects before they scatter.\n\nUsage: herd [--home dir] <command>\n\n")
+	for _, c := range commands {
+		fmt.Fprintf(w, "  %-8s %s\n", c.name, c.summary)
+	}
+	fmt.Fprint(w, "\nItems are referred to by their id or its last few characters.\n")
+}
