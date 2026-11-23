@@ -224,6 +224,34 @@ func Sink(t *testing.T, newSink func(t *testing.T) contract.Sink) {
 	})
 }
 
+// Nudge runs the NudgeType contract suite. With items is a set the nudge
+// type should fire on.
+func Nudge(t *testing.T, newNudge func(t *testing.T) contract.NudgeType, items []item.Item) {
+	t.Run("describe", func(t *testing.T) { checkInfo(t, newNudge(t).Describe(), contract.KindNudge) })
+
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	t.Run("nothing to say about nothing", func(t *testing.T) {
+		got, err := newNudge(t).Check(t.Context(), now, nil)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("got %v, %v", got, err)
+		}
+	})
+	t.Run("fires with kind and time", func(t *testing.T) {
+		got, err := newNudge(t).Check(t.Context(), now, items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == 0 {
+			t.Fatal("no notices")
+		}
+		for _, n := range got {
+			if n.Kind == "" || !n.Time.Equal(now) {
+				t.Errorf("notice %+v: want a kind and time %v", n, now)
+			}
+		}
+	})
+}
+
 // Transport runs the Transport contract suite. newPair returns two
 // transports and the address the second listens on.
 func Transport(t *testing.T, newPair func(t *testing.T) (a, b contract.Transport, bAddr string)) {

@@ -35,6 +35,7 @@ const (
 	KindStorage   Kind = "storage"
 	KindTransport Kind = "transport"
 	KindHandoff   Kind = "handoff"
+	KindNudge     Kind = "nudge"
 )
 
 // Versions the core speaks, per contract.
@@ -44,6 +45,7 @@ var CoreVersions = map[Kind][]int{
 	KindStorage:   {1},
 	KindTransport: {1},
 	KindHandoff:   {1},
+	KindNudge:     {1},
 }
 
 // Optional capabilities.
@@ -158,6 +160,10 @@ type Source interface {
 	Start(ctx context.Context, emit func(Event)) error
 }
 
+// SourceHook is the plugin-facing name for a Source: a context source
+// such as a Git host, an editor or an AI tool.
+type SourceHook = Source
+
 // Outcome is what happened to a delivered notice.
 type Outcome string
 
@@ -190,6 +196,14 @@ type Sink interface {
 type HandoffTarget interface {
 	Describe() Info
 	Import(ctx context.Context, plan item.Item, file []byte) (string, error)
+}
+
+// NudgeType decides when one kind of nudge is due. Check sees the items
+// and the time and returns the notices to send; the core applies quiet
+// hours, snoozes and batching afterwards.
+type NudgeType interface {
+	Describe() Info
+	Check(ctx context.Context, now time.Time, items []item.Item) ([]Notice, error)
 }
 
 // ErrNotFound means the item doesn't exist.

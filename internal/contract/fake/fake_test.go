@@ -4,9 +4,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	"herd/internal/contract"
 	"herd/internal/contract/contracttest"
 	"herd/internal/contract/fake"
+	"herd/internal/item"
+	"herd/internal/lifecycle"
 )
 
 // The fakes are used as test doubles everywhere, so they must pass the
@@ -24,6 +28,12 @@ func TestScriptedSourcePassesSourceContract(t *testing.T) {
 
 func TestRecorderPassesSinkContract(t *testing.T) {
 	contracttest.Sink(t, func(t *testing.T) contract.Sink { return fake.NewRecorder(contract.OutcomeActed) })
+}
+
+func TestColdNudgePassesNudgeContract(t *testing.T) {
+	cold := item.Item{ID: ulid.Make(), Type: item.Task, Title: "quiet branch", State: lifecycle.GoingCold}
+	moving := item.Item{ID: ulid.Make(), Type: item.Task, Title: "busy", State: lifecycle.Moving}
+	contracttest.Nudge(t, func(t *testing.T) contract.NudgeType { return fake.ColdNudge{} }, []item.Item{cold, moving})
 }
 
 func TestPipeTransportPassesTransportContract(t *testing.T) {

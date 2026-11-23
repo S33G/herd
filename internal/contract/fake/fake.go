@@ -8,11 +8,13 @@ import (
 	"net"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
 	"herd/internal/contract"
 	"herd/internal/item"
+	"herd/internal/lifecycle"
 )
 
 // MemStore is an in-memory Store.
@@ -271,3 +273,22 @@ type pipeAddr string
 
 func (a pipeAddr) Network() string { return "pipe" }
 func (a pipeAddr) String() string  { return string(a) }
+
+// ColdNudge is a NudgeType that nudges every task that is going cold.
+type ColdNudge struct{}
+
+// Describe implements contract.NudgeType.
+func (ColdNudge) Describe() contract.Info {
+	return contract.Info{Name: "fake-cold", Kind: contract.KindNudge, Versions: []int{1}}
+}
+
+// Check implements contract.NudgeType.
+func (ColdNudge) Check(_ context.Context, now time.Time, items []item.Item) ([]contract.Notice, error) {
+	var out []contract.Notice
+	for _, it := range items {
+		if it.State == lifecycle.GoingCold {
+			out = append(out, contract.Notice{Kind: "nudge", ItemID: it.ID.String(), Title: it.Title, Text: "keep, park or drop?", Choices: []string{"keep", "park", "drop"}, Time: now})
+		}
+	}
+	return out, nil
+}
