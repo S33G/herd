@@ -59,6 +59,14 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/lifecycle/` | The eight task states, allowed transitions, board columns |
 | `internal/board/` | Board logic, starting with the Doing timeout sweep |
 | `internal/item/` | The shared item format: parse, write, validate, file names |
+| `internal/contract/` | Versioned plugin contracts, with `contracttest` kits and in-memory `fake`s |
+| `internal/config/` | Machine config (`~/.herd/config.yaml`) and per-repo `.herd/config.yaml` |
+| `internal/store/fsstore/` | Items as Markdown files in a folder |
+| `internal/index/` | SQLite full-text index; a cache rebuilt from the files |
+| `internal/core/` | Add, find, move and search items; change events |
+| `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
+| `internal/daemon/` | Wires store, index, core and API into the running daemon |
+| `internal/service/` | launchd, systemd and Task Scheduler files for `herd service` |
 | `test/e2e/` | End-to-end tests run against the Docker mesh (build tag `e2e`) |
 | `test/mesh/` | Docker Compose test mesh |
 | `tools/` | Separate module pinning dev tools |
