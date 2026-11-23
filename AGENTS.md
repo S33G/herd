@@ -58,6 +58,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/clock/` | The only place time is read. `Real` and `Fake` |
 | `internal/lifecycle/` | The eight task states, allowed transitions, board columns |
 | `internal/board/` | Board logic, starting with the Doing timeout sweep |
+| `internal/item/` | The shared item format: parse, write, validate, file names |
 | `test/e2e/` | End-to-end tests run against the Docker mesh (build tag `e2e`) |
 | `test/mesh/` | Docker Compose test mesh |
 | `tools/` | Separate module pinning dev tools |

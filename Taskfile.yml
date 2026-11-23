@@ -80,6 +80,7 @@ tasks:
       FUZZTIME: '{{.FUZZTIME | default "10s"}}'
     cmds:
       - go test ./internal/lifecycle -run '^$' -fuzz FuzzParseState -fuzztime {{.FUZZTIME}}
+      - go test ./internal/item -run '^$' -fuzz FuzzParse -fuzztime {{.FUZZTIME}}
 
   test:e2e:
     desc: Bring up the Docker test mesh, run end-to-end tests, tear it down
