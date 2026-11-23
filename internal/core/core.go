@@ -1,0 +1,269 @@
+// Package core is Herd's state: it joins the item store, the search index
+// and the lifecycle rules into the operations every front end uses. The
+// CLI, TUI, web UI and MCP server all go through the daemon's API, which
+// calls this package, so they always see the same state.
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"herd/internal/clock"
+	"herd/internal/contract"
+	"herd/internal/index"
+	"herd/internal/item"
+	"herd/internal/lifecycle"
+)
+
+// Options configures a Core.
+type Options struct {
+	Clock clock.Clock
+	Store contract.Store
+	Index *index.Index
+	// Entropy for new IDs. Defaults to crypto/rand.
+	Entropy io.Reader
+}
+
+// Core is the running state.
+type Core struct {
+	clock   clock.Clock
+	store   contract.Store
+	index   *index.Index
+	entropy io.Reader
+
+	mu   sync.Mutex // serialises writes and entropy use
+	subs subscribers
+}
+
+// New starts a Core: it rebuilds the index from the store and follows the
+// store's changes until ctx ends.
+func New(ctx context.Context, o Options) (*Core, error) {
+	if o.Clock == nil || o.Store == nil || o.Index == nil {
+		return nil, errors.New("core: clock, store and index are required")
+	}
+	if o.Entropy == nil {
+		o.Entropy = rand.Reader
+	}
+	c := &Core{clock: o.Clock, store: o.Store, index: o.Index, entropy: o.Entropy}
+	changes, err := c.store.Watch(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("watch store: %w", err)
+	}
+	if err := c.reindex(ctx); err != nil {
+		return nil, err
+	}
+	go c.follow(ctx, changes)
+	return c, nil
+}
+
+func (c *Core) reindex(ctx context.Context) error {
+	all, err := c.store.List(ctx, contract.Filter{})
+	if err != nil {
+		return fmt.Errorf("list items: %w", err)
+	}
+	return c.index.Rebuild(ctx, all)
+}
+
+func (c *Core) follow(ctx context.Context, changes <-chan contract.Change) {
+	for ch := range changes {
+		switch ch.Op {
+		case contract.ChangePut:
+			_ = c.index.Upsert(ctx, ch.Item)
+			c.subs.publish(Event{Kind: ItemChanged, ID: ch.ID, Item: ch.Item})
+		case contract.ChangeRemove:
+			_ = c.index.Delete(ctx, ch.ID)
+			c.subs.publish(Event{Kind: ItemRemoved, ID: ch.ID})
+		}
+	}
+}
+
+// AddRequest is a new task or note.
+type AddRequest struct {
+	Type   item.Type // defaults to task
+	Title  string
+	Body   string
+	Spaces []string
+	Tags   []string
+	Parent string // another item's id or short id, or a directory or file path
+	Links  map[string]string
+	Origin item.Origin // defaults to manual
+}
+
+// Add creates an item.
+func (c *Core) Add(ctx context.Context, r AddRequest) (item.Item, error) {
+	title := strings.TrimSpace(r.Title)
+	if title == "" {
+		return item.Item{}, errors.New("a title is required")
+	}
+	if r.Type == "" {
+		r.Type = item.Task
+	}
+	if r.Origin == "" {
+		r.Origin = item.Manual
+	}
+	parent, err := c.resolveParent(ctx, r.Parent)
+	if err != nil {
+		return item.Item{}, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	it, err := item.New(c.clock, c.entropy, r.Type, title)
+	if err != nil {
+		return item.Item{}, err
+	}
+	it.Body, it.Spaces, it.Tags, it.Origin, it.Parent = r.Body, r.Spaces, r.Tags, r.Origin, parent
+	if len(r.Links) > 0 {
+		it.Links = r.Links
+	}
+	if err := it.Validate(); err != nil {
+		return item.Item{}, err
+	}
+	return it, c.put(ctx, it)
+}
+
+// resolveParent turns a parent reference into what is stored: a path is
+// kept as written, anything else must name an item.
+func (c *Core) resolveParent(ctx context.Context, ref string) (string, error) {
+	if ref == "" || strings.ContainsAny(ref, `/\`) || strings.HasPrefix(ref, "~") {
+		return ref, nil
+	}
+	p, err := c.Get(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("parent: %w", err)
+	}
+	return p.ID.String(), nil
+}
+
+func (c *Core) put(ctx context.Context, it item.Item) error {
+	if err := c.store.Put(ctx, it); err != nil {
+		return err
+	}
+	// Index now as well as from the change feed, so a search straight
+	// after a write sees it.
+	return c.index.Upsert(ctx, it)
+}
+
+// AmbiguousError is returned when a short reference matches more than one item.
+type AmbiguousError struct {
+	Ref     string
+	Matches []item.Item
+}
+
+func (e *AmbiguousError) Error() string {
+	return fmt.Sprintf("%q matches %d items; use more of the id", e.Ref, len(e.Matches))
+}
+
+// Get finds an item by its full ID or by the end of its ID, as shown in
+// file names, case-insensitively.
+func (c *Core) Get(ctx context.Context, ref string) (item.Item, error) {
+	ref = strings.ToUpper(strings.TrimSpace(ref))
+	if ref == "" {
+		return item.Item{}, errors.New("no item given")
+	}
+	if id, err := ulid.ParseStrict(ref); err == nil {
+		return c.store.Get(ctx, id)
+	}
+	all, err := c.store.List(ctx, contract.Filter{})
+	if err != nil {
+		return item.Item{}, err
+	}
+	var matches []item.Item
+	for _, it := range all {
+		if strings.HasSuffix(it.ID.String(), ref) {
+			matches = append(matches, it)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return item.Item{}, fmt.Errorf("%q: %w", ref, contract.ErrNotFound)
+	case 1:
+		return matches[0], nil
+	default:
+		return item.Item{}, &AmbiguousError{Ref: ref, Matches: matches}
+	}
+}
+
+// List returns items passing f, oldest first.
+func (c *Core) List(ctx context.Context, f contract.Filter) ([]item.Item, error) {
+	return c.store.List(ctx, f)
+}
+
+// Search runs q against the index and returns the items, best first.
+func (c *Core) Search(ctx context.Context, q index.Query) ([]item.Item, error) {
+	ids, err := c.index.Search(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]item.Item, 0, len(ids))
+	for _, id := range ids {
+		it, err := c.store.Get(ctx, id)
+		if errors.Is(err, contract.ErrNotFound) {
+			continue // index briefly behind the files
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, nil
+}
+
+// Update applies change to an item and saves it, bumping Updated.
+func (c *Core) Update(ctx context.Context, ref string, change func(*item.Item) error) (item.Item, error) {
+	it, err := c.Get(ctx, ref)
+	if err != nil {
+		return item.Item{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := change(&it); err != nil {
+		return item.Item{}, err
+	}
+	it.Updated = c.clock.Now().UTC().Truncate(time.Second)
+	if err := it.Validate(); err != nil {
+		return item.Item{}, err
+	}
+	return it, c.put(ctx, it)
+}
+
+// Move changes a task's state. Dropping needs a reason.
+func (c *Core) Move(ctx context.Context, ref string, to lifecycle.State, reason string) (item.Item, error) {
+	return c.Update(ctx, ref, func(it *item.Item) error {
+		if it.Type != item.Task {
+			return fmt.Errorf("only tasks have a state; %q is a %s", it.Title, it.Type)
+		}
+		if !lifecycle.CanTransition(it.State, to) {
+			return fmt.Errorf("can't move from %s to %s", it.State, to)
+		}
+		if to == lifecycle.Dropped && strings.TrimSpace(reason) == "" {
+			return errors.New("say why it's dropped")
+		}
+		it.State = to
+		if to == lifecycle.Dropped {
+			it.DropReason = strings.TrimSpace(reason)
+		}
+		if to != lifecycle.Parked {
+			it.ParkUntil = time.Time{}
+		}
+		return nil
+	})
+}
+
+// Rescan re-reads the store for edits made outside Herd, if it can.
+func (c *Core) Rescan(ctx context.Context) error {
+	if r, ok := c.store.(interface{ Rescan() error }); ok {
+		if err := r.Rescan(); err != nil {
+			return err
+		}
+	}
+	return c.reindex(ctx)
+}
