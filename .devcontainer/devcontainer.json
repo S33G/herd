@@ -1,0 +1,14 @@
+{
+  "name": "herd",
+  "image": "mcr.microsoft.com/devcontainers/go:1.26",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers-extra/features/go-task:1": {}
+  },
+  "postCreateCommand": "task setup",
+  "customizations": {
+    "vscode": {
+      "extensions": ["golang.go", "task.vscode-task", "editorconfig.editorconfig"]
+    }
+  }
+}

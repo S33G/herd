@@ -1,0 +1,51 @@
+# A small fake fleet for testing the mesh on one machine.
+# Use it through Task: task mesh:up, task test:e2e, task mesh:partition, task mesh:down.
+#
+# Today the nodes run the herd image with no daemon (it doesn't exist yet), so the
+# end-to-end tests check the harness itself: every node is healthy, can reach the
+# shared Git remote, and partitions and heals as expected. As the daemon and mesh
+# land, nodes switch to `herd daemon` and the tests grow with them.
+
+name: herd-mesh
+
+x-node: &node
+  build:
+    context: ../..
+  depends_on:
+    git-remote:
+      condition: service_healthy
+  networks: [mesh]
+
+services:
+  git-remote:
+    # A bare "origin" every node clones from, served over the git protocol.
+    image: alpine:3.22
+    command:
+      - sh
+      - -c
+      - |
+        apk add --no-cache git-daemon >/dev/null
+        mkdir -p /srv/git && cd /srv/git
+        git init --bare -q gantry-ops.git
+        exec git daemon --reuseaddr --base-path=/srv/git --export-all --enable=receive-pack /srv/git
+    healthcheck:
+      test: ["CMD", "sh", "-c", "nc -z localhost 9418"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [mesh]
+
+  laptop:
+    <<: *node
+    hostname: laptop
+
+  devbox:
+    <<: *node
+    hostname: devbox
+
+  homelab:
+    <<: *node
+    hostname: homelab
+
+networks:
+  mesh: {}

@@ -1,0 +1,5 @@
+#!/bin/sh
+# The full gate before each push. Enabled by `task setup`.
+set -eu
+
+task check

@@ -1,0 +1,52 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - gosec
+    - revive
+    - misspell
+    - errorlint
+    - bodyclose
+    - unconvert
+    - usestdlibvars
+    - forbidigo
+  settings:
+    misspell:
+      locale: UK
+    forbidigo:
+      forbid:
+        # Read time through internal/clock so tests can control it.
+        - pattern: ^time\.Now$
+          msg: use a clock.Clock from herd/internal/clock instead
+        - pattern: ^time\.Sleep$
+          msg: tests advance a clock.Fake instead of sleeping
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: var-naming
+        - name: error-strings
+        - name: receiver-naming
+  exclusions:
+    presets: [comments, std-error-handling]
+    rules:
+      # The clock package is the one allowed caller of time.Now.
+      - path: internal/clock/
+        linters: [forbidigo]
+      - path: _test\.go
+        linters: [gosec]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      # The module path has no dot, so tell gofumpt it isn't the standard library.
+      module-path: herd
+    goimports:
+      local-prefixes: [herd]

@@ -1,0 +1,136 @@
+# Taskfile.yml: the one front door for humans, coding agents and CI.
+# Run `task --list` to see everything.
+version: "3"
+
+vars:
+  BIN: bin/herd
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  LINT: go tool -modfile=tools/go.mod golangci-lint
+  COMPOSE: docker compose -f test/mesh/compose.yaml
+
+env:
+  # Use the Go version pinned in go.mod, never download a different one.
+  GOTOOLCHAIN: local
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  setup:
+    desc: Download modules and pinned tools, and install the git hooks
+    cmds:
+      - go mod download
+      - go mod download -modfile=tools/go.mod
+      - cmd: git config core.hooksPath .githooks
+        ignore_error: true
+      - echo "Ready. Try 'task check'."
+
+  build:
+    desc: Build the herd binary into bin/
+    sources: ["**/*.go", go.mod]
+    generates: ["{{.BIN}}"]
+    cmds:
+      - go build -trimpath -ldflags "-s -w -X main.version={{.VERSION}}" -o {{.BIN}} ./cmd/herd
+
+  run:
+    desc: Run herd with a throwaway home in .dev/ (never touches ~/.herd)
+    deps: [build]
+    env:
+      HERD_HOME: "{{.ROOT_DIR}}/.dev/herd-home"
+    cmds:
+      - mkdir -p .dev/herd-home
+      - ./{{.BIN}} {{.CLI_ARGS}}
+
+  fmt:
+    desc: Format Go code (gofumpt and goimports, via golangci-lint)
+    cmds:
+      - "{{.LINT}} fmt ./..."
+
+  lint:
+    desc: Run all linters
+    cmds:
+      - "{{.LINT}} run ./..."
+      - task: lint:shell
+
+  lint:shell:
+    internal: true
+    status: ["! ls .githooks/* >/dev/null 2>&1 || ! command -v shellcheck >/dev/null"]
+    cmds:
+      - shellcheck .githooks/*
+
+  test:
+    desc: Fast unit tests (alias for test:unit)
+    cmds: [task: test:unit]
+
+  test:unit:
+    desc: Unit tests with the race detector. No network, Docker or real clock
+    cmds:
+      - go test -race -count=1 ./...
+
+  test:integration:
+    desc: Integration tests against real git repos and the file system
+    cmds:
+      - go test -race -count=1 -tags integration ./...
+
+  test:fuzz:
+    desc: Run each fuzz target for a short time (FUZZTIME=30s to change)
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "10s"}}'
+    cmds:
+      - go test ./internal/lifecycle -run '^$' -fuzz FuzzParseState -fuzztime {{.FUZZTIME}}
+
+  test:e2e:
+    desc: Bring up the Docker test mesh, run end-to-end tests, tear it down
+    cmds:
+      - defer: { task: mesh:down }
+      - task: mesh:up
+      - go test -count=1 -tags e2e ./test/e2e/...
+
+  cover:
+    desc: Coverage report (coverage.html)
+    cmds:
+      - go test -coverprofile=coverage.out ./...
+      - go tool cover -func=coverage.out | tail -1
+      - go tool cover -html=coverage.out -o coverage.html
+
+  check:
+    desc: The pre-push gate. Format check, lint and unit tests
+    cmds:
+      - task: lint
+      - task: test:unit
+
+  mesh:up:
+    desc: Start the three-node Docker test mesh and leave it running
+    cmds:
+      - "{{.COMPOSE}} up -d --build --wait"
+
+  mesh:down:
+    desc: Stop the test mesh and remove its volumes
+    cmds:
+      - "{{.COMPOSE}} down -v --remove-orphans"
+
+  mesh:logs:
+    desc: Follow logs from every mesh node
+    cmds:
+      - "{{.COMPOSE}} logs -f"
+
+  mesh:partition:
+    desc: Cut a node off the mesh network (NODE=devbox by default)
+    vars:
+      NODE: '{{.NODE | default "devbox"}}'
+    cmds:
+      - docker network disconnect herd-mesh_mesh herd-mesh-{{.NODE}}-1
+
+  mesh:heal:
+    desc: Reconnect a partitioned node (NODE=devbox by default)
+    vars:
+      NODE: '{{.NODE | default "devbox"}}'
+    cmds:
+      - docker network connect herd-mesh_mesh herd-mesh-{{.NODE}}-1
+
+  clean:
+    desc: Remove build output, coverage and the dev home
+    cmds:
+      - rm -rf bin .dev coverage.out coverage.html

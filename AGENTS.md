@@ -1,0 +1,69 @@
+# AGENTS.md
+
+Instructions for coding agents (and humans who like a short version) working on Herd.
+This is the source of truth; `CLAUDE.md` just points here.
+
+## What this is
+
+Herd is a local-first project and planning tool, written in Go. The design is in
+[HERD-PLAN.md](HERD-PLAN.md). Most of it is not built yet. Don't build features the plan
+doesn't describe, and treat names marked "proposal" as changeable.
+
+## Commands
+
+Everything goes through Task. Don't invent other ways to build or test.
+
+| Command | When |
+| --- | --- |
+| `task test:unit` | After every change. Fast, offline, no Docker |
+| `task check` | Before you say you're done. Lint plus unit tests |
+| `task fmt` | To fix formatting |
+| `task build` | Builds `bin/herd` |
+| `task run -- <args>` | Runs herd with a throwaway home in `.dev/` |
+| `task test:integration` | When you touched Git or file-system code |
+| `task test:e2e` | When you touched the mesh. Needs Docker |
+| `task --list` | Everything else |
+
+Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
+`go tool -modfile=tools/go.mod golangci-lint`. `GOTOOLCHAIN=local` is set by the Taskfile.
+
+## Definition of done
+
+1. A test that fails without your change, written first.
+2. The code that makes it pass.
+3. `task check` passes.
+4. Exported identifiers have doc comments.
+5. If you changed behaviour the plan describes, say so in your summary.
+
+## Rules
+
+- **TDD.** Write the failing test first. A change with no test that would catch it breaking
+  isn't done.
+- **Never call `time.Now` or `time.Sleep`.** Take a `clock.Clock` from `internal/clock`; tests
+  use `clock.NewFake` and `Advance`. The linter enforces this.
+- **Herd never changes the user's work.** No code may write to, commit in, fetch, prune or
+  delete anything in a watched repo, except files under a repo's `.herd/` folder.
+- **No telemetry, no network calls** unless a feature the user switched on needs one.
+- **Real Git in integration tests**, never a mocked Git. Build repos in `t.TempDir()`.
+  Integration tests carry the build tag `integration`; end-to-end tests carry `e2e`.
+- **Plugin contracts are versioned.** Changing a contract's methods needs a version bump.
+- **British spelling** in docs, comments and user-facing text (colour, licence).
+- Keep packages small, with a package doc comment saying what the package is for.
+
+## Layout
+
+| Path | What's there |
+| --- | --- |
+| `cmd/herd/` | The single `herd` binary |
+| `internal/clock/` | The only place time is read. `Real` and `Fake` |
+| `internal/lifecycle/` | The eight task states, allowed transitions, board columns |
+| `internal/board/` | Board logic, starting with the Doing timeout sweep |
+| `test/e2e/` | End-to-end tests run against the Docker mesh (build tag `e2e`) |
+| `test/mesh/` | Docker Compose test mesh |
+| `tools/` | Separate module pinning dev tools |
+| `.githooks/` | Pre-commit and pre-push hooks, enabled by `task setup` |
+
+## Don't edit by hand
+
+- `go.sum`, `tools/go.sum`: use `go get` / `go mod tidy`.
+- Anything under `testdata/fuzz/` that the fuzzer created, unless you mean to keep a regression case.

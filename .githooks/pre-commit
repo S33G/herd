@@ -1,0 +1,10 @@
+#!/bin/sh
+# Fast checks before each commit. Enabled by `task setup`.
+# Skip once with: git commit --no-verify
+set -eu
+
+GOTOOLCHAIN=local go tool -modfile=tools/go.mod golangci-lint fmt --diff ./... || {
+  echo "Formatting changes needed. Run: task fmt" >&2
+  exit 1
+}
+GOTOOLCHAIN=local go vet ./...

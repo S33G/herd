@@ -1,0 +1,21 @@
+# Build output and Task's checksum cache
+/bin/
+/.task/
+/dist/
+
+# Dev home used by `task run`, never your real ~/.herd
+/.dev/
+
+# Test and coverage output
+coverage.out
+coverage.html
+/internal/**/testdata/fuzz/
+/test/mesh/certs/
+
+# Editors and OS
+.DS_Store
+.idea/
+*.swp
+
+# Local agent settings
+.claude/settings.local.json
