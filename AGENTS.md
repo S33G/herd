@@ -19,7 +19,8 @@ Everything goes through Task. Don't invent other ways to build or test.
 | `task check` | Before you say you're done. Lint plus unit tests |
 | `task fmt` | To fix formatting |
 | `task build` | Builds `bin/herd` |
-| `task run -- <args>` | Runs herd with a throwaway home in `.dev/` |
+| `task run -- <args>` | Runs herd with a throwaway, seeded home in `.dev/` |
+| `task dev` | Runs the daemon in the foreground on that home |
 | `task test:integration` | When you touched Git or file-system code |
 | `task test:e2e` | When you touched the mesh. Needs Docker |
 | `task --list` | Everything else |

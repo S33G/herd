@@ -35,13 +35,29 @@ tasks:
       - go build -trimpath -ldflags "-s -w -X main.version={{.VERSION}}" -o {{.BIN}} ./cmd/herd
 
   run:
-    desc: Run herd with a throwaway home in .dev/ (never touches ~/.herd)
-    deps: [build]
+    desc: Run herd with a throwaway home in .dev/, seeded with example items (never touches ~/.herd)
+    deps: [build, seed]
     env:
       HERD_HOME: "{{.ROOT_DIR}}/.dev/herd-home"
     cmds:
-      - mkdir -p .dev/herd-home
       - ./{{.BIN}} {{.CLI_ARGS}}
+
+  dev:
+    desc: Run the daemon in the foreground on the .dev home (Ctrl-C to stop)
+    deps: [build, seed]
+    env:
+      HERD_HOME: "{{.ROOT_DIR}}/.dev/herd-home"
+    cmds:
+      - ./{{.BIN}} daemon
+
+  seed:
+    desc: Copy the example items into the .dev home if it has none
+    internal: true
+    status:
+      - test -n "$(ls -A .dev/herd-home/items 2>/dev/null)"
+    cmds:
+      - mkdir -p .dev/herd-home/items
+      - cp testdata/seed/items/*.md .dev/herd-home/items/
 
   fmt:
     desc: Format Go code (gofumpt and goimports, via golangci-lint)
