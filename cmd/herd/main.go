@@ -49,6 +49,7 @@ func init() {
 		{"search", "[--space s] [--state s] <words>", "search everything", cmdSearch},
 		{"rescan", "", "re-read item files edited outside Herd", cmdRescan},
 		{"service", "print|install", "start the daemon at login", cmdService},
+		{"plugins", "[describe <name>]", "list plugins, or ask one what it is", cmdPlugins},
 		{"states", "", "list lifecycle states and their board column", cmdStates},
 		{"version", "", "print the version", cmdVersion},
 	}
