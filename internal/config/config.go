@@ -172,15 +172,15 @@ func Home() (string, error) {
 // gives the defaults. Unknown fields are an error, to catch typos.
 func Load(home string) (Config, error) {
 	cfg := Default()
-	data, err := os.ReadFile(filepath.Join(home, "config.yaml"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return cfg.expand(), nil
-	}
-	if err != nil {
+	data, err := os.ReadFile(filepath.Join(home, "config.yaml")) //nolint:gosec // the user's own config
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
 		return cfg, err
-	}
-	if err := decodeStrict(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("%s: %w", filepath.Join(home, "config.yaml"), err)
+	default:
+		if err := decodeStrict(data, &cfg); err != nil {
+			return cfg, fmt.Errorf("%s: %w", filepath.Join(home, "config.yaml"), err)
+		}
 	}
 	if cfg.Plugins.Dir == "" {
 		cfg.Plugins.Dir = filepath.Join(home, "plugins")
@@ -264,7 +264,7 @@ type Repo struct {
 func LoadRepo(repoRoot string) (Repo, error) {
 	var r Repo
 	path := filepath.Join(repoRoot, ".herd", "config.yaml")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // a repo's own .herd/config.yaml
 	if errors.Is(err, fs.ErrNotExist) {
 		return r, nil
 	}

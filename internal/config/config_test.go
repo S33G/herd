@@ -93,3 +93,18 @@ func TestHomeHonoursEnv(t *testing.T) {
 		t.Fatalf("Home() = %q", h)
 	}
 }
+
+func TestPluginFolderDefaultsUnderHomeWithOrWithoutAFile(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := config.Load(home)
+	if err != nil || cfg.Plugins.Dir != filepath.Join(home, "plugins") {
+		t.Fatalf("no file: %q, %v", cfg.Plugins.Dir, err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("git:\n  fetch: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = config.Load(home)
+	if err != nil || cfg.Plugins.Dir != filepath.Join(home, "plugins") {
+		t.Fatalf("with file: %q, %v", cfg.Plugins.Dir, err)
+	}
+}
