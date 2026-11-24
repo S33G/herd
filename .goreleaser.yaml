@@ -1,0 +1,39 @@
+# Release builds. Try it locally with `task release:snapshot`; nothing is published.
+version: 2
+project_name: herd
+
+before:
+  hooks:
+    - go mod tidy -diff
+
+builds:
+  - id: herd
+    main: ./cmd/herd
+    binary: herd
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [README.md, CONTRIBUTING.md]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev"
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:"]
+
+release:
+  draft: true

@@ -147,7 +147,19 @@ tasks:
     cmds:
       - docker network connect herd-mesh_mesh herd-mesh-{{.NODE}}-1
 
+  release:snapshot:
+    desc: Build every release archive locally into dist/ (publishes nothing)
+    vars:
+      GORELEASER: '{{if eq OS "windows"}}goreleaser{{else}}$(command -v goreleaser || echo "go run github.com/goreleaser/goreleaser/v2@v2.16.0"){{end}}'
+    cmds:
+      - "{{.GORELEASER}} release --snapshot --clean"
+
+  release:check:
+    desc: Validate .goreleaser.yaml (needs a git remote)
+    cmds:
+      - '$(command -v goreleaser || echo "go run github.com/goreleaser/goreleaser/v2@v2.16.0") check'
+
   clean:
     desc: Remove build output, coverage and the dev home
     cmds:
-      - rm -rf bin .dev coverage.out coverage.html
+      - rm -rf bin dist .dev coverage.out coverage.html
