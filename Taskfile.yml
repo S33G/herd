@@ -70,6 +70,13 @@ tasks:
       - "{{.LINT}} run ./..."
       - task: lint:shell
 
+  lint:docs:
+    desc: Lint Markdown, YAML and the Dockerfile, as CI does (needs Docker)
+    cmds:
+      - docker run --rm -v "{{.ROOT_DIR}}:/workdir" davidanson/markdownlint-cli2:v0.24.2 "**/*.md"
+      - docker run --rm -v "{{.ROOT_DIR}}:/w" -w /w cytopia/yamllint --strict .
+      - docker run --rm -v "{{.ROOT_DIR}}:/w" -w /w hadolint/hadolint hadolint Dockerfile
+
   lint:shell:
     internal: true
     status: ["! ls .githooks/* >/dev/null 2>&1 || ! command -v shellcheck >/dev/null"]
@@ -101,7 +108,7 @@ tasks:
   test:e2e:
     desc: Bring up the Docker test mesh, run end-to-end tests, tear it down
     cmds:
-      - defer: { task: mesh:down }
+      - defer: {task: mesh:down}
       - task: mesh:up
       - go test -count=1 -tags e2e ./test/e2e/...
 

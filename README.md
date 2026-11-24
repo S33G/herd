@@ -42,7 +42,7 @@ Zero telemetry. No accounts. Never phones home. Herd runs on your machine, and y
 
 Everything here is **planned**.
 
-**Your work, on one calm screen**
+### Your work, on one calm screen
 
 - **Todo, Doing, Done.** A simple board. Items in Doing that go quiet move back to Todo on their own, with a breadcrumb of where you got to and a one-tap undo. Doing never fills up with yesterday's good intentions.
 - **Your own tasks and notes.** Written by you, first-class, and never overwritten by automation. Notes can hang off a folder, a file, a repo or a task, or just float free.
@@ -50,7 +50,7 @@ Everything here is **planned**.
 - **A Today strip.** At most three things. The rest stays out of sight until you ask.
 - **Spaces.** Tag things to Work, Personal or different orgs, and see one area at a time.
 
-**Remembers so you don't have to**
+### Remembers so you don't have to
 
 - **Auto-recorded tasks.** Created a repo, started a branch or pushed a fix without writing a task? Herd notices and records one, clearly marked so you can keep, edit or dismiss it. Rule-based by default; an optional local LLM can write nicer titles. Nothing goes to the cloud.
 - **Pick up where you left off.** One tap shows your breadcrumb, branch, last commits, uncommitted changes and last note.
@@ -58,7 +58,7 @@ Everything here is **planned**.
 - **Gentle nudges.** One at a time, snoozable, questions not alarms ("keep going, park it, or let it go?"), plus a three-line daily digest at a time you pick.
 - **Friday recap.** A calm look back at your week by project, day or AI tool, leading with wins. Export it as Markdown for standup.
 
-**Fits how you already work**
+### Fits how you already work
 
 - **Plain text in a `.herd` folder.** Plans, notes and repo config as Markdown with YAML front matter. Read it, diff it, commit it to share, or gitignore it to keep it personal. Your call, per repo.
 - **Terminal first.** A keyboard-driven Go TUI, plus an optional web UI with live updates for phone and desktop.
@@ -66,7 +66,7 @@ Everything here is **planned**.
 - **Optional mesh.** Sync between your own machines over transport you already trust: WireGuard, Tailscale, or mTLS. Herd doesn't roll its own crypto. The mesh spots when the same repo has quietly diverged between your laptop and that box you SSH into.
 - **Plugins.** Four versioned contracts, out-of-process Go binaries, and the core uses the same API as everyone else.
 
-**Optional modules, all off by default**
+### Optional modules, all off by default
 
 File-save detection · time-boxing · quick-capture inbox · multi-repo auto-discovery · worktree and stash tracking · Send to tool plan hand-off (to your editor, clipboard, a file or another tool) · code churn with optional AI token spend (tokens per AI tool, rolled into one number) · Prometheus exporter
 

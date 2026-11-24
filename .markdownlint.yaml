@@ -1,0 +1,7 @@
+# Docs use one sentence or paragraph per line, tables and a centred HTML hero.
+default: true
+MD013: false # line length
+MD033: false # inline HTML (README hero, badges)
+MD041: false # first line needn't be a heading (README starts with the hero)
+MD024:
+  siblings_only: true

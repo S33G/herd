@@ -1,0 +1,2 @@
+ignored:
+  - DL3018 # apk packages are pinned loosely on purpose, so security fixes land

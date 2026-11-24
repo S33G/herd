@@ -70,4 +70,3 @@ starts it and talks to it over JSON-RPC on its standard input and output.
 
 Plugins live in this repository for now: the contracts are in `internal/` until the module
 has a public import path.
-

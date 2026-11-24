@@ -343,14 +343,14 @@ Lines added and lines removed show what your week actually produced, with nothin
 - **Context, not a score.** No targets, streaks or leaderboards.
 - **Attributing lines to an AI tool is approximate.** Git doesn't record who typed a line. Herd attributes a commit to a tool only when the commit has a co-author trailer from that tool (some AI tools add one) or was made during a linked session of that tool. Everything else counts as "you". Charts label this as approximate.
 
-**Chart (columns, example data): lines added and removed per day**
+### Chart (columns, example data): lines added and removed per day
 
 | Series | Mon | Tue | Wed | Thu | Fri |
 | --- | --- | --- | --- | --- | --- |
 | Lines added | 310 | 150 | 260 | 200 | 80 |
 | Lines removed | 80 | 40 | 95 | 50 | 20 |
 
-**Chart (bars, example data): AI token spend by tool**
+### Chart (bars, example data): AI token spend by tool
 
 | Tool | Tokens |
 | --- | --- |
@@ -940,6 +940,7 @@ HARD RULES
 | 14 Dec 2026 | Add TDD and unit tests from the first commit, linting, a dev setup for humans and coding agents, a Taskfile for common tasks, Docker for testing the mesh, and a self-hosted style README. | Requested by the author. A plugin-first, multi-platform, multi-machine tool needs a strong test harness from day one. |
 | 14 Dec 2026 | The daemon's local API is JSON over HTTP on a Unix socket on every platform, Windows included (AF_UNIX, Windows 10 1803 and later), with changes streamed as server-sent events. No named pipe. | One transport to build and test everywhere; the web UI can reuse the same handlers. |
 | 14 Dec 2026 | Plugins speak JSON-RPC (Go's net/rpc with the JSON codec) over their standard input and output, not HashiCorp go-plugin with gRPC. Herd does its own handshake cookie, version negotiation and checksum pinning. Transport plugins stay in-process until that contract settles. | No protobuf toolchain or extra dependency for contributors; JSON-RPC is easy to speak from other languages later; the features go-plugin adds are small to do directly. Supersedes the recommendation in Open questions. |
+| 14 Dec 2026 | Git hooks are plain scripts in `.githooks/`, switched on by `task setup`, instead of lefthook. Markdown, YAML and Dockerfile linting run in CI and through `task lint:docs` with Docker. | lefthook needs a newer Go than the project pins; plain hooks need nothing installed. |
 
 | Date | Change | Details |
 | --- | --- | --- |
