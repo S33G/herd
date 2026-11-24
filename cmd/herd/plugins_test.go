@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,6 +22,14 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+// exe adds the executable suffix plugins need on Windows.
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }
 
 func copySelf(t *testing.T, dst string) {
@@ -50,7 +59,7 @@ func TestPluginsListsWhatIsInTheSlot(t *testing.T) {
 	home := shortHome(t)
 	dir := filepath.Join(home, "plugins")
 	_ = os.MkdirAll(dir, 0o700)
-	_ = os.WriteFile(filepath.Join(dir, "slack"), []byte("x"), 0o700) //nolint:gosec // test
+	_ = os.WriteFile(filepath.Join(dir, exe("slack")), []byte("x"), 0o700) //nolint:gosec // test
 	out, errOut, code := herd(t, home, "plugins")
 	if code != 0 || !strings.Contains(out, "slack") || !strings.Contains(out, "discovered") {
 		t.Fatalf("code %d out %q err %q", code, out, errOut)
@@ -61,7 +70,7 @@ func TestPluginsDescribeRunsTheBinaryOnRequest(t *testing.T) {
 	home := shortHome(t)
 	dir := filepath.Join(home, "plugins")
 	_ = os.MkdirAll(dir, 0o700)
-	copySelf(t, filepath.Join(dir, "recorder"))
+	copySelf(t, filepath.Join(dir, exe("recorder")))
 	t.Setenv("HERD_TEST_PLUGIN", "1")
 
 	out, errOut, code := herd(t, home, "plugins", "describe", "recorder")

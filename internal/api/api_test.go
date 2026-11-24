@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -161,8 +162,11 @@ func TestOverAUnixSocket(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 
 	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %v, %v", fi.Mode(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Fatalf("socket mode %v, want 0600", fi.Mode())
 	}
 	h, err := c.Health(t.Context())
 	if err != nil || h.Version != "v9" {

@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,14 +15,14 @@ func TestUnitsRunTheDaemonAtLogin(t *testing.T) {
 		contains []string
 		enable   string
 	}{
-		{"darwin", "/Users/sam/Library/LaunchAgents/dev.herd.daemon.plist", []string{
+		{"darwin", filepath.FromSlash("/Users/sam/Library/LaunchAgents/dev.herd.daemon.plist"), []string{
 			"<string>/opt/herd &amp; co/herd</string>", "<string>daemon</string>",
 			"<key>RunAtLoad</key>", "<key>KeepAlive</key>", "<key>HERD_HOME</key>", "<string>/Users/sam/.herd</string>",
 		}, "launchctl bootstrap"},
-		{"linux", "/Users/sam/.config/systemd/user/herd.service", []string{
+		{"linux", filepath.FromSlash("/Users/sam/.config/systemd/user/herd.service"), []string{
 			`ExecStart="/opt/herd & co/herd" daemon`, "Restart=on-failure", `Environment="HERD_HOME=/Users/sam/.herd"`, "WantedBy=default.target",
 		}, "systemctl --user enable --now herd"},
-		{"windows", "/Users/sam/.herd/herd-task.xml", []string{
+		{"windows", filepath.FromSlash("/Users/sam/.herd/herd-task.xml"), []string{
 			"<Command>/opt/herd &amp; co/herd</Command>", "<Arguments>daemon --home &quot;/Users/sam/.herd&quot;</Arguments>", "<LogonTrigger>",
 		}, "schtasks /Create"},
 	}
