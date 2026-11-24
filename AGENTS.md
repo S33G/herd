@@ -66,7 +66,9 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/core/` | Add, find, move and search items; change events |
 | `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
 | `internal/daemon/` | Wires store, index, core and API into the running daemon |
+| `internal/plugin/` | Plugin discovery, checksum pins, and JSON-RPC over stdio (`Serve`, `Load`) |
 | `internal/service/` | launchd, systemd and Task Scheduler files for `herd service` |
+| `examples/` | Small programs to copy, starting with a plugin |
 | `test/e2e/` | End-to-end tests run against the Docker mesh (build tag `e2e`) |
 | `test/mesh/` | Docker Compose test mesh |
 | `tools/` | Separate module pinning dev tools |

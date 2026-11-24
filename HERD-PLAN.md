@@ -939,6 +939,7 @@ HARD RULES
 | 14 Dec 2026 | README origin note is first person and unnamed. README includes a respectful "Why not Jira, Linear, Taskwarrior or Obsidian?" section with no digs. Keep the name Herd with no disambiguation line. | Personal but private; readers will ask the comparison question; the name stays. |
 | 14 Dec 2026 | Add TDD and unit tests from the first commit, linting, a dev setup for humans and coding agents, a Taskfile for common tasks, Docker for testing the mesh, and a self-hosted style README. | Requested by the author. A plugin-first, multi-platform, multi-machine tool needs a strong test harness from day one. |
 | 14 Dec 2026 | The daemon's local API is JSON over HTTP on a Unix socket on every platform, Windows included (AF_UNIX, Windows 10 1803 and later), with changes streamed as server-sent events. No named pipe. | One transport to build and test everywhere; the web UI can reuse the same handlers. |
+| 14 Dec 2026 | Plugins speak JSON-RPC (Go's net/rpc with the JSON codec) over their standard input and output, not HashiCorp go-plugin with gRPC. Herd does its own handshake cookie, version negotiation and checksum pinning. Transport plugins stay in-process until that contract settles. | No protobuf toolchain or extra dependency for contributors; JSON-RPC is easy to speak from other languages later; the features go-plugin adds are small to do directly. Supersedes the recommendation in Open questions. |
 
 | Date | Change | Details |
 | --- | --- | --- |
@@ -970,7 +971,7 @@ HARD RULES
 | --- | --- | --- |
 | Is "a plan is a task with a written plan attached" the right model, or should plans be a separate item type? | DM-1, TK-1 | One item type. Two types would need two boards, two lifecycles and rules for how they relate. |
 | Should the Doing timeout and the Going cold threshold be one clock? | KB-1, NG-1 | Yes. Doing timeout moves the item to Going cold in Todo; a second, longer quiet period triggers one keep, park or drop nudge. |
-| Which RPC for plugins: gRPC as in HashiCorp go-plugin, or something lighter over stdin and stdout? | PL-1, PL-2, PM-1 | go-plugin with gRPC. It already handles the handshake, protocol version negotiation, health checks and checksum verification, and gRPC would even let plugins be written in other languages later. |
+| Which RPC for plugins: gRPC as in HashiCorp go-plugin, or something lighter over stdin and stdout? | PL-1, PL-2, PM-1 | **Decided 14 Dec 2026: JSON-RPC over stdin and stdout; see Decisions.** Earlier recommendation: go-plugin with gRPC. It already handles the handshake, protocol version negotiation, health checks and checksum verification, and gRPC would even let plugins be written in other languages later. |
 | How many contract versions does the core support at once, and for how long? | PL-1, PL-2 | Current and previous major version, with a deprecation warning for at least one minor release before dropping the old one. |
 | Do plugins need a permission model? | PL-1 | For v1: explicit enable, declared capabilities shown at enable time, and checksum pinning. A real sandbox can wait. |
 | Do Storage and Transport need to be pluggable in v1? | PL-2 | Defined and versioned in v1, with one built-in implementation each. Open them to outside plugins once the contracts have settled. |

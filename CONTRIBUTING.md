@@ -53,3 +53,21 @@ Herd never touches your own `~/.herd`.
 ## Coding agents
 
 Agents should read [AGENTS.md](AGENTS.md). It has the commands, rules and definition of done.
+
+## Writing a plugin
+
+A plugin is a Go program that implements one contract from `internal/contract` (Source,
+Sink, NudgeType, HandoffTarget or Store) and calls `plugin.Serve` from `main`. The daemon
+starts it and talks to it over JSON-RPC on its standard input and output.
+[`examples/hello-sink`](examples/hello-sink/main.go) is a complete one in 40 lines.
+
+1. Write the contract test first: `contracttest.Sink(t, ...)` (or the kit for your contract).
+2. Implement the contract and call `plugin.Serve(yourValue)` in `main`.
+3. Build it into the plugin folder: `go build -o ~/.herd/plugins/my-plugin ./path/to/it`.
+4. `herd plugins describe my-plugin` shows what it says it is and the checksum to pin.
+5. Enable it in `~/.herd/config.yaml` under `plugins.enabled`, with that checksum. Rebuilding
+   changes the checksum, and Herd refuses the plugin until you update the pin.
+
+Plugins live in this repository for now: the contracts are in `internal/` until the module
+has a public import path.
+
