@@ -3,7 +3,7 @@
 
 FROM golang:1.26-alpine AS build
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
@@ -16,6 +16,6 @@ RUN apk add --no-cache git ca-certificates \
 COPY --from=build /out/herd /usr/local/bin/herd
 USER herd
 WORKDIR /home/herd
-HEALTHCHECK --interval=5s --timeout=3s --retries=3 CMD ["herd", "version"]
-# No daemon yet, so the node idles. Replace with `herd daemon` once it exists.
-CMD ["sleep", "infinity"]
+ENV HERD_HOME=/home/herd/.herd
+HEALTHCHECK --interval=5s --timeout=3s --retries=5 CMD ["herd", "status"]
+CMD ["herd", "daemon"]

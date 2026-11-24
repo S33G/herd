@@ -1,10 +1,9 @@
 # A small fake fleet for testing the mesh on one machine.
 # Use it through Task: task mesh:up, task test:e2e, task mesh:partition, task mesh:down.
 #
-# Today the nodes run the herd image with no daemon (it doesn't exist yet), so the
-# end-to-end tests check the harness itself: every node is healthy, can reach the
-# shared Git remote, and partitions and heals as expected. As the daemon and mesh
-# land, nodes switch to `herd daemon` and the tests grow with them.
+# Each node runs `herd daemon`. The end-to-end tests check that every node is healthy,
+# answers on its local API, can reach the shared Git remote, and partitions and heals
+# as expected. The tests grow as the mesh lands.
 
 name: herd-mesh
 

@@ -40,6 +40,22 @@ func TestEveryNodeRunsHerd(t *testing.T) {
 	}
 }
 
+func TestEveryNodeRunsADaemonThatTakesItems(t *testing.T) {
+	for _, n := range nodes {
+		if out, err := onNode(t, n, "herd", "status"); err != nil || !strings.Contains(out, "running") {
+			t.Errorf("%s: herd status = %q, %v", n, out, err)
+			continue
+		}
+		if out, err := onNode(t, n, "herd", "add", "e2e check on "+n); err != nil {
+			t.Errorf("%s: herd add: %v\n%s", n, err, out)
+			continue
+		}
+		if out, err := onNode(t, n, "herd", "search", "e2e"); err != nil || !strings.Contains(out, "e2e check on "+n) {
+			t.Errorf("%s: herd search = %q, %v", n, out, err)
+		}
+	}
+}
+
 func TestEveryNodeReachesTheGitRemote(t *testing.T) {
 	for _, n := range nodes {
 		if out, err := onNode(t, n, "git", "ls-remote", remoteURL); err != nil {
