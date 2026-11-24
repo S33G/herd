@@ -98,3 +98,32 @@ func FuzzParseState(f *testing.F) {
 		}
 	})
 }
+
+func TestEveryStateHasADistinctGlyphAndAColour(t *testing.T) {
+	glyphs := map[string]lifecycle.State{}
+	for _, s := range lifecycle.All() {
+		g := s.Glyph()
+		if g == "" || s.Colour() == "" {
+			t.Errorf("%s: glyph %q colour %q", s, g, s.Colour())
+		}
+		if other, dup := glyphs[g]; dup {
+			t.Errorf("%s and %s share glyph %q", s, other, g)
+		}
+		glyphs[g] = s
+	}
+}
+
+func TestColoursFollowThePlan(t *testing.T) {
+	want := map[lifecycle.State]lifecycle.Colour{lifecycle.Moving: lifecycle.Green, lifecycle.NeedsYou: lifecycle.Amber, lifecycle.GoingCold: lifecycle.Blue, lifecycle.Parked: lifecycle.Grey, lifecycle.Done: lifecycle.MutedGreen}
+	for s, c := range want {
+		if s.Colour() != c {
+			t.Errorf("%s is %s, want %s", s, s.Colour(), c)
+		}
+	}
+}
+
+func TestLabelsAreHumanReadable(t *testing.T) {
+	if lifecycle.NeedsYou.Label() != "Needs you" || lifecycle.GoingCold.Label() != "Going cold" || lifecycle.Moving.Label() != "Moving" {
+		t.Fatalf("labels: %q %q %q", lifecycle.NeedsYou.Label(), lifecycle.GoingCold.Label(), lifecycle.Moving.Label())
+	}
+}
