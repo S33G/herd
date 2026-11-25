@@ -108,3 +108,15 @@ func TestPluginFolderDefaultsUnderHomeWithOrWithoutAFile(t *testing.T) {
 		t.Fatalf("with file: %q, %v", cfg.Plugins.Dir, err)
 	}
 }
+
+func TestNoteTogglesDefaultOnAndCanBeSwitchedOff(t *testing.T) {
+	if n := config.Default().Notes; !n.Show || !n.Nest || !n.FreeFloating || !n.FromTools {
+		t.Fatalf("defaults: %+v", n)
+	}
+	home := t.TempDir()
+	_ = os.WriteFile(filepath.Join(home, "config.yaml"), []byte("notes:\n  from_tools: false\n"), 0o600)
+	cfg, err := config.Load(home)
+	if err != nil || cfg.Notes.FromTools || !cfg.Notes.Show {
+		t.Fatalf("got %+v, %v", cfg.Notes, err)
+	}
+}

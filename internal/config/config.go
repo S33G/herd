@@ -23,6 +23,7 @@ import (
 type Config struct {
 	Scan    Scan                `yaml:"scan"`
 	Board   Board               `yaml:"board"`
+	Notes   Notes               `yaml:"notes"`
 	Spaces  map[string][]string `yaml:"spaces"` // space name -> folders auto-tagged to it
 	Nudges  Nudges              `yaml:"nudges"`
 	Modules Modules             `yaml:"modules"`
@@ -55,6 +56,14 @@ type Board struct {
 func (b Board) ActivityOn(name string) bool {
 	on, ok := b.Activity[name]
 	return !ok || on
+}
+
+// Notes are the display toggles for notes. All on by default.
+type Notes struct {
+	Show         bool `yaml:"show"`          // show notes at all
+	Nest         bool `yaml:"nest"`          // show notes under their parent task
+	FreeFloating bool `yaml:"free_floating"` // show notes with no parent (the inbox)
+	FromTools    bool `yaml:"from_tools"`    // show notes written by connected tools
 }
 
 // Nudges configures nudges and the daily digest.
@@ -150,6 +159,7 @@ func Default() Config {
 	return Config{
 		Scan:    Scan{Ignore: []string{"node_modules", "vendor", "build", "dist", "target", ".venv"}, Depth: 4, Interval: item.Duration(10 * time.Minute)},
 		Board:   Board{DoingTimeout: item.Duration(72 * time.Hour), ColdNudgeAfter: item.Duration(14 * 24 * time.Hour)},
+		Notes:   Notes{Show: true, Nest: true, FreeFloating: true, FromTools: true},
 		Web:     Listen{Addr: "127.0.0.1:7070"},
 		Metrics: Listen{Addr: "127.0.0.1:9477"},
 		Mesh:    Mesh{Transport: "mtls", Interval: item.Duration(30 * time.Second)},
