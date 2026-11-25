@@ -1,0 +1,123 @@
+// Package state keeps the history Herd can't rebuild from item files:
+// when each item last saw activity, sweeps that can be undone, and later
+// nudge, snooze and dismissal history. It lives in ~/.herd/state.
+package state
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite" // registers the "sqlite" driver
+
+	"herd/internal/lifecycle"
+)
+
+const stamp = "2006-01-02T15:04:05.000000000Z07:00"
+
+var migrations = []string{
+	`CREATE TABLE activity (id TEXT PRIMARY KEY, at TEXT NOT NULL, source TEXT NOT NULL);
+	 CREATE TABLE sweeps (id TEXT PRIMARY KEY, prev TEXT NOT NULL, at TEXT NOT NULL);`,
+}
+
+// DB is the open state database.
+type DB struct{ db *sql.DB }
+
+// Open opens or creates the state database at path, applying any new
+// migrations. Migrations only ever add; history is never thrown away.
+func Open(path string) (*DB, error) {
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if v > len(migrations) {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s is from a newer Herd (schema %d)", path, v)
+	}
+	for i := v; i < len(migrations); i++ {
+		if _, err := db.Exec(migrations[i]); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("migrate state to %d: %w", i+1, err)
+		}
+		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
+	return &DB{db: db}, nil
+}
+
+// Close closes the database.
+func (d *DB) Close() error { return d.db.Close() }
+
+// Touch records activity on an item, keeping the latest time.
+func (d *DB) Touch(ctx context.Context, id string, at time.Time, source string) error {
+	_, err := d.db.ExecContext(ctx, `
+		INSERT INTO activity (id, at, source) VALUES (?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET at = excluded.at, source = excluded.source
+		WHERE excluded.at > activity.at`,
+		id, at.UTC().Format(stamp), source)
+	return err
+}
+
+// LastActivity returns when an item last saw activity.
+func (d *DB) LastActivity(ctx context.Context, id string) (time.Time, bool, error) {
+	var s string
+	err := d.db.QueryRowContext(ctx, "SELECT at FROM activity WHERE id = ?", id).Scan(&s)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	t, err := time.Parse(stamp, s)
+	return t, err == nil, err
+}
+
+// AllActivity returns every item's last activity.
+func (d *DB) AllActivity(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := d.db.QueryContext(ctx, "SELECT id, at FROM activity")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var id, s string
+		if err := rows.Scan(&id, &s); err != nil {
+			return nil, err
+		}
+		if t, err := time.Parse(stamp, s); err == nil {
+			out[id] = t
+		}
+	}
+	return out, rows.Err()
+}
+
+// RecordSweep remembers the state a sweep moved an item out of, so it can
+// be undone.
+func (d *DB) RecordSweep(ctx context.Context, id string, prev lifecycle.State, at time.Time) error {
+	_, err := d.db.ExecContext(ctx, "INSERT OR REPLACE INTO sweeps (id, prev, at) VALUES (?, ?, ?)", id, string(prev), at.UTC().Format(stamp))
+	return err
+}
+
+// TakeSweep returns and forgets the state an item was swept from.
+func (d *DB) TakeSweep(ctx context.Context, id string) (lifecycle.State, bool, error) {
+	var prev string
+	err := d.db.QueryRowContext(ctx, "DELETE FROM sweeps WHERE id = ? RETURNING prev", id).Scan(&prev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return lifecycle.State(prev), true, nil
+}
