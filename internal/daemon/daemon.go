@@ -18,6 +18,7 @@ import (
 	"herd/internal/config"
 	"herd/internal/core"
 	"herd/internal/index"
+	"herd/internal/state"
 	"herd/internal/store/fsstore"
 )
 
@@ -39,7 +40,8 @@ func Run(ctx context.Context, o Options) error {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	if _, err := config.Load(o.Home); err != nil {
+	cfg, err := config.Load(o.Home)
+	if err != nil {
 		return err
 	}
 	for _, d := range []string{"items", "state"} {
@@ -72,11 +74,21 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer ix.Close() //nolint:errcheck // closing on the way out
-	c, err := core.New(ctx, core.Options{Clock: o.Clock, Store: store, Index: ix})
+	sdb, err := state.Open(filepath.Join(o.Home, "state", "state.db"))
 	if err != nil {
 		_ = l.Close()
 		return err
 	}
+	defer sdb.Close() //nolint:errcheck // closing on the way out
+	c, err := core.New(ctx, core.Options{
+		Clock: o.Clock, Store: store, Index: ix, State: sdb,
+		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
+	})
+	if err != nil {
+		_ = l.Close()
+		return err
+	}
+	go sweepLoop(ctx, o.Clock, c, logf)
 
 	srv := &http.Server{
 		Handler:           api.NewServer(c, o.Clock, o.Version),
@@ -101,4 +113,24 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	return nil
+}
+
+// SweepEvery is how often the daemon looks for quiet Doing tasks.
+const SweepEvery = time.Minute
+
+func sweepLoop(ctx context.Context, clk clock.Clock, c *core.Core, logf func(string, ...any)) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-clk.After(SweepEvery):
+		}
+		moved, err := c.Sweep(ctx)
+		if err != nil {
+			logf("sweep: %v", err)
+		}
+		for _, it := range moved {
+			logf("going cold: %s (%s)", it.Title, it.ShortID())
+		}
+	}
 }

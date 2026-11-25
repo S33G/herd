@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -104,5 +105,38 @@ func TestSecondDaemonRefusesToStart(t *testing.T) {
 	err := daemon.Run(t.Context(), daemon.Options{Home: home, Clock: clock.NewFake(time.Time{})})
 	if !errors.Is(err, api.ErrAlreadyRunning) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDaemonSweepsQuietDoingTasks(t *testing.T) {
+	home := shortHome(t)
+	clk := clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clk, Version: "t"}) }()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+
+	it, _ := c.Add(t.Context(), api.AddRequest{Title: "goes quiet"})
+	if _, err := c.Move(t.Context(), it.ShortID, "moving", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Step past the default 72h timeout one sweep interval at a time.
+	deadline := time.After(10 * time.Second)
+	for {
+		got, _ := c.Get(t.Context(), it.ShortID)
+		if got.State == "going_cold" {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("never swept; state %s at %v", got.State, clk.Now())
+		default:
+		}
+		if clk.Waiters() > 0 {
+			clk.Advance(time.Hour)
+		} else {
+			runtime.Gosched() // let the sweep loop park on the fake clock
+		}
 	}
 }
