@@ -244,6 +244,7 @@ func (c *Core) Update(ctx context.Context, ref string, change func(*item.Item) e
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	it = it.Clone() // never change the stored copy in place
 	if err := change(&it); err != nil {
 		return item.Item{}, err
 	}

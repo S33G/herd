@@ -327,3 +327,20 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestCloneSharesNothingMutable(t *testing.T) {
+	raw := "---\nid: 01JF0000000000000000000000\ntype: task\ntitle: x\nstate: captured\nspaces: [work]\nlinks:\n  repo: r\ntags: [a]\ncustom: kept # note\n---\n"
+	orig, err := item.Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := orig.Clone()
+	c.Spaces[0], c.Tags[0], c.Links["repo"] = "home", "b", "other"
+	if orig.Spaces[0] != "work" || orig.Tags[0] != "a" || orig.Links["repo"] != "r" {
+		t.Fatalf("clone shares state with the original: %+v", orig)
+	}
+	out, _ := item.Marshal(c)
+	if !strings.Contains(string(out), "custom: kept # note") {
+		t.Fatalf("clone lost unknown fields:\n%s", out)
+	}
+}

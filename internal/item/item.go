@@ -10,11 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/oklog/ulid/v2"
+	"go.yaml.in/yaml/v3"
 
 	"herd/internal/clock"
 	"herd/internal/lifecycle"
@@ -198,4 +201,36 @@ func Slug(title string) string {
 		return "untitled"
 	}
 	return s
+}
+
+// Clone returns a copy that shares no slices, maps or parsed YAML with it,
+// so changing one never changes the other.
+func (it Item) Clone() Item {
+	c := it
+	c.Spaces = slices.Clone(it.Spaces)
+	c.Tags = slices.Clone(it.Tags)
+	c.Links = maps.Clone(it.Links)
+	c.comments = maps.Clone(it.comments)
+	if it.extra != nil {
+		c.extra = make([]extraField, len(it.extra))
+		for i, f := range it.extra {
+			c.extra[i] = extraField{key: f.key, keyN: copyNode(f.keyN), value: copyNode(f.value)}
+		}
+	}
+	return c
+}
+
+func copyNode(n *yaml.Node) *yaml.Node {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	if n.Content != nil {
+		c.Content = make([]*yaml.Node, len(n.Content))
+		for i, k := range n.Content {
+			c.Content[i] = copyNode(k)
+		}
+	}
+	c.Alias = copyNode(n.Alias)
+	return &c
 }

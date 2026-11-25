@@ -72,7 +72,7 @@ func (d *Dir) Get(_ context.Context, id ulid.ULID) (item.Item, error) {
 	if !ok {
 		return item.Item{}, contract.ErrNotFound
 	}
-	return it, nil
+	return it.Clone(), nil
 }
 
 // Path returns the file an item lives in.
@@ -103,7 +103,7 @@ func (d *Dir) Put(_ context.Context, it item.Item) error {
 		}
 		delete(d.sums, old)
 	}
-	d.items[it.ID], d.paths[it.ID], d.sums[path], d.own[path] = it, path, sum, sum
+	d.items[it.ID], d.paths[it.ID], d.sums[path], d.own[path] = it.Clone(), path, sum, sum
 	d.notify(contract.Change{Op: contract.ChangePut, ID: it.ID, Item: it})
 	return nil
 }
@@ -133,7 +133,7 @@ func (d *Dir) List(_ context.Context, f contract.Filter) ([]item.Item, error) {
 	var out []item.Item
 	for _, it := range d.items {
 		if f.Match(it) {
-			out = append(out, it)
+			out = append(out, it.Clone())
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID.Compare(out[j].ID) < 0 })
