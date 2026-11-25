@@ -35,6 +35,8 @@ type Options struct {
 	DoingTimeout time.Duration
 	// ActivityOn says whether an activity source counts. Nil counts all.
 	ActivityOn func(source string) bool
+	// SpacesFor maps a folder to the spaces configured for it.
+	SpacesFor func(path string) []string
 	// Entropy for new IDs. Defaults to crypto/rand.
 	Entropy io.Reader
 }
@@ -48,6 +50,7 @@ type Core struct {
 	entropy io.Reader
 	timeout time.Duration
 	counts  func(string) bool
+	spaces  func(string) []string
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -68,9 +71,12 @@ func New(ctx context.Context, o Options) (*Core, error) {
 	if o.ActivityOn == nil {
 		o.ActivityOn = func(string) bool { return true }
 	}
+	if o.SpacesFor == nil {
+		o.SpacesFor = func(string) []string { return nil }
+	}
 	c := &Core{
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
-		timeout: o.DoingTimeout, counts: o.ActivityOn,
+		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
@@ -132,6 +138,9 @@ func (c *Core) Add(ctx context.Context, r AddRequest) (item.Item, error) {
 	if err != nil {
 		return item.Item{}, err
 	}
+	if len(r.Spaces) == 0 {
+		r.Spaces = c.inheritSpaces(ctx, parent, r.Links["repo"])
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -160,6 +169,24 @@ func (c *Core) resolveParent(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("parent: %w", err)
 	}
 	return p.ID.String(), nil
+}
+
+// inheritSpaces gives a new item its parent's spaces, or those configured
+// for its folder or repo.
+func (c *Core) inheritSpaces(ctx context.Context, parent, repo string) []string {
+	if parent != "" {
+		if id, err := ulid.ParseStrict(parent); err == nil {
+			if p, err := c.store.Get(ctx, id); err == nil {
+				return p.Spaces
+			}
+		} else if sp := c.spaces(parent); len(sp) > 0 {
+			return sp
+		}
+	}
+	if repo != "" {
+		return c.spaces(repo)
+	}
+	return nil
 }
 
 func (c *Core) put(ctx context.Context, it item.Item) error {

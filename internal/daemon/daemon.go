@@ -83,6 +83,7 @@ func Run(ctx context.Context, o Options) error {
 	c, err := core.New(ctx, core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
+		SpacesFor: func(p string) []string { return cfg.SpacesFor(config.ExpandHome(p)) },
 	})
 	if err != nil {
 		_ = l.Close()

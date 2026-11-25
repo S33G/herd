@@ -211,3 +211,32 @@ func TestParentsAreItemsOrPaths(t *testing.T) {
 		t.Fatal("unknown parent accepted")
 	}
 }
+
+func TestSpacesAreInheritedUnlessGiven(t *testing.T) {
+	r := newRigWith(t, func(o *core.Options) {
+		o.SpacesFor = func(path string) []string {
+			if strings.HasPrefix(path, "/code/work") {
+				return []string{"work"}
+			}
+			return nil
+		}
+	})
+	ctx := t.Context()
+	epic, _ := r.core.Add(ctx, core.AddRequest{Title: "epic", Spaces: []string{"org-a"}})
+	child, _ := r.core.Add(ctx, core.AddRequest{Title: "child", Parent: epic.ShortID()})
+	if len(child.Spaces) != 1 || child.Spaces[0] != "org-a" {
+		t.Errorf("from parent item: %v", child.Spaces)
+	}
+	inFolder, _ := r.core.Add(ctx, core.AddRequest{Title: "in folder", Parent: "/code/work/gantry"})
+	if len(inFolder.Spaces) != 1 || inFolder.Spaces[0] != "work" {
+		t.Errorf("from folder: %v", inFolder.Spaces)
+	}
+	inRepo, _ := r.core.Add(ctx, core.AddRequest{Title: "in repo", Links: map[string]string{"repo": "/code/work/gantry"}})
+	if len(inRepo.Spaces) != 1 || inRepo.Spaces[0] != "work" {
+		t.Errorf("from repo link: %v", inRepo.Spaces)
+	}
+	own, _ := r.core.Add(ctx, core.AddRequest{Title: "own", Parent: epic.ShortID(), Spaces: []string{"personal"}})
+	if len(own.Spaces) != 1 || own.Spaces[0] != "personal" {
+		t.Errorf("override: %v", own.Spaces)
+	}
+}
