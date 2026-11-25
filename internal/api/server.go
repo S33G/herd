@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"herd/internal/board"
 	"herd/internal/clock"
 	"herd/internal/contract"
 	"herd/internal/core"
@@ -37,7 +38,10 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/items", s.list)
 	s.mux.HandleFunc("POST /v1/items", s.add)
 	s.mux.HandleFunc("GET /v1/items/{ref}", s.get)
+	s.mux.HandleFunc("PATCH /v1/items/{ref}", s.edit)
 	s.mux.HandleFunc("POST /v1/items/{ref}/move", s.move)
+	s.mux.HandleFunc("POST /v1/items/{ref}/undo", s.undo)
+	s.mux.HandleFunc("GET /v1/board", s.board)
 	s.mux.HandleFunc("GET /v1/search", s.search)
 	s.mux.HandleFunc("POST /v1/rescan", s.rescan)
 	s.mux.HandleFunc("GET /v1/events", s.events)
@@ -158,6 +162,57 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
+	var req EditRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	it, err := s.core.Edit(r.Context(), r.PathValue("ref"), core.EditRequest{
+		Title: req.Title, Body: req.Body, Spaces: req.Spaces, Tags: req.Tags, Parent: req.Parent,
+		Links: req.Links, DoingTimeout: req.DoingTimeout, Timebox: req.Timebox, ParkUntil: req.ParkUntil,
+		Pinned: req.Pinned, Breadcrumb: req.Breadcrumb,
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
+	it, err := s.core.Undo(r.Context(), r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) board(w http.ResponseWriter, r *http.Request) {
+	entries, err := s.core.Entries(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	q := r.URL.Query()
+	v := board.View{Space: q.Get("space"), ShowParked: q.Get("parked") == "1"}
+	cols := board.Columns(entries, v)
+	reply(w, http.StatusOK, Board{
+		Today: boardEntries(board.Today(entries, v.Space)),
+		Todo:  boardEntries(cols[lifecycle.Todo]),
+		Doing: boardEntries(cols[lifecycle.Doing]),
+		Done:  boardEntries(cols[lifecycle.DoneColumn]),
+	})
+}
+
+func boardEntries(es []board.Entry) []BoardEntry {
+	out := make([]BoardEntry, len(es))
+	for i, e := range es {
+		out[i] = BoardEntry{Item: FromItem(e.Item), LastActivity: e.LastActivity}
+	}
+	return out
 }
 
 func (s *Server) rescan(w http.ResponseWriter, r *http.Request) {

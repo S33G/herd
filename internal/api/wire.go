@@ -94,3 +94,33 @@ type Event struct {
 	ID   string `json:"id"`
 	Item *Item  `json:"item,omitempty"`
 }
+
+// EditRequest changes an item. Absent fields are left alone; a link set
+// to "" is removed.
+type EditRequest struct {
+	Title        *string           `json:"title,omitempty"`
+	Body         *string           `json:"body,omitempty"`
+	Spaces       *[]string         `json:"spaces,omitempty"`
+	Tags         *[]string         `json:"tags,omitempty"`
+	Parent       *string           `json:"parent,omitempty"`
+	Links        map[string]string `json:"links,omitempty"`
+	DoingTimeout *string           `json:"doing_timeout,omitempty"`
+	Timebox      *string           `json:"timebox,omitempty"`
+	ParkUntil    *string           `json:"park_until,omitempty"`
+	Pinned       *bool             `json:"pinned,omitempty"`
+	Breadcrumb   *string           `json:"breadcrumb,omitempty"`
+}
+
+// BoardEntry is a task on the board with when it last saw activity.
+type BoardEntry struct {
+	Item
+	LastActivity time.Time `json:"last_activity"`
+}
+
+// Board is the Today strip and the three columns.
+type Board struct {
+	Today []BoardEntry `json:"today"`
+	Todo  []BoardEntry `json:"todo"`
+	Doing []BoardEntry `json:"doing"`
+	Done  []BoardEntry `json:"done"`
+}

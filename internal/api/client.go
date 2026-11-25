@@ -153,6 +153,29 @@ func (c *Client) Move(ctx context.Context, ref, state, reason string) (Item, err
 	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/move", MoveRequest{State: state, Reason: reason}, &it)
 }
 
+// Edit changes an item.
+func (c *Client) Edit(ctx context.Context, ref string, r EditRequest) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPatch, "/v1/items/"+url.PathEscape(ref), r, &it)
+}
+
+// Undo puts a swept task back where it was.
+func (c *Client) Undo(ctx context.Context, ref string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/undo", nil, &it)
+}
+
+// Board returns the Today strip and columns for a space ("" for all).
+func (c *Client) Board(ctx context.Context, space string, parked bool) (Board, error) {
+	v := url.Values{}
+	set(v, "space", space)
+	if parked {
+		v.Set("parked", "1")
+	}
+	var b Board
+	return b, c.do(ctx, http.MethodGet, "/v1/board?"+v.Encode(), nil, &b)
+}
+
 // Rescan asks the daemon to re-read item files edited outside Herd.
 func (c *Client) Rescan(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/v1/rescan", nil, nil)

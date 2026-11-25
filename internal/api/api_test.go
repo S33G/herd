@@ -194,3 +194,28 @@ func TestStaleSocketIsReplaced(t *testing.T) {
 	}
 	_ = l.Close()
 }
+
+func TestEditUndoAndBoard(t *testing.T) {
+	c := newClient(t)
+	ctx := t.Context()
+	it, _ := c.Add(ctx, api.AddRequest{Title: "first", Spaces: []string{"work"}})
+	title, pinned := "renamed", true
+	got, err := c.Edit(ctx, it.ShortID, api.EditRequest{Title: &title, Pinned: &pinned, Links: map[string]string{"repo": "gantry-ops"}})
+	if err != nil || got.Title != "renamed" || !got.Pinned || got.Links["repo"] != "gantry-ops" {
+		t.Fatalf("edit: %+v, %v", got, err)
+	}
+	if _, err := c.Move(ctx, it.ShortID, "moving", ""); err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Board(ctx, "work", false)
+	if err != nil || len(b.Doing) != 1 || len(b.Today) != 1 || b.Today[0].Title != "renamed" || b.Doing[0].LastActivity.IsZero() {
+		t.Fatalf("board: %+v, %v", b, err)
+	}
+	if other, _ := c.Board(ctx, "personal", false); len(other.Doing) != 0 {
+		t.Fatalf("space filter ignored: %+v", other)
+	}
+	var se *api.StatusError
+	if _, err := c.Undo(ctx, it.ShortID); !errors.As(err, &se) || se.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("undo with nothing swept: %v", err)
+	}
+}
