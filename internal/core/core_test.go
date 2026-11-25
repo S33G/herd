@@ -13,6 +13,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
+	"herd/internal/state"
 	"herd/internal/store/fsstore"
 )
 
@@ -22,7 +23,9 @@ type rig struct {
 	store *fsstore.Dir
 }
 
-func newRig(t *testing.T) rig {
+func newRig(t *testing.T) rig { t.Helper(); return newRigWith(t, nil) }
+
+func newRigWith(t *testing.T, tweak func(*core.Options)) rig {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := fsstore.Open(filepath.Join(dir, "items"))
@@ -34,8 +37,17 @@ func newRig(t *testing.T) rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ix.Close() })
+	sdb, err := state.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sdb.Close() })
 	clk := clock.NewFake(time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC))
-	c, err := core.New(t.Context(), core.Options{Clock: clk, Store: st, Index: ix})
+	o := core.Options{Clock: clk, Store: st, Index: ix, State: sdb, DoingTimeout: 72 * time.Hour}
+	if tweak != nil {
+		tweak(&o)
+	}
+	c, err := core.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}

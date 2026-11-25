@@ -21,6 +21,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
+	"herd/internal/state"
 )
 
 // Options configures a Core.
@@ -28,6 +29,12 @@ type Options struct {
 	Clock clock.Clock
 	Store contract.Store
 	Index *index.Index
+	// State keeps activity and undo history.
+	State *state.DB
+	// DoingTimeout is how long a Doing task may sit quiet. Defaults to 72h.
+	DoingTimeout time.Duration
+	// ActivityOn says whether an activity source counts. Nil counts all.
+	ActivityOn func(source string) bool
 	// Entropy for new IDs. Defaults to crypto/rand.
 	Entropy io.Reader
 }
@@ -37,7 +44,10 @@ type Core struct {
 	clock   clock.Clock
 	store   contract.Store
 	index   *index.Index
+	state   *state.DB
 	entropy io.Reader
+	timeout time.Duration
+	counts  func(string) bool
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -46,13 +56,22 @@ type Core struct {
 // New starts a Core: it rebuilds the index from the store and follows the
 // store's changes until ctx ends.
 func New(ctx context.Context, o Options) (*Core, error) {
-	if o.Clock == nil || o.Store == nil || o.Index == nil {
-		return nil, errors.New("core: clock, store and index are required")
+	if o.Clock == nil || o.Store == nil || o.Index == nil || o.State == nil {
+		return nil, errors.New("core: clock, store, index and state are required")
 	}
 	if o.Entropy == nil {
 		o.Entropy = rand.Reader
 	}
-	c := &Core{clock: o.Clock, store: o.Store, index: o.Index, entropy: o.Entropy}
+	if o.DoingTimeout <= 0 {
+		o.DoingTimeout = 72 * time.Hour
+	}
+	if o.ActivityOn == nil {
+		o.ActivityOn = func(string) bool { return true }
+	}
+	c := &Core{
+		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
+		timeout: o.DoingTimeout, counts: o.ActivityOn,
+	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("watch store: %w", err)
@@ -235,8 +254,17 @@ func (c *Core) Update(ctx context.Context, ref string, change func(*item.Item) e
 	return it, c.put(ctx, it)
 }
 
-// Move changes a task's state. Dropping needs a reason.
+// Move changes a task's state. Dropping needs a reason. Moving a task
+// into Doing starts its timeout afresh.
 func (c *Core) Move(ctx context.Context, ref string, to lifecycle.State, reason string) (item.Item, error) {
+	it, err := c.move(ctx, ref, to, reason)
+	if err == nil && to.Column() == lifecycle.Doing {
+		err = c.state.Touch(ctx, it.ID.String(), c.clock.Now(), "board")
+	}
+	return it, err
+}
+
+func (c *Core) move(ctx context.Context, ref string, to lifecycle.State, reason string) (item.Item, error) {
 	return c.Update(ctx, ref, func(it *item.Item) error {
 		if it.Type != item.Task {
 			return fmt.Errorf("only tasks have a state; %q is a %s", it.Title, it.Type)

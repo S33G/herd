@@ -16,6 +16,8 @@ type EventKind string
 const (
 	ItemChanged EventKind = "item.changed"
 	ItemRemoved EventKind = "item.removed"
+	// ItemSwept is a quiet Doing task moved to Going cold; it can be undone.
+	ItemSwept EventKind = "item.swept"
 )
 
 // Event is one change, sent to subscribers such as the web UI's live feed.

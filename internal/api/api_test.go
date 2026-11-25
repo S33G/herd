@@ -14,6 +14,7 @@ import (
 	"herd/internal/clock"
 	"herd/internal/core"
 	"herd/internal/index"
+	"herd/internal/state"
 	"herd/internal/store/fsstore"
 )
 
@@ -29,7 +30,12 @@ func newCore(t *testing.T) *core.Core {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ix.Close() })
-	c, err := core.New(t.Context(), core.Options{Clock: clock.NewFake(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)), Store: st, Index: ix})
+	sdb, err := state.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sdb.Close() })
+	c, err := core.New(t.Context(), core.Options{Clock: clock.NewFake(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)), Store: st, Index: ix, State: sdb})
 	if err != nil {
 		t.Fatal(err)
 	}

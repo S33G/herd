@@ -1,0 +1,127 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"herd/internal/board"
+	"herd/internal/contract"
+	"herd/internal/item"
+	"herd/internal/lifecycle"
+)
+
+// Activity sources, matching the keys of board.activity in config.
+const (
+	FromCommits  = "commits"
+	FromPushes   = "pushes"
+	FromSaves    = "saves"
+	FromEdits    = "edits"
+	FromSessions = "sessions"
+)
+
+// Touch records activity on an item from a source such as FromCommits.
+// Sources switched off in config are ignored. Herd's own writes never
+// call this.
+func (c *Core) Touch(ctx context.Context, id ulid.ULID, source string, at time.Time) error {
+	if !c.counts(source) {
+		return nil
+	}
+	return c.state.Touch(ctx, id.String(), at, source)
+}
+
+// Entries returns every item with its last activity, for the board.
+func (c *Core) Entries(ctx context.Context) ([]board.Entry, error) {
+	items, err := c.store.List(ctx, contract.Filter{})
+	if err != nil {
+		return nil, err
+	}
+	act, err := c.state.AllActivity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]board.Entry, len(items))
+	for i, it := range items {
+		out[i] = board.Entry{Item: it, LastActivity: lastActivity(it, act)}
+	}
+	return out, nil
+}
+
+// lastActivity falls back to when the item was last changed, for tasks
+// moved by hand in their files.
+func lastActivity(it item.Item, act map[string]time.Time) time.Time {
+	if t, ok := act[it.ID.String()]; ok {
+		return t
+	}
+	if !it.Updated.IsZero() {
+		return it.Updated
+	}
+	return it.Created
+}
+
+// Sweep moves Doing tasks that have been quiet for their timeout to Going
+// cold, with a breadcrumb, and returns them. Each can be undone once.
+func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
+	entries, err := c.Entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := c.clock.Now()
+	var moved []item.Item
+	for _, e := range entries {
+		it := e.Item
+		if it.Type != item.Task || it.State.Column() != lifecycle.Doing {
+			continue
+		}
+		timeout := c.timeout
+		if it.DoingTimeout > 0 {
+			timeout = time.Duration(it.DoingTimeout)
+		}
+		if now.Sub(e.LastActivity) < timeout {
+			continue
+		}
+		prev := it.State
+		swept, err := c.Update(ctx, it.ID.String(), func(i *item.Item) error {
+			i.State = lifecycle.GoingCold
+			if i.Breadcrumb == "" {
+				i.Breadcrumb = "quiet since " + e.LastActivity.Format("2 Jan 15:04")
+			}
+			return nil
+		})
+		if err != nil {
+			return moved, err
+		}
+		if err := c.state.RecordSweep(ctx, it.ID.String(), prev, now); err != nil {
+			return moved, err
+		}
+		c.subs.publish(Event{Kind: ItemSwept, ID: swept.ID, Item: swept})
+		moved = append(moved, swept)
+	}
+	return moved, nil
+}
+
+// Undo puts a swept task back where it was and restarts its timeout.
+func (c *Core) Undo(ctx context.Context, ref string) (item.Item, error) {
+	it, err := c.Get(ctx, ref)
+	if err != nil {
+		return item.Item{}, err
+	}
+	prev, ok, err := c.state.TakeSweep(ctx, it.ID.String())
+	if err != nil {
+		return item.Item{}, err
+	}
+	if !ok || it.State != lifecycle.GoingCold {
+		return item.Item{}, fmt.Errorf("%q wasn't moved by a sweep, so there's nothing to undo", it.Title)
+	}
+	back, err := c.Update(ctx, it.ID.String(), func(i *item.Item) error {
+		i.State = prev
+		return nil
+	})
+	if err != nil {
+		return item.Item{}, errors.Join(err, c.state.RecordSweep(ctx, it.ID.String(), prev, c.clock.Now()))
+	}
+	return back, c.state.Touch(ctx, it.ID.String(), c.clock.Now(), "undo")
+}
