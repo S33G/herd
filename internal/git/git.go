@@ -1,0 +1,186 @@
+// Package git reads repositories without changing them. It runs the git
+// binary with optional locks off, only ever with read-only subcommands, and
+// never fetches: Herd never changes the user's work.
+package git
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// ErrNotRepo is returned by Open for a folder that isn't in a git repo.
+var ErrNotRepo = errors.New("git: not a repository")
+
+// Repo is one repository on disk.
+type Repo struct {
+	Path string // the top of the working tree
+	bin  string
+}
+
+// Branch is a local branch and how it stands against its upstream.
+type Branch struct {
+	Name         string
+	Head         string
+	Upstream     string // e.g. origin/main; empty when none is set
+	UpstreamHead string // where the remote-tracking ref points, as last fetched or pushed
+	UpstreamGone bool
+	Ahead        int
+	Behind       int
+}
+
+// Worktree is one checkout of the repo.
+type Worktree struct {
+	Path     string
+	Head     string
+	Branch   string
+	Detached bool
+	Locked   bool
+	Prunable bool
+}
+
+// Stash is one stash entry.
+type Stash struct {
+	Ref     string
+	Message string
+	Time    time.Time
+}
+
+// Snapshot is what a repo looks like at one moment.
+type Snapshot struct {
+	Path      string
+	Remote    string // origin's URL, used to match the repo across machines
+	Branch    string // checked out in the main worktree; empty when detached
+	Head      string // empty in a repo with no commits
+	Dirty     bool
+	Branches  []Branch
+	Worktrees []Worktree
+	Stashes   []Stash
+}
+
+// Commit is one commit with its trailers and line counts.
+type Commit struct {
+	Hash     string
+	Time     time.Time
+	Author   string
+	Subject  string
+	Trailers map[string]string
+	Added    int
+	Removed  int
+}
+
+// Open finds the repo that holds dir. bin is the git binary; empty means
+// "git" on the PATH.
+func Open(ctx context.Context, dir, bin string) (*Repo, error) {
+	if bin == "" {
+		bin = "git"
+	}
+	r := &Repo{Path: dir, bin: bin}
+	top, err := r.run(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrNotRepo, dir)
+	}
+	r.Path = filepath.FromSlash(strings.TrimSpace(top))
+	return r, nil
+}
+
+// Snapshot reads the repo's branches, worktrees, stashes and status.
+func (r *Repo) Snapshot(ctx context.Context) (Snapshot, error) {
+	s := Snapshot{Path: r.Path}
+	if out, err := r.run(ctx, "config", "--get", "remote.origin.url"); err == nil {
+		s.Remote = strings.TrimSpace(out)
+	}
+	if out, err := r.run(ctx, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		s.Branch = strings.TrimSpace(out)
+	}
+	if out, err := r.run(ctx, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		s.Head = strings.TrimSpace(out)
+	}
+	out, err := r.run(ctx, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)", "refs/heads", "refs/remotes")
+	if err != nil {
+		return s, err
+	}
+	s.Branches = parseRefs(out)
+	if out, err = r.run(ctx, "worktree", "list", "--porcelain"); err != nil {
+		return s, err
+	}
+	s.Worktrees = parseWorktrees(out)
+	if out, err = r.run(ctx, "stash", "list", "--format=%gd%x00%ct%x00%gs"); err != nil {
+		return s, err
+	}
+	s.Stashes = parseStashes(out)
+	if out, err = r.run(ctx, "status", "--porcelain=v1", "--untracked-files=normal"); err != nil {
+		return s, err
+	}
+	s.Dirty = strings.TrimSpace(out) != ""
+	return s, nil
+}
+
+// Commits lists commits reachable from tips but not from any of exclude,
+// newest first, at most limit of them.
+func (r *Repo) Commits(ctx context.Context, tips, exclude []string, limit int) ([]Commit, error) {
+	if len(tips) == 0 {
+		return nil, nil
+	}
+	args := []string{
+		"log", "--no-color", "--numstat", fmt.Sprintf("--max-count=%d", limit), //nolint:misspell // git spells its flag this way
+		"--format=%x1e%H%x00%ct%x00%an%x00%s%x00%(trailers:only,unfold)%x00",
+	}
+	args = append(args, tips...)
+	if len(exclude) > 0 {
+		args = append(args, "--not")
+		args = append(args, exclude...)
+	}
+	args = append(args, "--")
+	out, err := r.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	return parseLog(out), nil
+}
+
+// readOnlyCommands is every subcommand this package may run, with the
+// argument that must follow it, if any. Anything else is refused before
+// git starts.
+var readOnlyCommands = map[string]string{
+	"rev-parse":    "",
+	"symbolic-ref": "--quiet",
+	"for-each-ref": "",
+	"log":          "",
+	"status":       "",
+	"worktree":     "list",
+	"stash":        "list",
+	"config":       "--get",
+}
+
+func readOnly(args []string) error {
+	if len(args) == 0 {
+		return errors.New("git: no command")
+	}
+	want, ok := readOnlyCommands[args[0]]
+	if !ok || (want != "" && (len(args) < 2 || args[1] != want)) {
+		return fmt.Errorf("git: refusing to run %q: Herd only reads repos", strings.Join(args, " "))
+	}
+	return nil
+}
+
+func (r *Repo) run(ctx context.Context, args ...string) (string, error) {
+	if err := readOnly(args); err != nil {
+		return "", err
+	}
+	full := append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-C", r.Path}, args...)
+	cmd := exec.CommandContext(ctx, r.bin, full...) //nolint:gosec // the command is checked by readOnly
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
