@@ -144,3 +144,50 @@ func TestServicePrintShowsTheUnitWithoutWritingIt(t *testing.T) {
 		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
 	}
 }
+
+func TestEditLinkPinBoardAndToday(t *testing.T) {
+	home := withDaemon(t)
+	out, _, _ := herd(t, home, "add", "--space", "work", "API skeleton")
+	short := strings.Fields(out)[0]
+
+	if _, errOut, code := herd(t, home, "edit", short, "--title", "Gantry API skeleton", "--timeout", "4h", "--pin"); code != 0 {
+		t.Fatalf("edit: %s", errOut)
+	}
+	if _, errOut, code := herd(t, home, "link", short, "repo=gantry-ops", "branch=feat/api"); code != 0 {
+		t.Fatalf("link: %s", errOut)
+	}
+	out, _, _ = herd(t, home, "show", short)
+	for _, want := range []string{"title: Gantry API skeleton", "repo: gantry-ops", "branch: feat/api"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show lacks %q:\n%s", want, out)
+		}
+	}
+	if _, _, code := herd(t, home, "link", short, "nonsense"); code != 2 {
+		t.Error("link without key=value accepted")
+	}
+
+	_, _, _ = herd(t, home, "move", short, "moving")
+	out, _, _ = herd(t, home, "board")
+	if !strings.Contains(out, "DOING") || !strings.Contains(out, "Gantry API skeleton") {
+		t.Fatalf("board:\n%s", out)
+	}
+	out, _, _ = herd(t, home, "today")
+	if !strings.Contains(out, "Gantry API skeleton") {
+		t.Fatalf("today:\n%s", out)
+	}
+	if _, errOut, code := herd(t, home, "undo", short); code != 1 || !strings.Contains(errOut, "nothing to undo") {
+		t.Fatalf("undo: %d %s", code, errOut)
+	}
+}
+
+func TestInboxListsFreeFloatingNotes(t *testing.T) {
+	home := withDaemon(t)
+	out, _, _ := herd(t, home, "add", "a task")
+	short := strings.Fields(out)[0]
+	_, _, _ = herd(t, home, "add", "--note", "loose thought")
+	_, _, _ = herd(t, home, "add", "--note", "--parent", short, "attached thought")
+	out, _, _ = herd(t, home, "inbox")
+	if !strings.Contains(out, "loose thought") || strings.Contains(out, "attached thought") {
+		t.Fatalf("inbox:\n%s", out)
+	}
+}

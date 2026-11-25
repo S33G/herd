@@ -20,6 +20,8 @@ import (
 	"herd/internal/service"
 )
 
+type flagT = flag.Flag
+
 // multi is a repeatable string flag.
 type multi []string
 
