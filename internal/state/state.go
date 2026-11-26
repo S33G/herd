@@ -25,6 +25,9 @@ var migrations = []string{
 	`CREATE TABLE loose_ends (id TEXT PRIMARY KEY, kind TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT NOT NULL,
 		worktree TEXT NOT NULL, commit_hash TEXT NOT NULL, subject TEXT NOT NULL, first_at TEXT NOT NULL, at TEXT NOT NULL,
 		count INTEGER NOT NULL, dismissed INTEGER NOT NULL);`,
+	`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+	 CREATE TABLE repos (path TEXT PRIMARY KEY, first_seen TEXT NOT NULL, baseline INTEGER NOT NULL,
+		reviewed INTEGER NOT NULL, removed INTEGER NOT NULL);`,
 }
 
 // DB is the open state database.
