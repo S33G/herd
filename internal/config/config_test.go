@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +119,18 @@ func TestNoteTogglesDefaultOnAndCanBeSwitchedOff(t *testing.T) {
 	cfg, err := config.Load(home)
 	if err != nil || cfg.Notes.FromTools || !cfg.Notes.Show {
 		t.Fatalf("got %+v, %v", cfg.Notes, err)
+	}
+}
+
+func TestExplicitReposAreListedWithHomeExpanded(t *testing.T) {
+	home := t.TempDir()
+	_ = os.WriteFile(filepath.Join(home, "config.yaml"), []byte("git:\n  repos: [\"~/code/gantry\", /srv/lab]\n"), 0o600)
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Git.RepoPaths()
+	if len(got) != 2 || got[0] != config.ExpandHome("~/code/gantry") || got[1] != "/srv/lab" || strings.HasPrefix(got[0], "~") {
+		t.Fatalf("got %v", got)
 	}
 }

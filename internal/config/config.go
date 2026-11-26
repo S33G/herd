@@ -101,6 +101,9 @@ type LLM struct {
 // Git configures how Herd reads repos.
 type Git struct {
 	Fetch bool `yaml:"fetch"` // opt-in background fetch; off by default
+	// Repos are watched whether or not discovery is on. Repos linked from a
+	// task are watched too.
+	Repos []string `yaml:"repos"`
 }
 
 // Listen is an optional network listener. Off unless enabled.
@@ -293,4 +296,13 @@ func (c Config) DoingTimeoutFor(r Repo) time.Duration {
 		return time.Duration(*r.DoingTimeout)
 	}
 	return time.Duration(c.Board.DoingTimeout)
+}
+
+// RepoPaths returns the configured repos with ~ expanded.
+func (g Git) RepoPaths() []string {
+	out := make([]string, 0, len(g.Repos))
+	for _, r := range g.Repos {
+		out = append(out, ExpandHome(r))
+	}
+	return out
 }
