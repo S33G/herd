@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"herd/internal/item"
+	"herd/internal/state"
 )
 
 // Item is an item as the API sends it. Clients read items in this shape
@@ -123,4 +124,12 @@ type Board struct {
 	Todo  []BoardEntry `json:"todo"`
 	Doing []BoardEntry `json:"doing"`
 	Done  []BoardEntry `json:"done"`
+}
+
+// LooseEnd is work Herd couldn't link to a task.
+type LooseEnd = state.LooseEnd
+
+// LinkRequest links a loose end to a task.
+type LinkRequest struct {
+	Task string `json:"task"`
 }

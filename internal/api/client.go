@@ -224,3 +224,20 @@ func set(v url.Values, k, val string) {
 		v.Set(k, val)
 	}
 }
+
+// LooseEnds lists work Herd couldn't link to a task.
+func (c *Client) LooseEnds(ctx context.Context) ([]LooseEnd, error) {
+	var les []LooseEnd
+	return les, c.do(ctx, http.MethodGet, "/v1/loose-ends", nil, &les)
+}
+
+// LinkLooseEnd links a loose end's work to a task.
+func (c *Client) LinkLooseEnd(ctx context.Context, id, task string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/loose-ends/"+url.PathEscape(id)+"/link", LinkRequest{Task: task}, &it)
+}
+
+// DismissLooseEnd hides a loose end for good.
+func (c *Client) DismissLooseEnd(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/v1/loose-ends/"+url.PathEscape(id)+"/dismiss", nil, nil)
+}

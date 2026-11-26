@@ -44,6 +44,9 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/board", s.board)
 	s.mux.HandleFunc("GET /v1/search", s.search)
 	s.mux.HandleFunc("POST /v1/rescan", s.rescan)
+	s.mux.HandleFunc("GET /v1/loose-ends", s.looseEnds)
+	s.mux.HandleFunc("POST /v1/loose-ends/{id}/link", s.linkLooseEnd)
+	s.mux.HandleFunc("POST /v1/loose-ends/{id}/dismiss", s.dismissLooseEnd)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -239,9 +242,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 	for ev := range ch {
 		out := Event{Kind: string(ev.Kind), ID: ev.ID.String()}
-		if ev.Kind == core.ItemChanged {
+		switch ev.Kind {
+		case core.ItemChanged, core.ItemTouched:
 			it := FromItem(ev.Item)
 			out.Item = &it
+		case core.LooseEndAdded:
+			out.ID = ev.LooseEnd
 		}
 		data, _ := json.Marshal(out)
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", out.Kind, data); err != nil {
@@ -285,10 +291,43 @@ func fail(w http.ResponseWriter, err error) {
 	code := http.StatusUnprocessableEntity
 	var amb *core.AmbiguousError
 	switch {
-	case errors.Is(err, contract.ErrNotFound):
+	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd):
 		code = http.StatusNotFound
 	case errors.As(err, &amb):
 		code = http.StatusConflict
 	}
 	reply(w, code, Error{Error: err.Error()})
+}
+
+func (s *Server) looseEnds(w http.ResponseWriter, r *http.Request) {
+	les, err := s.core.LooseEnds(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if les == nil {
+		les = []LooseEnd{}
+	}
+	reply(w, http.StatusOK, les)
+}
+
+func (s *Server) linkLooseEnd(w http.ResponseWriter, r *http.Request) {
+	var req LinkRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	it, err := s.core.LinkLooseEnd(r.Context(), r.PathValue("id"), req.Task)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) dismissLooseEnd(w http.ResponseWriter, r *http.Request) {
+	if err := s.core.DismissLooseEnd(r.Context(), r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
