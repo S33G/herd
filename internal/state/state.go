@@ -5,7 +5,9 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -20,6 +22,9 @@ const stamp = "2006-01-02T15:04:05.000000000Z07:00"
 var migrations = []string{
 	`CREATE TABLE activity (id TEXT PRIMARY KEY, at TEXT NOT NULL, source TEXT NOT NULL);
 	 CREATE TABLE sweeps (id TEXT PRIMARY KEY, prev TEXT NOT NULL, at TEXT NOT NULL);`,
+	`CREATE TABLE loose_ends (id TEXT PRIMARY KEY, kind TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT NOT NULL,
+		worktree TEXT NOT NULL, commit_hash TEXT NOT NULL, subject TEXT NOT NULL, first_at TEXT NOT NULL, at TEXT NOT NULL,
+		count INTEGER NOT NULL, dismissed INTEGER NOT NULL);`,
 }
 
 // DB is the open state database.
@@ -120,4 +125,103 @@ func (d *DB) TakeSweep(ctx context.Context, id string) (lifecycle.State, bool, e
 		return "", false, err
 	}
 	return lifecycle.State(prev), true, nil
+}
+
+// LooseEnd is work Herd saw but couldn't link to a task. Work on the same
+// repo and branch is grouped into one loose end.
+type LooseEnd struct {
+	ID       string    `json:"id"`
+	Kind     string    `json:"kind"` // the latest event's kind
+	Repo     string    `json:"repo"`
+	Branch   string    `json:"branch,omitempty"`
+	Worktree string    `json:"worktree,omitempty"`
+	Commit   string    `json:"commit,omitempty"`
+	Subject  string    `json:"subject,omitempty"`
+	First    time.Time `json:"first"`
+	At       time.Time `json:"at"` // the latest event
+	Count    int       `json:"count"`
+}
+
+// LooseEndID is the stable short ID of the loose end for a repo and branch.
+func LooseEndID(repo, branch string) string {
+	sum := sha256.Sum256([]byte(repo + "\x00" + branch))
+	return hex.EncodeToString(sum[:])[:10]
+}
+
+// AddLooseEnd records an unlinked event, folding it into the loose end for
+// its repo and branch. A dismissed loose end stays dismissed.
+func (d *DB) AddLooseEnd(ctx context.Context, le LooseEnd) error {
+	at := le.At.UTC().Format(stamp)
+	_, err := d.db.ExecContext(ctx, `
+		INSERT INTO loose_ends (id, kind, repo, branch, worktree, commit_hash, subject, first_at, at, count, dismissed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)
+		ON CONFLICT(id) DO UPDATE SET
+			kind = excluded.kind,
+			worktree = CASE WHEN excluded.worktree != '' THEN excluded.worktree ELSE loose_ends.worktree END,
+			commit_hash = CASE WHEN excluded.commit_hash != '' THEN excluded.commit_hash ELSE loose_ends.commit_hash END,
+			subject = CASE WHEN excluded.subject != '' THEN excluded.subject ELSE loose_ends.subject END,
+			at = MAX(loose_ends.at, excluded.at),
+			count = loose_ends.count + 1`,
+		LooseEndID(le.Repo, le.Branch), le.Kind, le.Repo, le.Branch, le.Worktree, le.Commit, le.Subject, at, at)
+	return err
+}
+
+const looseCols = "id, kind, repo, branch, worktree, commit_hash, subject, first_at, at, count"
+
+// LooseEnds lists the loose ends not dismissed, newest first.
+func (d *DB) LooseEnds(ctx context.Context) ([]LooseEnd, error) {
+	rows, err := d.db.QueryContext(ctx, "SELECT "+looseCols+" FROM loose_ends WHERE dismissed = 0 ORDER BY at DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []LooseEnd
+	for rows.Next() {
+		le, err := scanLoose(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, le)
+	}
+	return out, rows.Err()
+}
+
+// LooseEndByID returns one loose end, dismissed or not.
+func (d *DB) LooseEndByID(ctx context.Context, id string) (LooseEnd, bool, error) {
+	le, err := scanLoose(d.db.QueryRowContext(ctx, "SELECT "+looseCols+" FROM loose_ends WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return LooseEnd{}, false, nil
+	}
+	return le, err == nil, err
+}
+
+// DismissLooseEnd hides a loose end for good. It reports whether there was
+// one to dismiss.
+func (d *DB) DismissLooseEnd(ctx context.Context, id string) (bool, error) {
+	res, err := d.db.ExecContext(ctx, "UPDATE loose_ends SET dismissed = 1 WHERE id = ?", id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ClearLooseEnd forgets the loose end for a repo and branch, once its work
+// is linked to a task.
+func (d *DB) ClearLooseEnd(ctx context.Context, repo, branch string) error {
+	_, err := d.db.ExecContext(ctx, "DELETE FROM loose_ends WHERE id = ?", LooseEndID(repo, branch))
+	return err
+}
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanLoose(s scanner) (LooseEnd, error) {
+	var le LooseEnd
+	var first, at string
+	if err := s.Scan(&le.ID, &le.Kind, &le.Repo, &le.Branch, &le.Worktree, &le.Commit, &le.Subject, &first, &at, &le.Count); err != nil {
+		return le, err
+	}
+	le.First, _ = time.Parse(stamp, first)
+	le.At, _ = time.Parse(stamp, at)
+	return le, nil
 }
