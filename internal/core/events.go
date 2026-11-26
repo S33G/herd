@@ -18,13 +18,18 @@ const (
 	ItemRemoved EventKind = "item.removed"
 	// ItemSwept is a quiet Doing task moved to Going cold; it can be undone.
 	ItemSwept EventKind = "item.swept"
+	// ItemTouched is outside work, such as a commit, linked to an item.
+	ItemTouched EventKind = "item.touched"
+	// LooseEndAdded is work that matched no task; LooseEnd holds its ID.
+	LooseEndAdded EventKind = "loose_end.added"
 )
 
 // Event is one change, sent to subscribers such as the web UI's live feed.
 type Event struct {
-	Kind EventKind `json:"kind"`
-	ID   ulid.ULID `json:"id"`
-	Item item.Item `json:"-"`
+	Kind     EventKind `json:"kind"`
+	ID       ulid.ULID `json:"id"`
+	Item     item.Item `json:"-"`
+	LooseEnd string    `json:"loose_end,omitempty"`
 }
 
 type subscribers struct {
