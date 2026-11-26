@@ -16,8 +16,11 @@ import (
 	"herd/internal/api"
 	"herd/internal/clock"
 	"herd/internal/config"
+	"herd/internal/contract"
 	"herd/internal/core"
+	"herd/internal/gitwatch"
 	"herd/internal/index"
+	"herd/internal/item"
 	"herd/internal/state"
 	"herd/internal/store/fsstore"
 )
@@ -90,6 +93,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	go sweepLoop(ctx, o.Clock, c, logf)
+	go watchGit(ctx, o.Clock, cfg, c, logf)
 
 	srv := &http.Server{
 		Handler:           api.NewServer(c, o.Clock, o.Version),
@@ -134,4 +138,42 @@ func sweepLoop(ctx context.Context, clk clock.Clock, c *core.Core, logf func(str
 			logf("going cold: %s (%s)", it.Title, it.ShortID())
 		}
 	}
+}
+
+// watchGit feeds commits, branches and pushes from watched repos into the
+// core. Watched repos are the ones in config plus any a task links to.
+func watchGit(ctx context.Context, clk clock.Clock, cfg config.Config, c *core.Core, logf func(string, ...any)) {
+	w := gitwatch.New(gitwatch.Options{
+		Clock:    clk,
+		Interval: time.Duration(cfg.Scan.Interval),
+		Repos:    func() []string { return watchedRepos(ctx, cfg, c) },
+		Logf:     logf,
+	})
+	_ = w.Start(ctx, func(ev contract.Event) {
+		if _, err := c.Record(ctx, ev); err != nil {
+			logf("record %s in %s: %v", ev.Kind, ev.Repo, err)
+		}
+	})
+}
+
+func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		p = filepath.Clean(config.ExpandHome(p))
+		if filepath.IsAbs(p) && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, r := range cfg.Git.RepoPaths() {
+		add(r)
+	}
+	tasks, _ := c.List(ctx, contract.Filter{Type: item.Task})
+	for _, t := range tasks {
+		if r := t.Links["repo"]; r != "" {
+			add(r)
+		}
+	}
+	return out
 }

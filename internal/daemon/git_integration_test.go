@@ -1,0 +1,78 @@
+//go:build integration
+
+package daemon_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"herd/internal/api"
+	"herd/internal/clock"
+	"herd/internal/daemon"
+)
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	_ = os.WriteFile(cfg, nil, 0o600)
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+cfg, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=Sam", "GIT_AUTHOR_EMAIL=sam@example.com",
+		"GIT_COMMITTER_NAME=Sam", "GIT_COMMITTER_EMAIL=sam@example.com")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// TestCommitsInAWatchedRepoReachTheBoard runs the daemon on a real repo:
+// a commit on a branch named after a task links to it, and a commit on
+// an unrelated branch becomes a loose end.
+func TestCommitsInAWatchedRepoReachTheBoard(t *testing.T) {
+	home := shortHome(t)
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "start")
+	cfg := "git:\n  repos: [" + filepath.ToSlash(repo) + "]\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clk, Version: "t"}) }()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	task, _ := c.Add(t.Context(), api.AddRequest{Title: "Ops API skeleton"})
+
+	// Wait for the first poll (the baseline) before changing the repo.
+	for clk.Waiters() < 2 {
+		runtime.Gosched()
+	}
+	gitIn(t, repo, "switch", "-q", "-c", "feat/ops-api-skeleton")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "routes")
+	gitIn(t, repo, "switch", "-q", "-c", "try-something")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "unrelated")
+
+	deadline := time.After(10 * time.Second)
+	for {
+		got, _ := c.Get(t.Context(), task.ShortID)
+		les, _ := c.LooseEnds(t.Context())
+		if got.Links["branch"] == "feat/ops-api-skeleton" && len(les) == 1 && les[0].Branch == "try-something" {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("links %v, loose ends %+v", got.Links, les)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if clk.Waiters() >= 2 {
+			clk.Advance(30 * time.Second)
+		}
+	}
+}
