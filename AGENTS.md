@@ -58,13 +58,17 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `cmd/herd/` | The single `herd` binary |
 | `internal/clock/` | The only place time is read. `Real` and `Fake` |
 | `internal/lifecycle/` | The eight task states, allowed transitions, board columns |
-| `internal/board/` | Board logic, starting with the Doing timeout sweep |
+| `internal/board/` | Board columns, the Today strip and how notes are grouped |
 | `internal/item/` | The shared item format: parse, write, validate, file names |
 | `internal/contract/` | Versioned plugin contracts, with `contracttest` kits and in-memory `fake`s |
 | `internal/config/` | Machine config (`~/.herd/config.yaml`) and per-repo `.herd/config.yaml` |
 | `internal/store/fsstore/` | Items as Markdown files in a folder |
 | `internal/index/` | SQLite full-text index; a cache rebuilt from the files |
-| `internal/core/` | Add, find, move and search items; change events |
+| `internal/state/` | SQLite state that isn't in item files: activity, undoable sweeps, loose ends |
+| `internal/git/` | Reads repos with read-only git commands only; never fetches or writes |
+| `internal/gitwatch/` | Polls watched repos and turns changes into commit, branch and push events |
+| `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |
+| `internal/core/` | Add, find, move, edit and search items; sweeps; records work and loose ends; change events |
 | `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
 | `internal/daemon/` | Wires store, index, core and API into the running daemon |
 | `internal/plugin/` | Plugin discovery, checksum pins, and JSON-RPC over stdio (`Serve`, `Load`) |

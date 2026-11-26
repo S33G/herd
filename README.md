@@ -125,6 +125,10 @@ scan:
   paths: [~/code, ~/work]
   ignore: [node_modules, vendor, build]
 
+git:
+  repos: [~/code/herd]   # watched even with discovery off
+  fetch: false           # Herd never fetches unless you say so
+
 board:
   doing_timeout: 3d
 
