@@ -51,6 +51,7 @@ func init() {
 		{"link", "<ref> key=value...", "link an item to a repo, branch or worktree (empty value unlinks)", cmdLink},
 		{"move", "<ref> <state>", "change a task's state", cmdMove},
 		{"undo", "<ref>", "put a task that went cold back in Doing", cmdUndo},
+		{"loose", "[dismiss <id> | link <id> <task>]", "work Herd couldn't link to a task", cmdLoose},
 		{"drop", "<ref> <reason>", "drop a task, saying why", cmdDrop},
 		{"search", "[--space s] [--state s] <words>", "search everything", cmdSearch},
 		{"rescan", "", "re-read item files edited outside Herd", cmdRescan},
