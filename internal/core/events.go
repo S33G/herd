@@ -22,6 +22,9 @@ const (
 	ItemTouched EventKind = "item.touched"
 	// LooseEndAdded is work that matched no task; LooseEnd holds its ID.
 	LooseEndAdded EventKind = "loose_end.added"
+	// RepoAdded and RepoRemoved come from discovery; Repo holds the path.
+	RepoAdded   EventKind = "repo.added"
+	RepoRemoved EventKind = "repo.removed"
 )
 
 // Event is one change, sent to subscribers such as the web UI's live feed.
@@ -30,6 +33,7 @@ type Event struct {
 	ID       ulid.ULID `json:"id"`
 	Item     item.Item `json:"-"`
 	LooseEnd string    `json:"loose_end,omitempty"`
+	Repo     string    `json:"repo,omitempty"`
 }
 
 type subscribers struct {

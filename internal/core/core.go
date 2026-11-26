@@ -39,6 +39,8 @@ type Options struct {
 	SpacesFor func(path string) []string
 	// Entropy for new IDs. Defaults to crypto/rand.
 	Entropy io.Reader
+	// FindRepos runs the discovery scan. Nil means discovery is off.
+	FindRepos func() ([]string, error)
 }
 
 // Core is the running state.
@@ -51,6 +53,8 @@ type Core struct {
 	timeout time.Duration
 	counts  func(string) bool
 	spaces  func(string) []string
+
+	findRepos func() ([]string, error)
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -76,7 +80,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 	}
 	c := &Core{
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
-		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor,
+		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
@@ -314,12 +318,17 @@ func (c *Core) move(ctx context.Context, ref string, to lifecycle.State, reason 
 	})
 }
 
-// Rescan re-reads the store for edits made outside Herd, if it can.
+// Rescan re-reads the store for edits made outside Herd, if it can, and
+// looks for new and removed repos if discovery is on.
 func (c *Core) Rescan(ctx context.Context) error {
 	if r, ok := c.store.(interface{ Rescan() error }); ok {
 		if err := r.Rescan(); err != nil {
 			return err
 		}
 	}
-	return c.reindex(ctx)
+	if err := c.reindex(ctx); err != nil {
+		return err
+	}
+	_, err := c.DiscoverRepos(ctx)
+	return err
 }
