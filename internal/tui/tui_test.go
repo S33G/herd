@@ -179,9 +179,14 @@ func seeded() *fake {
 		task("G7H8", "Try the new terminal font", "captured", "personal"),
 		task("J9K0", "Card valuation idea", "parked", "personal"),
 		task("M1N2", "Turntable wiki page", "done", "personal"),
+		task("P1Q2", "Cache layer plan", "planned", "work"),
 		{ID: "01KNOTE1", ShortID: "OTE1", Type: "note", Title: "Ferry timetable scraper?"},
 		{ID: "01KNOTE2", ShortID: "OTE2", Type: "note", Title: "Rate limit is 60/min", Parent: "01KA1B2"},
 	}
+	f.items[0].Plan, f.items[0].Author = true, "you"
+	f.items[6].Plan, f.items[6].Author, f.items[6].Origin = true, "codex", "auto"
+	f.items[6].Updated = now.Add(-20 * time.Minute)
+	f.items[0].Updated = now.Add(-2 * time.Hour)
 	f.active["01KA1B2"] = now.Add(-2 * time.Hour)
 	f.active["01KC3D4"] = now.Add(-26 * time.Hour)
 	f.active["01KE5F6"] = now.Add(-5 * 24 * time.Hour)
@@ -362,7 +367,7 @@ func TestMovingASelectedTaskByKeyboard(t *testing.T) {
 func TestDropAsksForAReason(t *testing.T) {
 	f := seeded()
 	m := start(t, f, tui.Options{})
-	m = run(t, m, key("j"), key("j"), key("D")) // the cursor stops at the last task
+	m = run(t, m, key("j"), key("D"))
 	if !strings.Contains(screen(m), "Why drop") {
 		t.Fatalf("no reason prompt:\n%s", screen(m))
 	}
@@ -395,21 +400,21 @@ func TestEscCancelsAPrompt(t *testing.T) {
 	f := seeded()
 	m := start(t, f, tui.Options{})
 	m = run(t, m, key("a"), key("x"), key("esc"))
-	if len(f.items) != 8 || strings.Contains(screen(m), "Add task") {
+	if len(f.items) != 9 || strings.Contains(screen(m), "Add task") {
 		t.Fatalf("cancelled add went through:\n%s", screen(m))
 	}
 }
 
 func TestNotesGolden(t *testing.T) {
 	m := start(t, seeded(), tui.Options{})
-	m = run(t, m, key("2"))
+	m = run(t, m, key("3"))
 	golden(t, "notes", screen(m))
 }
 
 func TestLooseEndsGoldenAndDismiss(t *testing.T) {
 	f := seeded()
 	m := start(t, f, tui.Options{})
-	m = run(t, m, key("3"))
+	m = run(t, m, key("4"))
 	golden(t, "loose", screen(m))
 	m = run(t, m, key("x"))
 	if len(f.loose) != 0 || !strings.Contains(screen(m), "No loose ends") {
@@ -489,4 +494,10 @@ func TestUndoPutsAColdTaskBack(t *testing.T) {
 		t.Fatalf("moves = %v", f.moves)
 	}
 	_ = m
+}
+
+func TestPlansGolden(t *testing.T) {
+	m := start(t, seeded(), tui.Options{})
+	m = run(t, m, key("2"))
+	golden(t, "plans", screen(m))
 }

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,6 +74,8 @@ func (m *Model) render() string {
 	switch {
 	case m.help:
 		content = helpLines()
+	case m.screen == plansScreen:
+		content = m.plansLines(body)
 	case m.screen == notesScreen:
 		content = m.notesLines(body)
 	case m.screen == looseScreen:
@@ -97,10 +100,10 @@ func (m *Model) render() string {
 }
 
 func (m *Model) header() string {
-	tabs := []string{"Board", "Notes", "Loose ends"}
+	tabs := []string{"Board", "Plans", "Notes", "Loose ends"}
 	for i, t := range tabs {
 		label := fmt.Sprintf("%d %s", i+1, t)
-		if i == 2 && len(m.loose) > 0 {
+		if screenKind(i) == looseScreen && len(m.loose) > 0 {
 			label += fmt.Sprintf(" (%d)", len(m.loose))
 		}
 		if screenKind(i) == m.screen || (i == 0 && m.screen == searchScreen) {
@@ -160,7 +163,7 @@ func helpLines() []string {
 		{"/", "search everything"},
 		{"s", "next space"},
 		{"P", "show or hide parked tasks"},
-		{"1 2 3 / tab", "board, notes, loose ends"},
+		{"1 2 3 4 / tab", "board, plans, notes, loose ends"},
 		{"q", "quit"},
 	}
 	out := []string{bold.Render("Keys"), ""}
@@ -339,6 +342,37 @@ func (m *Model) searchLines(height int) []string {
 			mark = faint.Render("✎")
 		}
 		out = append(out, m.listRow(i, mark+" "+it.Title+"  "+faint.Render(it.ShortID)))
+	}
+	return window(out, height)
+}
+
+// plans returns open tasks with a written plan, newest first.
+func (m *Model) plans() []api.Item {
+	var out []api.Item
+	for _, it := range m.items {
+		if it.Type != "task" || !it.Plan || it.Column == "done" || (m.space != "" && !hasSpace(it, m.space)) {
+			continue
+		}
+		out = append(out, it)
+	}
+	slices.SortStableFunc(out, func(a, b api.Item) int { return b.Updated.Compare(a.Updated) })
+	return out
+}
+
+func (m *Model) plansLines(height int) []string {
+	plans := m.plans()
+	if len(plans) == 0 {
+		return []string{faint.Render("No plans yet. A task with a \"## Plan\" section, or a plan from another tool, shows up here.")}
+	}
+	now := m.clk.Now()
+	out := []string{bold.Render("Plans"), ""}
+	for i, p := range plans {
+		by := p.Author
+		if by == "" {
+			by = "you"
+		}
+		text := fit(glyph(p.State)+" "+p.Title, 48) + "  " + faint.Render(fit("by "+by, 14)+age(now, p.Updated))
+		out = append(out, m.listRow(i, text))
 	}
 	return window(out, height)
 }

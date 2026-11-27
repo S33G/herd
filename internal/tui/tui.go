@@ -25,10 +25,14 @@ type screenKind int
 
 const (
 	boardScreen screenKind = iota
+	plansScreen
 	notesScreen
 	looseScreen
 	searchScreen
 )
+
+// tabs is how many screens the tab key cycles through.
+const tabs = 4
 
 // Model is the Bubble Tea model.
 type Model struct {
@@ -202,6 +206,8 @@ func (m *Model) clamp() {
 
 func (m *Model) listLen() int {
 	switch m.screen {
+	case plansScreen:
+		return len(m.plans())
 	case notesScreen:
 		return len(m.notes())
 	case looseScreen:
@@ -246,11 +252,13 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	case "1":
 		m.screen = boardScreen
 	case "2":
-		m.screen, m.sel = notesScreen, 0
+		m.screen, m.sel = plansScreen, 0
 	case "3":
+		m.screen, m.sel = notesScreen, 0
+	case "4":
 		m.screen, m.sel = looseScreen, 0
 	case "tab":
-		m.screen, m.sel = (m.screen+1)%3, 0
+		m.screen, m.sel = (m.screen+1)%tabs, 0
 	case "esc":
 		m.screen = boardScreen
 	case "s":
