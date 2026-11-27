@@ -41,6 +41,9 @@ type Options struct {
 	Entropy io.Reader
 	// FindRepos runs the discovery scan. Nil means discovery is off.
 	FindRepos func() ([]string, error)
+	// TimeoutFor returns a repo's own Doing timeout from its
+	// .herd/config.yaml, or 0 to use the default.
+	TimeoutFor func(repo string) time.Duration
 }
 
 // Core is the running state.
@@ -54,7 +57,8 @@ type Core struct {
 	counts  func(string) bool
 	spaces  func(string) []string
 
-	findRepos func() ([]string, error)
+	findRepos  func() ([]string, error)
+	timeoutFor func(string) time.Duration
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -75,12 +79,15 @@ func New(ctx context.Context, o Options) (*Core, error) {
 	if o.ActivityOn == nil {
 		o.ActivityOn = func(string) bool { return true }
 	}
+	if o.TimeoutFor == nil {
+		o.TimeoutFor = func(string) time.Duration { return 0 }
+	}
 	if o.SpacesFor == nil {
 		o.SpacesFor = func(string) []string { return nil }
 	}
 	c := &Core{
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
-		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos,
+		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
@@ -331,4 +338,15 @@ func (c *Core) Rescan(ctx context.Context) error {
 	}
 	_, err := c.DiscoverRepos(ctx)
 	return err
+}
+
+// repoOf returns the repo an item belongs to: the one whose .herd folder
+// holds it, or the one it links to.
+func (c *Core) repoOf(it item.Item) string {
+	if s, ok := c.store.(interface{ RepoOf(ulid.ULID) string }); ok {
+		if r := s.RepoOf(it.ID); r != "" {
+			return r
+		}
+	}
+	return it.Links["repo"]
 }

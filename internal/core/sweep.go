@@ -62,7 +62,8 @@ func lastActivity(it item.Item, act map[string]time.Time) time.Time {
 	return it.Created
 }
 
-// Sweep moves Doing tasks that have been quiet for their timeout to Going
+// Sweep moves Doing tasks that have been quiet for their timeout (the
+// task's own, else its repo's, else the default) to Going
 // cold, with a breadcrumb, and returns them. Each can be undone once.
 func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 	entries, err := c.Entries(ctx)
@@ -77,6 +78,11 @@ func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 			continue
 		}
 		timeout := c.timeout
+		if repo := c.repoOf(it); repo != "" {
+			if t := c.timeoutFor(repo); t > 0 {
+				timeout = t
+			}
+		}
 		if it.DoingTimeout > 0 {
 			timeout = time.Duration(it.DoingTimeout)
 		}
