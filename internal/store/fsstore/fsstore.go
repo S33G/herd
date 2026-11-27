@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -54,6 +55,19 @@ func Open(root string) (*Dir, error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+// OpenExisting is Open for a folder Herd must not create, such as a
+// repo's .herd/plans. It fails if the folder isn't there.
+func OpenExisting(root string) (*Dir, error) {
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a folder", root)
+	}
+	return Open(root)
 }
 
 // Root returns the folder.
@@ -181,9 +195,13 @@ func (d *Dir) Problems() map[string]error {
 }
 
 // Rescan re-reads the folder and reports any files that were added,
-// changed or removed outside Herd.
+// changed or removed outside Herd. A folder that has gone, say after a git
+// checkout, reads as empty and is not recreated.
 func (d *Dir) Rescan() error {
 	entries, err := os.ReadDir(d.root)
+	if errors.Is(err, fs.ErrNotExist) {
+		entries, err = nil, nil // the folder went away: so did its items
+	}
 	if err != nil {
 		return fmt.Errorf("read %s: %w", d.root, err)
 	}

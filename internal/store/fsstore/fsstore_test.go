@@ -176,3 +176,35 @@ func TestOwnWritesAreRecognised(t *testing.T) {
 		t.Fatal("a file Herd never wrote was recognised as its own")
 	}
 }
+
+func TestOpenExistingNeverCreatesTheFolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".herd", "plans")
+	if _, err := fsstore.OpenExisting(root); err == nil {
+		t.Fatal("opened a folder that isn't there")
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("folder was created: %v", err)
+	}
+}
+
+func TestAFolderThatVanishesEmptiesTheStore(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "plans")
+	s := open(t, root)
+	it := newTask(t, "goes away")
+	if err := s.Put(t.Context(), it); err != nil {
+		t.Fatal(err)
+	}
+	// A git checkout of a branch without the folder removes it.
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Rescan(); err != nil {
+		t.Fatalf("rescan of a missing folder: %v", err)
+	}
+	if all, _ := s.List(t.Context(), contract.Filter{}); len(all) != 0 {
+		t.Fatalf("still listed: %v", all)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatal("rescan recreated the folder")
+	}
+}
