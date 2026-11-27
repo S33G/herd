@@ -1,0 +1,25 @@
+package tui
+
+import (
+	"context"
+
+	"herd/internal/api"
+)
+
+// Backend is what the TUI needs from the daemon. *api.Client is one; tests
+// use a fake.
+type Backend interface {
+	Board(ctx context.Context, space string, parked bool) (api.Board, error)
+	List(ctx context.Context, o api.ListOptions) ([]api.Item, error)
+	Search(ctx context.Context, o api.SearchOptions) ([]api.Item, error)
+	LooseEnds(ctx context.Context) ([]api.LooseEnd, error)
+	Add(ctx context.Context, r api.AddRequest) (api.Item, error)
+	Move(ctx context.Context, ref, state, reason string) (api.Item, error)
+	Undo(ctx context.Context, ref string) (api.Item, error)
+	Edit(ctx context.Context, ref string, r api.EditRequest) (api.Item, error)
+	DismissLooseEnd(ctx context.Context, id string) error
+	LinkLooseEnd(ctx context.Context, id, task string) (api.Item, error)
+	Events(ctx context.Context) (<-chan api.Event, error)
+}
+
+var _ Backend = (*api.Client)(nil)

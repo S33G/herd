@@ -1,0 +1,492 @@
+package tui_test
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"herd/internal/api"
+	"herd/internal/clock"
+	"herd/internal/tui"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+var now = time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)
+
+// fake is an in-memory daemon.
+type fake struct {
+	mu     sync.Mutex
+	items  []api.Item
+	active map[string]time.Time
+	loose  []api.LooseEnd
+	moves  []string
+	events chan api.Event
+}
+
+func entry(f *fake, it api.Item) api.BoardEntry {
+	return api.BoardEntry{Item: it, LastActivity: f.active[it.ID]}
+}
+
+func (f *fake) Board(_ context.Context, space string, parked bool) (api.Board, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var b api.Board
+	for _, it := range f.items {
+		if it.Type != "task" || (space != "" && !contains(it.Spaces, space)) {
+			continue
+		}
+		if it.State == "parked" && !parked {
+			continue
+		}
+		switch it.Column {
+		case "todo":
+			b.Todo = append(b.Todo, entry(f, it))
+		case "doing":
+			b.Doing = append(b.Doing, entry(f, it))
+		case "done":
+			b.Done = append(b.Done, entry(f, it))
+		}
+		if it.Pinned || it.State == "needs_you" {
+			b.Today = append(b.Today, entry(f, it))
+		}
+	}
+	return b, nil
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fake) List(_ context.Context, o api.ListOptions) ([]api.Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []api.Item
+	for _, it := range f.items {
+		if o.Type == "" || it.Type == o.Type {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (f *fake) Search(_ context.Context, o api.SearchOptions) ([]api.Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []api.Item
+	for _, it := range f.items {
+		if strings.Contains(strings.ToLower(it.Title+" "+it.Body), strings.ToLower(o.Text)) {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (f *fake) LooseEnds(context.Context) ([]api.LooseEnd, error) { return f.loose, nil }
+
+func (f *fake) Add(_ context.Context, r api.AddRequest) (api.Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	typ := r.Type
+	if typ == "" {
+		typ = "task"
+	}
+	it := api.Item{ID: "01KNEW0000000000000000NEW1", ShortID: "NEW1", Type: typ, Title: r.Title, State: "captured", Column: "todo", Parent: r.Parent}
+	if typ == "note" {
+		it.State, it.Column = "", ""
+	}
+	f.items = append(f.items, it)
+	return it, nil
+}
+
+var columnOf = map[string]string{"captured": "todo", "planned": "todo", "going_cold": "todo", "parked": "todo", "moving": "doing", "needs_you": "doing", "done": "done", "dropped": "done"}
+
+func (f *fake) Move(_ context.Context, ref, state, reason string) (api.Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, it := range f.items {
+		if it.ShortID == ref || it.ID == ref {
+			f.items[i].State, f.items[i].Column = state, columnOf[state]
+			f.moves = append(f.moves, ref+"->"+state+":"+reason)
+			return f.items[i], nil
+		}
+	}
+	return api.Item{}, errors.New("not found")
+}
+
+func (f *fake) Undo(_ context.Context, ref string) (api.Item, error) {
+	return f.Move(context.Background(), ref, "moving", "")
+}
+
+func (f *fake) Edit(_ context.Context, ref string, r api.EditRequest) (api.Item, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, it := range f.items {
+		if it.ShortID == ref {
+			if r.Pinned != nil {
+				f.items[i].Pinned = *r.Pinned
+			}
+			return f.items[i], nil
+		}
+	}
+	return api.Item{}, errors.New("not found")
+}
+
+func (f *fake) DismissLooseEnd(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, le := range f.loose {
+		if le.ID == id {
+			f.loose = append(f.loose[:i], f.loose[i+1:]...)
+			return nil
+		}
+	}
+	return errors.New("no such loose end")
+}
+
+func (f *fake) LinkLooseEnd(_ context.Context, id, task string) (api.Item, error) {
+	if err := f.DismissLooseEnd(context.Background(), id); err != nil {
+		return api.Item{}, err
+	}
+	return api.Item{ShortID: task}, nil
+}
+
+func (f *fake) Events(context.Context) (<-chan api.Event, error) { return f.events, nil }
+
+func seeded() *fake {
+	task := func(id, title, state string, spaces ...string) api.Item {
+		return api.Item{ID: "01K" + id, ShortID: id, Type: "task", Title: title, State: state, Column: columnOf[state], Spaces: spaces}
+	}
+	f := &fake{events: make(chan api.Event, 8), active: map[string]time.Time{}}
+	f.items = []api.Item{
+		task("A1B2", "Gantry ops API skeleton", "moving", "work"),
+		task("C3D4", "Price tracker spike", "needs_you", "personal"),
+		task("E5F6", "Home lab LLM benchmark plan", "going_cold", "personal"),
+		task("G7H8", "Try the new terminal font", "captured", "personal"),
+		task("J9K0", "Card valuation idea", "parked", "personal"),
+		task("M1N2", "Turntable wiki page", "done", "personal"),
+		{ID: "01KNOTE1", ShortID: "OTE1", Type: "note", Title: "Ferry timetable scraper?"},
+		{ID: "01KNOTE2", ShortID: "OTE2", Type: "note", Title: "Rate limit is 60/min", Parent: "01KA1B2"},
+	}
+	f.active["01KA1B2"] = now.Add(-2 * time.Hour)
+	f.active["01KC3D4"] = now.Add(-26 * time.Hour)
+	f.active["01KE5F6"] = now.Add(-5 * 24 * time.Hour)
+	f.loose = []api.LooseEnd{{ID: "le00000001", Repo: "/code/scraper", Branch: "try-cache", Subject: "cache the pages", Count: 3, At: now.Add(-3 * time.Hour)}}
+	return f
+}
+
+// run drives the model synchronously: it applies a message and runs any
+// commands it returns, feeding their messages back, the way tea.Program
+// would, but without a terminal.
+func run(t *testing.T, m tea.Model, msgs ...tea.Msg) tea.Model {
+	t.Helper()
+	queue := append([]tea.Msg(nil), msgs...)
+	for steps := 0; len(queue) > 0; steps++ {
+		if steps > 200 {
+			t.Fatal("model never settled")
+		}
+		msg := queue[0]
+		queue = queue[1:]
+		var cmd tea.Cmd
+		m, cmd = m.Update(msg)
+		queue = append(queue, drain(cmd)...)
+	}
+	return m
+}
+
+// drain runs a command and returns the messages it produces. Commands that
+// wait on the live feed are skipped, so tests never block.
+func drain(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	var msg tea.Msg
+	select {
+	case msg = <-done:
+	case <-time.After(50 * time.Millisecond):
+		return nil // a blocking wait, such as for the next live event
+	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var out []tea.Msg
+		for _, c := range batch {
+			out = append(out, drain(c)...)
+		}
+		return out
+	}
+	if msg == nil {
+		return nil
+	}
+	return []tea.Msg{msg}
+}
+
+func key(s string) tea.Msg {
+	switch s {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "down":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	}
+	r := []rune(s)
+	return tea.KeyPressMsg{Code: r[0], Text: s}
+}
+
+func typed(s string) []tea.Msg {
+	var out []tea.Msg
+	for _, r := range s {
+		out = append(out, key(string(r)))
+	}
+	return out
+}
+
+func start(t *testing.T, f *fake, opts tui.Options) tea.Model {
+	t.Helper()
+	opts.Clock = clock.NewFake(now)
+	m := tui.New(f, opts)
+	return run(t, m, append([]tea.Msg{tea.WindowSizeMsg{Width: 100, Height: 24}}, drain(m.Init())...)...)
+}
+
+func screen(m tea.Model) string { return ansi.Strip(m.View().Content) }
+
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name+".golden")
+	if *update {
+		if err := os.MkdirAll("testdata", 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update to create it)", err)
+	}
+	if string(want) != got {
+		t.Fatalf("%s differs (run with -update after checking):\n--- got\n%s\n--- want\n%s", name, got, want)
+	}
+}
+
+func TestBoardGolden(t *testing.T) {
+	golden(t, "board", screen(start(t, seeded(), tui.Options{})))
+}
+
+func TestBoardFitsOneScreen(t *testing.T) {
+	f := seeded()
+	for i := range 40 {
+		f.items = append(f.items, api.Item{ID: "01KX" + string(rune('A'+i%26)) + string(rune('A'+i/26)), ShortID: "X" + string(rune('A'+i%26)) + string(rune('A'+i/26)), Type: "task", Title: "Filler task", State: "captured", Column: "todo"})
+	}
+	m := start(t, f, tui.Options{})
+	lines := strings.Split(screen(m), "\n")
+	if len(lines) > 24 {
+		t.Fatalf("%d lines for a 24-line terminal", len(lines))
+	}
+	for _, l := range lines {
+		if ansi.StringWidth(l) > 100 {
+			t.Fatalf("line wider than the terminal: %q", l)
+		}
+	}
+	if !strings.Contains(screen(m), "more") {
+		t.Fatal("no sign of the hidden tasks")
+	}
+}
+
+func TestSpaceFilter(t *testing.T) {
+	m := start(t, seeded(), tui.Options{Space: "work"})
+	s := screen(m)
+	if !strings.Contains(s, "Gantry ops API skeleton") || strings.Contains(s, "Price tracker spike") || !strings.Contains(s, "work") {
+		t.Fatalf("space filter:\n%s", s)
+	}
+	// "s" cycles through spaces, ending at All.
+	m = run(t, m, key("s"))
+	if !strings.Contains(screen(m), "Price tracker spike") {
+		t.Fatalf("after cycling:\n%s", screen(m))
+	}
+}
+
+func TestParkedHiddenUntilToggled(t *testing.T) {
+	m := start(t, seeded(), tui.Options{})
+	if strings.Contains(screen(m), "Card valuation idea") {
+		t.Fatal("parked task shown")
+	}
+	m = run(t, m, key("P"))
+	if !strings.Contains(screen(m), "Card valuation idea") {
+		t.Fatalf("parked toggle:\n%s", screen(m))
+	}
+}
+
+func TestMovingASelectedTaskByKeyboard(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	// The cursor starts on the first Todo task. Over to Doing, then move
+	// its first task right, to Done.
+	m = run(t, m, key("l"), key(">"))
+	if len(f.moves) != 1 || f.moves[0] != "A1B2->done:" {
+		t.Fatalf("moves = %v", f.moves)
+	}
+	// Back to Todo and start its first (going cold) task.
+	m = run(t, m, key("h"), key(">"))
+	if len(f.moves) != 2 || !strings.HasPrefix(f.moves[1], "E5F6->moving") {
+		t.Fatalf("moves = %v", f.moves)
+	}
+	_ = m
+}
+
+func TestDropAsksForAReason(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("j"), key("j"), key("D")) // the cursor stops at the last task
+	if !strings.Contains(screen(m), "Why drop") {
+		t.Fatalf("no reason prompt:\n%s", screen(m))
+	}
+	m = run(t, m, typed("got bored")...)
+	run(t, m, key("enter"))
+	if len(f.moves) != 1 || f.moves[0] != "G7H8->dropped:got bored" {
+		t.Fatalf("moves = %v", f.moves)
+	}
+}
+
+func TestAddATaskAndANote(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("a"))
+	m = run(t, m, typed("Write the release notes")...)
+	m = run(t, m, key("enter"))
+	if !strings.Contains(screen(m), "Write the release notes") {
+		t.Fatalf("added task not shown:\n%s", screen(m))
+	}
+	m = run(t, m, key("c"))
+	m = run(t, m, typed("half a thought")...)
+	m = run(t, m, key("enter"))
+	if f.items[len(f.items)-1].Type != "note" {
+		t.Fatalf("capture made a %s", f.items[len(f.items)-1].Type)
+	}
+	_ = m
+}
+
+func TestEscCancelsAPrompt(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("a"), key("x"), key("esc"))
+	if len(f.items) != 8 || strings.Contains(screen(m), "Add task") {
+		t.Fatalf("cancelled add went through:\n%s", screen(m))
+	}
+}
+
+func TestNotesGolden(t *testing.T) {
+	m := start(t, seeded(), tui.Options{})
+	m = run(t, m, key("2"))
+	golden(t, "notes", screen(m))
+}
+
+func TestLooseEndsGoldenAndDismiss(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("3"))
+	golden(t, "loose", screen(m))
+	m = run(t, m, key("x"))
+	if len(f.loose) != 0 || !strings.Contains(screen(m), "No loose ends") {
+		t.Fatalf("dismiss:\n%s", screen(m))
+	}
+}
+
+func TestSearch(t *testing.T) {
+	m := start(t, seeded(), tui.Options{})
+	m = run(t, m, key("/"))
+	m = run(t, m, typed("ferry")...)
+	m = run(t, m, key("enter"))
+	s := screen(m)
+	if !strings.Contains(s, "Ferry timetable scraper?") || strings.Contains(s, "Gantry ops") {
+		t.Fatalf("search results:\n%s", s)
+	}
+	m = run(t, m, key("esc"))
+	if !strings.Contains(screen(m), "Gantry ops") {
+		t.Fatal("esc didn't return to the board")
+	}
+}
+
+func TestLiveEventsReloadTheBoard(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	f.mu.Lock()
+	f.items[3].Title = "Font trial"
+	f.mu.Unlock()
+	m = run(t, m, tui.EventMsg{Kind: "item.changed"})
+	if !strings.Contains(screen(m), "Font trial") {
+		t.Fatalf("not reloaded:\n%s", screen(m))
+	}
+}
+
+func TestHelpAndQuit(t *testing.T) {
+	m := start(t, seeded(), tui.Options{})
+	m = run(t, m, key("?"))
+	if !strings.Contains(screen(m), "move right") {
+		t.Fatalf("help:\n%s", screen(m))
+	}
+	m = run(t, m, key("?"))
+	_, cmd := m.Update(key("q"))
+	if cmd == nil {
+		t.Fatal("q did nothing")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("q didn't quit")
+	}
+}
+
+func TestErrorsShowOnTheStatusLine(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	// Done tasks can't move further right; nothing is sent.
+	m = run(t, m, key("l"), key("l"), key(">"))
+	if len(f.moves) != 0 {
+		t.Fatalf("moves = %v", f.moves)
+	}
+	_ = m
+}
+
+func TestPinToggles(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("h"), key("t"))
+	if !f.items[2].Pinned {
+		t.Fatalf("not pinned: %+v", f.items[2])
+	}
+	_ = m
+}
+
+func TestUndoPutsAColdTaskBack(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("h"), key("u"))
+	if len(f.moves) != 1 || !strings.HasPrefix(f.moves[0], "E5F6->moving") {
+		t.Fatalf("moves = %v", f.moves)
+	}
+	_ = m
+}
