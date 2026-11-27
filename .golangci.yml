@@ -17,6 +17,8 @@ linters:
   settings:
     misspell:
       locale: UK
+      # Comments only: library names such as lipgloss.Color are spelt the American way.
+      mode: restricted
     forbidigo:
       forbid:
         # Read time through internal/clock so tests can control it.

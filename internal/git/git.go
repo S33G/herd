@@ -129,7 +129,7 @@ func (r *Repo) Commits(ctx context.Context, tips, exclude []string, limit int) (
 		return nil, nil
 	}
 	args := []string{
-		"log", "--no-color", "--numstat", fmt.Sprintf("--max-count=%d", limit), //nolint:misspell // git spells its flag this way
+		"log", "--no-color", "--numstat", fmt.Sprintf("--max-count=%d", limit),
 		"--format=%x1e%H%x00%ct%x00%an%x00%s%x00%(trailers:only,unfold)%x00",
 	}
 	args = append(args, tips...)
