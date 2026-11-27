@@ -45,6 +45,8 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/search", s.search)
 	s.mux.HandleFunc("POST /v1/rescan", s.rescan)
 	s.mux.HandleFunc("GET /v1/loose-ends", s.looseEnds)
+	s.mux.HandleFunc("GET /v1/repos", s.repos)
+	s.mux.HandleFunc("POST /v1/repos/review", s.reviewRepos)
 	s.mux.HandleFunc("POST /v1/loose-ends/{id}/link", s.linkLooseEnd)
 	s.mux.HandleFunc("POST /v1/loose-ends/{id}/dismiss", s.dismissLooseEnd)
 	s.mux.HandleFunc("GET /v1/events", s.events)
@@ -248,6 +250,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			out.Item = &it
 		case core.LooseEndAdded:
 			out.ID = ev.LooseEnd
+		case core.RepoAdded, core.RepoRemoved:
+			out.ID = ev.Repo
 		}
 		data, _ := json.Marshal(out)
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", out.Kind, data); err != nil {
@@ -326,6 +330,26 @@ func (s *Server) linkLooseEnd(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dismissLooseEnd(w http.ResponseWriter, r *http.Request) {
 	if err := s.core.DismissLooseEnd(r.Context(), r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) repos(w http.ResponseWriter, r *http.Request) {
+	rs, err := s.core.Repos(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if rs == nil {
+		rs = []Repo{}
+	}
+	reply(w, http.StatusOK, rs)
+}
+
+func (s *Server) reviewRepos(w http.ResponseWriter, r *http.Request) {
+	if err := s.core.ReviewRepos(r.Context()); err != nil {
 		fail(w, err)
 		return
 	}

@@ -20,6 +20,11 @@ import (
 
 func newCore(t *testing.T) *core.Core {
 	t.Helper()
+	return newCoreWith(t, nil)
+}
+
+func newCoreWith(t *testing.T, tweak func(*core.Options)) *core.Core {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := fsstore.Open(filepath.Join(dir, "items"))
 	if err != nil {
@@ -35,7 +40,11 @@ func newCore(t *testing.T) *core.Core {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sdb.Close() })
-	c, err := core.New(t.Context(), core.Options{Clock: clock.NewFake(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)), Store: st, Index: ix, State: sdb})
+	o := core.Options{Clock: clock.NewFake(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)), Store: st, Index: ix, State: sdb}
+	if tweak != nil {
+		tweak(&o)
+	}
+	c, err := core.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}

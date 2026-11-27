@@ -241,3 +241,14 @@ func (c *Client) LinkLooseEnd(ctx context.Context, id, task string) (Item, error
 func (c *Client) DismissLooseEnd(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/v1/loose-ends/"+url.PathEscape(id)+"/dismiss", nil, nil)
 }
+
+// Repos lists the repos discovery found.
+func (c *Client) Repos(ctx context.Context) ([]Repo, error) {
+	var rs []Repo
+	return rs, c.do(ctx, http.MethodGet, "/v1/repos", nil, &rs)
+}
+
+// ReviewRepos marks the discovered repos as looked over.
+func (c *Client) ReviewRepos(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/v1/repos/review", nil, nil)
+}

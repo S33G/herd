@@ -133,3 +133,6 @@ type LooseEnd = state.LooseEnd
 type LinkRequest struct {
 	Task string `json:"task"`
 }
+
+// Repo is a repo found by discovery.
+type Repo = state.Repo
