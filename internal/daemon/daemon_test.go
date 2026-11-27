@@ -140,3 +140,49 @@ func TestDaemonSweepsQuietDoingTasks(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryFindsReposWhenSwitchedOn(t *testing.T) {
+	home := shortHome(t)
+	code := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(code, "gantry-ops", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "modules:\n  discovery: true\nscan:\n  paths: [" + filepath.ToSlash(code) + "]\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		_ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)), Version: "t"})
+	}()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	deadline := time.After(5 * time.Second)
+	for {
+		repos, _ := c.Repos(t.Context())
+		if len(repos) == 1 && repos[0].Path == filepath.Join(code, "gantry-ops") && repos[0].Baseline {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("repos = %+v", repos)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func TestDiscoveryIsOffByDefault(t *testing.T) {
+	home := shortHome(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		_ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)), Version: "t"})
+	}()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	_ = c.Rescan(t.Context())
+	if repos, _ := c.Repos(t.Context()); len(repos) != 0 {
+		t.Fatalf("repos = %+v", repos)
+	}
+}

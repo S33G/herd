@@ -18,6 +18,7 @@ import (
 	"herd/internal/config"
 	"herd/internal/contract"
 	"herd/internal/core"
+	"herd/internal/discover"
 	"herd/internal/gitwatch"
 	"herd/internal/index"
 	"herd/internal/item"
@@ -87,12 +88,16 @@ func Run(ctx context.Context, o Options) error {
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
 		SpacesFor: func(p string) []string { return cfg.SpacesFor(config.ExpandHome(p)) },
+		FindRepos: findRepos(cfg),
 	})
 	if err != nil {
 		_ = l.Close()
 		return err
 	}
 	go sweepLoop(ctx, o.Clock, c, logf)
+	if cfg.Modules.Discovery {
+		go discoveryLoop(ctx, o.Clock, time.Duration(cfg.Scan.Interval), c, logf)
+	}
 	go watchGit(ctx, o.Clock, cfg, c, logf)
 
 	srv := &http.Server{
@@ -144,10 +149,9 @@ func sweepLoop(ctx context.Context, clk clock.Clock, c *core.Core, logf func(str
 // core. Watched repos are the ones in config plus any a task links to.
 func watchGit(ctx context.Context, clk clock.Clock, cfg config.Config, c *core.Core, logf func(string, ...any)) {
 	w := gitwatch.New(gitwatch.Options{
-		Clock:    clk,
-		Interval: time.Duration(cfg.Scan.Interval),
-		Repos:    func() []string { return watchedRepos(ctx, cfg, c) },
-		Logf:     logf,
+		Clock: clk,
+		Repos: func() []string { return watchedRepos(ctx, cfg, c) },
+		Logf:  logf,
 	})
 	_ = w.Start(ctx, func(ev contract.Event) {
 		if _, err := c.Record(ctx, ev); err != nil {
@@ -169,6 +173,12 @@ func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string
 	for _, r := range cfg.Git.RepoPaths() {
 		add(r)
 	}
+	if cfg.Modules.Discovery {
+		repos, _ := c.Repos(ctx)
+		for _, r := range repos {
+			add(r.Path)
+		}
+	}
 	tasks, _ := c.List(ctx, contract.Filter{Type: item.Task})
 	for _, t := range tasks {
 		if r := t.Links["repo"]; r != "" {
@@ -176,4 +186,48 @@ func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string
 		}
 	}
 	return out
+}
+
+// DiscoverEvery is how often discovery rescans when scan.interval isn't set.
+const DiscoverEvery = 5 * time.Minute
+
+// findRepos returns the discovery scan, or nil when the module is off.
+func findRepos(cfg config.Config) func() ([]string, error) {
+	if !cfg.Modules.Discovery {
+		return nil
+	}
+	roots := make([]string, 0, len(cfg.Scan.Paths))
+	for _, p := range cfg.Scan.Paths {
+		roots = append(roots, config.ExpandHome(p))
+	}
+	return func() ([]string, error) {
+		return discover.Find(discover.Options{Roots: roots, Ignore: cfg.Scan.Ignore, Depth: cfg.Scan.Depth})
+	}
+}
+
+func discoveryLoop(ctx context.Context, clk clock.Clock, every time.Duration, c *core.Core, logf func(string, ...any)) {
+	if every <= 0 {
+		every = DiscoverEvery
+	}
+	for {
+		s, err := c.DiscoverRepos(ctx)
+		switch {
+		case err != nil:
+			logf("discovery: %v", err)
+		case s.First:
+			logf("discovery: first scan recorded; review the repos it found")
+		default:
+			for _, p := range s.Added {
+				logf("new repo: %s", p)
+			}
+			for _, p := range s.Removed {
+				logf("repo gone: %s", p)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-clk.After(every):
+		}
+	}
 }
