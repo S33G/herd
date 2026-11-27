@@ -21,6 +21,8 @@ Everything goes through Task. Don't invent other ways to build or test.
 | `task build` | Builds `bin/herd` |
 | `task run -- <args>` | Runs herd with a throwaway, seeded home in `.dev/` |
 | `task dev` | Runs the daemon in the foreground on that home |
+| `task tui` | Opens the terminal UI on that home (with `task dev` running) |
+| `task test:golden` | When you changed how the TUI draws. `UPDATE=1` rewrites the files; check the diff |
 | `task test:integration` | When you touched Git or file-system code |
 | `task test:e2e` | When you touched the mesh. Needs Docker |
 | `task --list` | Everything else |
@@ -71,6 +73,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/discover/` | Finds repos under scan paths for the discovery module |
 | `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |
 | `internal/core/` | Add, find, move, edit and search items; sweeps; records work and loose ends; change events |
+| `internal/tui/` | The Bubble Tea terminal UI, a client of the API; golden files in `testdata/` |
 | `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
 | `internal/daemon/` | Wires store, index, core and API into the running daemon |
 | `internal/plugin/` | Plugin discovery, checksum pins, and JSON-RPC over stdio (`Serve`, `Load`) |

@@ -12,8 +12,16 @@ It remembers what you started, where it got to and what you finished, so you can
 ![Built with Go](https://img.shields.io/badge/built%20with-Go-00ADD8)
 ![Licence: TBD](https://img.shields.io/badge/licence-TBD-lightgrey)
 
-<!-- Screenshot placeholder: add the TUI board with the Today strip once there's something to screenshot. -->
-*[ screenshot of the board goes here, once there's a board ]*
+```text
+herd   1 Board  2 Plans  3 Notes  4 Loose ends (1)                       space: All
+
+Today  ! Price tracker spike   ▶ Gantry ops API skeleton
+
+Todo (3)                     Doing (2)                     Done (1)
+›~ Home lab LLM bench…  5d    ▶ Gantry ops API skel…  2h    ✓ Turntable wiki page
+ + Try the new termina…       ! Price tracker spike  26h
+ ○ Cache layer plan
+```
 
 </div>
 
@@ -86,33 +94,33 @@ File-save detection · time-boxing · quick-capture inbox · multi-repo auto-dis
 ## Quick start 🚀
 
 > [!NOTE]
-> Nothing is released yet. Every command below is a placeholder.
+> Nothing is released yet, so build from source. You need Go and [Task](https://taskfile.dev).
 
 **On your laptop** (recommended, so Herd can see your repos directly):
 
 ```bash
-# placeholder, real commands TBD
-herd daemon --install-service
+task build
 ```
 
 ```bash
-# placeholder, real commands TBD
-herd
+./bin/herd service install   # start the daemon at login; or run `herd daemon` yourself
 ```
 
-**On a home-lab box**, as a mesh node or web UI host:
+```bash
+herd add "Price tracker spike"
+herd tui
+```
+
+**On a home-lab box**, as a mesh node (the mesh and web UI come in later releases):
 
 ```yaml
-# placeholder, real image name and options TBD
 services:
   herd:
-    image: herd:latest
+    build: .                  # no published image yet
     restart: unless-stopped
     volumes:
-      - ./herd-home:/root/.herd
+      - ./herd-home:/home/herd/.herd
       - ~/code:/code:ro
-    ports:
-      - "127.0.0.1:7070:7070"   # web UI, localhost only
 ```
 
 ## Configuration
