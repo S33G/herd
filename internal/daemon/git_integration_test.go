@@ -51,7 +51,7 @@ func TestCommitsInAWatchedRepoReachTheBoard(t *testing.T) {
 	task, _ := c.Add(t.Context(), api.AddRequest{Title: "Ops API skeleton"})
 
 	// Wait for the first poll (the baseline) before changing the repo.
-	for clk.Waiters() < 2 {
+	for clk.Waiters() < 3 { // sweep, git and .herd reload loops all parked
 		runtime.Gosched()
 	}
 	gitIn(t, repo, "switch", "-q", "-c", "feat/ops-api-skeleton")
@@ -71,7 +71,7 @@ func TestCommitsInAWatchedRepoReachTheBoard(t *testing.T) {
 			t.Fatalf("links %v, loose ends %+v", got.Links, les)
 		case <-time.After(20 * time.Millisecond):
 		}
-		if clk.Waiters() >= 2 {
+		if clk.Waiters() >= 3 {
 			clk.Advance(30 * time.Second)
 		}
 	}

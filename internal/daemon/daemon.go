@@ -24,6 +24,7 @@ import (
 	"herd/internal/item"
 	"herd/internal/state"
 	"herd/internal/store/fsstore"
+	"herd/internal/store/multi"
 )
 
 // Options configures a daemon run.
@@ -64,11 +65,13 @@ func Run(ctx context.Context, o Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	store, err := fsstore.Open(filepath.Join(o.Home, "items"))
+	home, err := fsstore.Open(filepath.Join(o.Home, "items"))
 	if err != nil {
 		_ = l.Close()
 		return err
 	}
+	store := multi.New(ctx, home)
+	_ = store.Sync(startRepos(cfg)) // task-linked repos join on the first reload
 	for path, perr := range store.Problems() {
 		logf("skipping %s: %v", path, perr)
 	}
@@ -87,8 +90,9 @@ func Run(ctx context.Context, o Options) error {
 	c, err := core.New(ctx, core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
-		SpacesFor: func(p string) []string { return cfg.SpacesFor(config.ExpandHome(p)) },
-		FindRepos: findRepos(cfg),
+		SpacesFor:  func(p string) []string { return spacesFor(cfg, p) },
+		FindRepos:  findRepos(cfg),
+		TimeoutFor: func(repo string) time.Duration { return repoConfig(repo, logf).timeout(cfg) },
 	})
 	if err != nil {
 		_ = l.Close()
@@ -99,6 +103,7 @@ func Run(ctx context.Context, o Options) error {
 		go discoveryLoop(ctx, o.Clock, time.Duration(cfg.Scan.Interval), c, logf)
 	}
 	go watchGit(ctx, o.Clock, cfg, c, logf)
+	go reloadLoop(ctx, o.Clock, cfg, store, c, logf)
 
 	srv := &http.Server{
 		Handler:           api.NewServer(c, o.Clock, o.Version),
@@ -230,4 +235,62 @@ func discoveryLoop(ctx context.Context, clk clock.Clock, every time.Duration, c 
 		case <-clk.After(every):
 		}
 	}
+}
+
+// ReloadEvery is how often the daemon re-reads repos' .herd folders, so
+// edits there, including ones from git pull, show without a restart.
+const ReloadEvery = 10 * time.Second
+
+func reloadLoop(ctx context.Context, clk clock.Clock, cfg config.Config, store *multi.Store, c *core.Core, logf func(string, ...any)) {
+	for {
+		if err := store.Sync(watchedRepos(ctx, cfg, c)); err != nil {
+			logf("reload .herd folders: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-clk.After(ReloadEvery):
+		}
+	}
+}
+
+// startRepos are the repos known before the core starts.
+func startRepos(cfg config.Config) []string {
+	out := []string{}
+	for _, r := range cfg.Git.RepoPaths() {
+		out = append(out, filepath.Clean(r))
+	}
+	return out
+}
+
+// repoSettings is a repo's .herd/config.yaml, read when needed so edits
+// apply without a restart.
+type repoSettings struct{ config.Repo }
+
+func repoConfig(repo string, logf func(string, ...any)) repoSettings {
+	r, err := config.LoadRepo(repo)
+	if err != nil {
+		logf("%v", err)
+	}
+	return repoSettings{r}
+}
+
+func (r repoSettings) timeout(cfg config.Config) time.Duration {
+	if r.DoingTimeout != nil && *r.DoingTimeout > 0 {
+		return time.Duration(*r.DoingTimeout)
+	}
+	return 0
+}
+
+// spacesFor gives a folder the spaces the machine config maps it to, or
+// failing that the default spaces in its repo's .herd/config.yaml.
+func spacesFor(cfg config.Config, p string) []string {
+	p = config.ExpandHome(p)
+	if sp := cfg.SpacesFor(p); len(sp) > 0 {
+		return sp
+	}
+	if r, err := config.LoadRepo(p); err == nil {
+		return r.Spaces
+	}
+	return nil
 }
