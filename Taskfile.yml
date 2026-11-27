@@ -50,6 +50,15 @@ tasks:
     cmds:
       - ./{{.BIN}} daemon
 
+  tui:
+    desc: Open the terminal UI on the .dev home (start `task dev` in another terminal first)
+    deps: [build]
+    env:
+      HERD_HOME: "{{.ROOT_DIR}}/.dev/herd-home"
+    interactive: true
+    cmds:
+      - ./{{.BIN}} tui {{.CLI_ARGS}}
+
   seed:
     desc: Copy the example items into the .dev home if it has none
     internal: true

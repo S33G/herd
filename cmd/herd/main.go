@@ -40,6 +40,7 @@ var commands []command
 func init() {
 	commands = []command{
 		{"daemon", "", "run the background daemon in the foreground", cmdDaemon},
+		{"tui", "[--space s]", "open the terminal UI", cmdTUI},
 		{"status", "", "check the daemon is running", cmdStatus},
 		{"add", "[--note] [--space s] [--tag t] [--parent ref] <title>", "capture a task or note", cmdAdd},
 		{"ls", "[--notes] [--all] [--state s] [--space s]", "list tasks", cmdList},
