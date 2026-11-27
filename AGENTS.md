@@ -63,6 +63,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/contract/` | Versioned plugin contracts, with `contracttest` kits and in-memory `fake`s |
 | `internal/config/` | Machine config (`~/.herd/config.yaml`) and per-repo `.herd/config.yaml` |
 | `internal/store/fsstore/` | Items as Markdown files in a folder |
+| `internal/store/multi/` | One store over `~/.herd/items` and watched repos' `.herd/plans` and `.herd/notes` |
 | `internal/index/` | SQLite full-text index; a cache rebuilt from the files |
 | `internal/state/` | SQLite state that isn't in item files: activity, undoable sweeps, loose ends |
 | `internal/git/` | Reads repos with read-only git commands only; never fetches or writes |
