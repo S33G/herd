@@ -101,6 +101,16 @@ tasks:
     cmds:
       - go test -race -count=1 ./...
 
+  test:contract:
+    desc: Plugin contract kits, run against the fakes, the stores, RPC plugins and the example
+    cmds:
+      - go test -race -count=1 ./internal/contract/... ./internal/plugin/ ./internal/store/... ./examples/...
+
+  test:golden:
+    desc: TUI golden-file tests (UPDATE=1 to rewrite the files after checking a change)
+    cmds:
+      - go test -race -count=1 ./internal/tui/ {{if .UPDATE}}-update{{end}}
+
   test:integration:
     desc: Integration tests against real git repos and the file system
     cmds:
