@@ -67,6 +67,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/state/` | SQLite state that isn't in item files: activity, undoable sweeps, loose ends |
 | `internal/git/` | Reads repos with read-only git commands only; never fetches or writes |
 | `internal/gitwatch/` | Polls watched repos and turns changes into commit, branch and push events |
+| `internal/discover/` | Finds repos under scan paths for the discovery module |
 | `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |
 | `internal/core/` | Add, find, move, edit and search items; sweeps; records work and loose ends; change events |
 | `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
