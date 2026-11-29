@@ -41,6 +41,10 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("PATCH /v1/items/{ref}", s.edit)
 	s.mux.HandleFunc("POST /v1/items/{ref}/move", s.move)
 	s.mux.HandleFunc("POST /v1/items/{ref}/undo", s.undo)
+	s.mux.HandleFunc("POST /v1/items/{ref}/promote", s.promote)
+	s.mux.HandleFunc("POST /v1/items/{ref}/file", s.file)
+	s.mux.HandleFunc("DELETE /v1/items/{ref}", s.clear)
+	s.mux.HandleFunc("POST /v1/capture", s.capture)
 	s.mux.HandleFunc("GET /v1/board", s.board)
 	s.mux.HandleFunc("GET /v1/search", s.search)
 	s.mux.HandleFunc("POST /v1/rescan", s.rescan)
@@ -294,7 +298,10 @@ func badRequest(w http.ResponseWriter, err error) {
 func fail(w http.ResponseWriter, err error) {
 	code := http.StatusUnprocessableEntity
 	var amb *core.AmbiguousError
+	var off *core.ModuleOffError
 	switch {
+	case errors.As(err, &off):
+		code = http.StatusForbidden
 	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd):
 		code = http.StatusNotFound
 	case errors.As(err, &amb):
@@ -350,6 +357,49 @@ func (s *Server) repos(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reviewRepos(w http.ResponseWriter, r *http.Request) {
 	if err := s.core.ReviewRepos(r.Context()); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) capture(w http.ResponseWriter, r *http.Request) {
+	var req CaptureRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	it, err := s.core.Capture(r.Context(), req.Text)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusCreated, FromItem(it))
+}
+
+func (s *Server) promote(w http.ResponseWriter, r *http.Request) {
+	it, err := s.core.Promote(r.Context(), r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) file(w http.ResponseWriter, r *http.Request) {
+	var req FileRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	it, err := s.core.File(r.Context(), r.PathValue("ref"), req.Parent)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) clear(w http.ResponseWriter, r *http.Request) {
+	if err := s.core.Clear(r.Context(), r.PathValue("ref")); err != nil {
 		fail(w, err)
 		return
 	}

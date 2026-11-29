@@ -252,3 +252,26 @@ func (c *Client) Repos(ctx context.Context) ([]Repo, error) {
 func (c *Client) ReviewRepos(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/v1/repos/review", nil, nil)
 }
+
+// Capture saves a half-thought to the inbox as a note with no parent.
+func (c *Client) Capture(ctx context.Context, text string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/capture", CaptureRequest{Text: text}, &it)
+}
+
+// Promote turns a captured note into a task.
+func (c *Client) Promote(ctx context.Context, ref string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/promote", nil, &it)
+}
+
+// File puts a captured note under a parent.
+func (c *Client) File(ctx context.Context, ref, parent string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/file", FileRequest{Parent: parent}, &it)
+}
+
+// Clear deletes a note.
+func (c *Client) Clear(ctx context.Context, ref string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/items/"+url.PathEscape(ref), nil, nil)
+}

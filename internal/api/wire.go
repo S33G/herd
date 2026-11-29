@@ -136,3 +136,13 @@ type LinkRequest struct {
 
 // Repo is a repo found by discovery.
 type Repo = state.Repo
+
+// CaptureRequest saves a half-thought to the inbox.
+type CaptureRequest struct {
+	Text string `json:"text"`
+}
+
+// FileRequest files a captured note under a parent.
+type FileRequest struct {
+	Parent string `json:"parent"`
+}
