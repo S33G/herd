@@ -32,7 +32,12 @@ func shortHome(t *testing.T) string {
 // withDaemon starts a daemon on a fresh home and returns the home.
 func withDaemon(t *testing.T) string {
 	t.Helper()
-	home := shortHome(t)
+	return withDaemonAt(t, shortHome(t))
+}
+
+// withDaemonAt runs a daemon on a home the test has already set up.
+func withDaemonAt(t *testing.T, home string) string {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

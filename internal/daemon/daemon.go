@@ -90,9 +90,10 @@ func Run(ctx context.Context, o Options) error {
 	c, err := core.New(ctx, core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
-		SpacesFor:  func(p string) []string { return spacesFor(cfg, p) },
-		FindRepos:  findRepos(cfg),
-		TimeoutFor: func(repo string) time.Duration { return repoConfig(repo, logf).timeout(cfg) },
+		SpacesFor:    func(p string) []string { return spacesFor(cfg, p) },
+		FindRepos:    findRepos(cfg),
+		QuickCapture: cfg.Modules.QuickCapture,
+		TimeoutFor:   func(repo string) time.Duration { return repoConfig(repo, logf).timeout(cfg) },
 	})
 	if err != nil {
 		_ = l.Close()
