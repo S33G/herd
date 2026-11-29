@@ -193,3 +193,23 @@ func emptyConfig(t *testing.T) string {
 	}
 	return p
 }
+
+func TestMergedListsBranchesContainedInAnother(t *testing.T) {
+	dir := newRepo(t)
+	commit(t, dir, "a", "1", "first")
+	sh(t, dir, "branch", "done-work")
+	sh(t, dir, "checkout", "-q", "-b", "open-work")
+	commit(t, dir, "b", "2", "second")
+	sh(t, dir, "checkout", "-q", "main")
+	r, err := git.Open(context.Background(), dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Merged(context.Background(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != "[done-work main]" {
+		t.Fatalf("merged = %v", got)
+	}
+}

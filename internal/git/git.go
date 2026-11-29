@@ -145,6 +145,16 @@ func (r *Repo) Commits(ctx context.Context, tips, exclude []string, limit int) (
 	return parseLog(out), nil
 }
 
+// Merged lists the local branches whose heads are already contained in
+// into, which is a branch name or commit. into itself is listed too.
+func (r *Repo) Merged(ctx context.Context, into string) ([]string, error) {
+	out, err := r.run(ctx, "for-each-ref", "--merged="+into, "--format=%(refname:short)", "refs/heads")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
 // readOnlyCommands is every subcommand this package may run, with the
 // argument that must follow it, if any. Anything else is refused before
 // git starts.
