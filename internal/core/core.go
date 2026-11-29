@@ -41,6 +41,8 @@ type Options struct {
 	Entropy io.Reader
 	// FindRepos runs the discovery scan. Nil means discovery is off.
 	FindRepos func() ([]string, error)
+	// QuickCapture switches on the quick-capture inbox actions.
+	QuickCapture bool
 	// TimeoutFor returns a repo's own Doing timeout from its
 	// .herd/config.yaml, or 0 to use the default.
 	TimeoutFor func(repo string) time.Duration
@@ -57,8 +59,9 @@ type Core struct {
 	counts  func(string) bool
 	spaces  func(string) []string
 
-	findRepos  func() ([]string, error)
-	timeoutFor func(string) time.Duration
+	findRepos    func() ([]string, error)
+	timeoutFor   func(string) time.Duration
+	quickCapture bool
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -88,6 +91,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 	c := &Core{
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
 		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
+		quickCapture: o.QuickCapture,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
