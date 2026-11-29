@@ -140,6 +140,8 @@ func (m *Model) keys() string {
 		return "any key to close"
 	case m.screen == looseScreen:
 		return "j/k choose · enter link to a task · x dismiss · tab next screen · ? help · q quit"
+	case m.screen == notesScreen:
+		return "j/k choose · p make a task · f file under · x clear · c capture · ? help · q quit"
 	case m.screen == boardScreen:
 		return "h/l/j/k choose · > < move · a add · c capture · / search · s space · ? help · q quit"
 	default:

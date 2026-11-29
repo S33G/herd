@@ -296,6 +296,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 			return m.boardKey(s)
 		case looseScreen:
 			return m.looseKey(s)
+		case notesScreen:
+			return m.notesKey(s)
 		default:
 			m.listKey(s)
 		}
@@ -451,4 +453,32 @@ func (m *Model) View() tea.View {
 	v.AltScreen = true
 	v.WindowTitle = "herd"
 	return v
+}
+
+// notesKey handles the inbox actions: promote, file and clear.
+func (m *Model) notesKey(s string) tea.Cmd {
+	m.listKey(s)
+	m.clamp()
+	notes := m.notes()
+	if m.sel >= len(notes) {
+		return nil
+	}
+	n := notes[m.sel]
+	switch s {
+	case "p":
+		return m.do("Now a task: "+n.Title, func() error {
+			_, err := m.b.Promote(m.ctx, n.ShortID)
+			return err
+		})
+	case "f":
+		m.ask("File "+n.Title+" under (task, folder or file)", func(m *Model, parent string) tea.Cmd {
+			return m.do("Filed", func() error {
+				_, err := m.b.File(m.ctx, n.ShortID, parent)
+				return err
+			})
+		})
+	case "x":
+		return m.do("Cleared "+n.Title, func() error { return m.b.Clear(m.ctx, n.ShortID) })
+	}
+	return nil
 }

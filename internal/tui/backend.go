@@ -19,6 +19,9 @@ type Backend interface {
 	Edit(ctx context.Context, ref string, r api.EditRequest) (api.Item, error)
 	DismissLooseEnd(ctx context.Context, id string) error
 	LinkLooseEnd(ctx context.Context, id, task string) (api.Item, error)
+	Promote(ctx context.Context, ref string) (api.Item, error)
+	File(ctx context.Context, ref, parent string) (api.Item, error)
+	Clear(ctx context.Context, ref string) error
 	Events(ctx context.Context) (<-chan api.Event, error)
 }
 

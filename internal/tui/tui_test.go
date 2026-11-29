@@ -30,7 +30,32 @@ type fake struct {
 	active map[string]time.Time
 	loose  []api.LooseEnd
 	moves  []string
+	calls  map[string]string
 	events chan api.Event
+}
+
+func (f *fake) call(name, args string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.calls == nil {
+		f.calls = map[string]string{}
+	}
+	f.calls[name] = args
+}
+
+func (f *fake) Promote(_ context.Context, ref string) (api.Item, error) {
+	f.call("promote", ref)
+	return api.Item{}, nil
+}
+
+func (f *fake) File(_ context.Context, ref, parent string) (api.Item, error) {
+	f.call("file", ref+" "+parent)
+	return api.Item{}, nil
+}
+
+func (f *fake) Clear(_ context.Context, ref string) error {
+	f.call("clear", ref)
+	return nil
 }
 
 func entry(f *fake, it api.Item) api.BoardEntry {
@@ -500,4 +525,23 @@ func TestPlansGolden(t *testing.T) {
 	m := start(t, seeded(), tui.Options{})
 	m = run(t, m, key("2"))
 	golden(t, "plans", screen(m))
+}
+
+func TestInboxActionsOnTheNotesScreen(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("3"), key("p")) // promote the first inbox note
+	if f.calls["promote"] != "OTE1" {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	m = run(t, m, key("f"))
+	m = run(t, m, typed("a1b2")...)
+	m = run(t, m, key("enter"))
+	if f.calls["file"] != "OTE1 a1b2" {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	run(t, m, key("x"))
+	if f.calls["clear"] != "OTE1" {
+		t.Fatalf("calls = %v", f.calls)
+	}
 }
