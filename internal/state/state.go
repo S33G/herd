@@ -28,6 +28,8 @@ var migrations = []string{
 	`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 	 CREATE TABLE repos (path TEXT PRIMARY KEY, first_seen TEXT NOT NULL, baseline INTEGER NOT NULL,
 		reviewed INTEGER NOT NULL, removed INTEGER NOT NULL);`,
+	`CREATE TABLE nudges (id TEXT PRIMARY KEY, snoozed_until TEXT NOT NULL, dismissed_at TEXT NOT NULL);
+	 CREATE TABLE nudge_log (id TEXT NOT NULL, kind TEXT NOT NULL, answer TEXT NOT NULL, at TEXT NOT NULL);`,
 }
 
 // DB is the open state database.
