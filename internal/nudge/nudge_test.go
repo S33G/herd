@@ -132,19 +132,6 @@ func TestQuietHoursAndSpaces(t *testing.T) {
 	}
 }
 
-func TestParseQuiet(t *testing.T) {
-	for _, bad := range []string{"6pm-8am", "18:00", "25:00-08:00", "weekdays"} {
-		if err := nudge.CheckQuiet(bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-	for _, good := range []string{"", "18:00-08:30", "weekends", "12:00-13:00"} {
-		if err := nudge.CheckQuiet(good); err != nil {
-			t.Errorf("%q: %v", good, err)
-		}
-	}
-}
-
 func TestDigestIsThreeCalmLines(t *testing.T) {
 	es := []board.Entry{
 		task("Ship the scraper", lifecycle.Done, 2*time.Hour),

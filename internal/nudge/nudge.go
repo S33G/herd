@@ -8,10 +8,10 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"herd/internal/board"
+	"herd/internal/daytime"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
 )
@@ -68,7 +68,7 @@ const DefaultColdAfter = 14 * 24 * time.Hour
 // Needs you comes first, oldest first; then Going cold, quiet longest
 // first. Parked, done and dropped items never nudge.
 func Next(entries []board.Entry, space string, now time.Time, r Rules, marks map[string]Mark) (Nudge, bool) {
-	if quiet(r.QuietHours, now) {
+	if daytime.Quiet(r.QuietHours, now) {
 		return Nudge{}, false
 	}
 	coldAfter := r.ColdAfter
@@ -129,68 +129,11 @@ func held(m Mark, e board.Entry, now time.Time) bool {
 
 func spaceQuiet(rules map[string]string, spaces []string, now time.Time) bool {
 	for _, s := range spaces {
-		if quiet(rules[s], now) {
+		if daytime.Quiet(rules[s], now) {
 			return true
 		}
 	}
 	return false
-}
-
-// CheckQuiet reports whether a quiet-hours setting can be read.
-func CheckQuiet(s string) error {
-	_, _, err := parseQuiet(s)
-	return err
-}
-
-// quiet says whether now falls in a quiet-hours setting. Settings that
-// can't be read are ignored; CheckQuiet reports them at start-up.
-func quiet(s string, now time.Time) bool {
-	if s == "" {
-		return false
-	}
-	if s == "weekends" {
-		d := now.Weekday()
-		return d == time.Saturday || d == time.Sunday
-	}
-	from, to, err := parseQuiet(s)
-	if err != nil {
-		return false
-	}
-	m := now.Hour()*60 + now.Minute()
-	if from <= to {
-		return m >= from && m < to
-	}
-	return m >= from || m < to // wraps past midnight
-}
-
-func parseQuiet(s string) (from, to int, err error) {
-	if s == "" || s == "weekends" {
-		return 0, 0, nil
-	}
-	a, b, ok := strings.Cut(s, "-")
-	if !ok {
-		return 0, 0, fmt.Errorf("quiet hours %q: want HH:MM-HH:MM or weekends", s)
-	}
-	if from, err = clockMinutes(a); err != nil {
-		return 0, 0, fmt.Errorf("quiet hours %q: %w", s, err)
-	}
-	if to, err = clockMinutes(b); err != nil {
-		return 0, 0, fmt.Errorf("quiet hours %q: %w", s, err)
-	}
-	return from, to, nil
-}
-
-func clockMinutes(s string) (int, error) {
-	h, m, ok := strings.Cut(s, ":")
-	if !ok || len(h) != 2 || len(m) != 2 {
-		return 0, fmt.Errorf("%q is not HH:MM", s)
-	}
-	hh, err1 := strconv.Atoi(h)
-	mm, err2 := strconv.Atoi(m)
-	if err1 != nil || err2 != nil || hh > 23 || mm > 59 || hh < 0 || mm < 0 {
-		return 0, fmt.Errorf("%q is not HH:MM", s)
-	}
-	return hh*60 + mm, nil
 }
 
 // Days writes a duration as a whole number of days, at least one.
