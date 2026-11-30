@@ -275,3 +275,21 @@ func (c *Client) File(ctx context.Context, ref, parent string) (Item, error) {
 func (c *Client) Clear(ctx context.Context, ref string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/items/"+url.PathEscape(ref), nil, nil)
 }
+
+// Nudge returns the one nudge to show now in a space ("" for all), or nil.
+func (c *Client) Nudge(ctx context.Context, space string) (*Nudge, error) {
+	var out NudgeReply
+	return out.Nudge, c.do(ctx, http.MethodGet, "/v1/nudge?space="+url.QueryEscape(space), nil, &out)
+}
+
+// AnswerNudge answers the nudge about a task.
+func (c *Client) AnswerNudge(ctx context.Context, ref string, a AnswerRequest) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/answer", a, &it)
+}
+
+// Digest returns the daily digest for a space ("" for all).
+func (c *Client) Digest(ctx context.Context, space string) (Digest, error) {
+	var d Digest
+	return d, c.do(ctx, http.MethodGet, "/v1/digest?space="+url.QueryEscape(space), nil, &d)
+}

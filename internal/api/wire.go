@@ -3,7 +3,9 @@ package api
 import (
 	"time"
 
+	"herd/internal/core"
 	"herd/internal/item"
+	"herd/internal/nudge"
 	"herd/internal/state"
 )
 
@@ -146,3 +148,25 @@ type CaptureRequest struct {
 type FileRequest struct {
 	Parent string `json:"parent"`
 }
+
+// Nudge is the one question Herd is asking now.
+type Nudge struct {
+	Kind      string   `json:"kind"` // needs_you or going_cold
+	Question  string   `json:"question"`
+	Answers   []string `json:"answers"`
+	QuietDays int      `json:"quiet_days"`
+	Item      Item     `json:"item"`
+}
+
+// NudgeReply carries the current nudge, or null when there is none.
+type NudgeReply struct {
+	Nudge *Nudge `json:"nudge"`
+}
+
+// AnswerRequest answers a nudge: keep, park, drop (with a reason), snooze
+// (with a time) or later.
+type AnswerRequest = core.Answer
+
+// Digest is the daily digest: a win, something waiting on you and
+// something going cold.
+type Digest = nudge.DigestLines

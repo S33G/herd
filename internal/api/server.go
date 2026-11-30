@@ -53,6 +53,9 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/repos/review", s.reviewRepos)
 	s.mux.HandleFunc("POST /v1/loose-ends/{id}/link", s.linkLooseEnd)
 	s.mux.HandleFunc("POST /v1/loose-ends/{id}/dismiss", s.dismissLooseEnd)
+	s.mux.HandleFunc("GET /v1/nudge", s.nudge)
+	s.mux.HandleFunc("POST /v1/items/{ref}/answer", s.answer)
+	s.mux.HandleFunc("GET /v1/digest", s.digest)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -249,7 +252,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	for ev := range ch {
 		out := Event{Kind: string(ev.Kind), ID: ev.ID.String()}
 		switch ev.Kind {
-		case core.ItemChanged, core.ItemTouched:
+		case core.ItemChanged, core.ItemTouched, core.NudgeChanged:
 			it := FromItem(ev.Item)
 			out.Item = &it
 		case core.LooseEndAdded:
@@ -306,6 +309,8 @@ func fail(w http.ResponseWriter, err error) {
 		code = http.StatusNotFound
 	case errors.As(err, &amb):
 		code = http.StatusConflict
+	case errors.Is(err, core.ErrBadAnswer):
+		code = http.StatusUnprocessableEntity
 	}
 	reply(w, code, Error{Error: err.Error()})
 }
@@ -404,4 +409,42 @@ func (s *Server) clear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) nudge(w http.ResponseWriter, r *http.Request) {
+	n, ok, err := s.core.Nudge(r.Context(), r.URL.Query().Get("space"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	var out NudgeReply
+	if ok {
+		out.Nudge = &Nudge{
+			Kind: string(n.Kind), Question: n.Question, Answers: n.Answers,
+			QuietDays: int(n.Quiet.Hours() / 24), Item: FromItem(n.Item),
+		}
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
+	var req AnswerRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	it, err := s.core.AnswerNudge(r.Context(), r.PathValue("ref"), req)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
+	d, err := s.core.Digest(r.Context(), r.URL.Query().Get("space"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, d)
 }
