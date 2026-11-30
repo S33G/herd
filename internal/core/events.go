@@ -20,6 +20,8 @@ const (
 	ItemSwept EventKind = "item.swept"
 	// ItemTouched is outside work, such as a commit, linked to an item.
 	ItemTouched EventKind = "item.touched"
+	// NudgeChanged is a nudge answered; the next one may differ.
+	NudgeChanged EventKind = "nudge.changed"
 	// LooseEndAdded is work that matched no task; LooseEnd holds its ID.
 	LooseEndAdded EventKind = "loose_end.added"
 	// RepoAdded and RepoRemoved come from discovery; Repo holds the path.

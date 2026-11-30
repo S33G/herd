@@ -21,6 +21,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
+	"herd/internal/nudge"
 	"herd/internal/state"
 )
 
@@ -46,6 +47,11 @@ type Options struct {
 	// TimeoutFor returns a repo's own Doing timeout from its
 	// .herd/config.yaml, or 0 to use the default.
 	TimeoutFor func(repo string) time.Duration
+	// Nudges shape when nudges are asked.
+	Nudges nudge.Rules
+	// Location is the time zone for quiet hours and the digest. Nil
+	// means UTC.
+	Location *time.Location
 }
 
 // Core is the running state.
@@ -62,6 +68,8 @@ type Core struct {
 	findRepos    func() ([]string, error)
 	timeoutFor   func(string) time.Duration
 	quickCapture bool
+	nudges       nudge.Rules
+	loc          *time.Location
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -79,6 +87,9 @@ func New(ctx context.Context, o Options) (*Core, error) {
 	if o.DoingTimeout <= 0 {
 		o.DoingTimeout = 72 * time.Hour
 	}
+	if o.Location == nil {
+		o.Location = time.UTC
+	}
 	if o.ActivityOn == nil {
 		o.ActivityOn = func(string) bool { return true }
 	}
@@ -91,7 +102,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 	c := &Core{
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
 		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
-		quickCapture: o.QuickCapture,
+		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
