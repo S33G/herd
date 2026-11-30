@@ -43,6 +43,8 @@ func init() {
 		{"tui", "[--space s]", "open the terminal UI", cmdTUI},
 		{"status", "", "check the daemon is running", cmdStatus},
 		{"add", "[--note] [--space s] [--tag t] [--parent ref] <title>", "capture a task or note", cmdAdd},
+		{"nudge", "[--space s] [keep|park|later <ref> | drop <ref> <why> | snooze <ref> <1d|1w|date>]", "show or answer the one gentle question Herd has", cmdNudge},
+		{"digest", "[--space s]", "today's digest: a win, what waits on you, what's going cold", cmdDigest},
 		{"capture", "[text]", "save a half-thought to the inbox (reads stdin if no text)", cmdCapture},
 		{"promote", "<ref>", "turn a captured note into a task", cmdPromote},
 		{"file", "<ref> <parent>", "file a captured note under a task, folder or file", cmdFile},
