@@ -136,6 +136,10 @@ scan:
 git:
   repos: [~/code/herd]   # watched even with discovery off
   fetch: false           # Herd never fetches unless you say so
+  loose_ends:            # with worktrees_and_stashes on
+    worktree_after: 14d
+    stash_after: 30d
+    unpushed_after: 2d
 
 board:
   doing_timeout: 3d
