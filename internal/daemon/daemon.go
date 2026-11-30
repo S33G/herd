@@ -19,9 +19,11 @@ import (
 	"herd/internal/contract"
 	"herd/internal/core"
 	"herd/internal/discover"
+	"herd/internal/git"
 	"herd/internal/gitwatch"
 	"herd/internal/index"
 	"herd/internal/item"
+	"herd/internal/leftover"
 	"herd/internal/state"
 	"herd/internal/store/fsstore"
 	"herd/internal/store/multi"
@@ -104,6 +106,9 @@ func Run(ctx context.Context, o Options) error {
 		go discoveryLoop(ctx, o.Clock, time.Duration(cfg.Scan.Interval), c, logf)
 	}
 	go watchGit(ctx, o.Clock, cfg, c, logf)
+	if cfg.Modules.LooseEnds {
+		go leftoverLoop(ctx, o.Clock, cfg, c, logf)
+	}
 	go reloadLoop(ctx, o.Clock, cfg, store, c, logf)
 
 	srv := &http.Server{
@@ -192,6 +197,46 @@ func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string
 		}
 	}
 	return out
+}
+
+// LeftoverEvery is how often watched repos are checked for stale
+// worktrees, old stashes and unpushed work.
+const LeftoverEvery = 10 * time.Minute
+
+func leftoverLoop(ctx context.Context, clk clock.Clock, cfg config.Config, c *core.Core, logf func(string, ...any)) {
+	ages := leftover.Ages{
+		Worktree: time.Duration(cfg.Git.LooseEnds.WorktreeAfter),
+		Stash:    time.Duration(cfg.Git.LooseEnds.StashAfter),
+		Unpushed: time.Duration(cfg.Git.LooseEnds.UnpushedAfter),
+	}
+	for {
+		for _, path := range watchedRepos(ctx, cfg, c) {
+			if err := checkLeftovers(ctx, clk, path, ages, c); err != nil {
+				logf("leftovers in %s: %v", path, err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-clk.After(LeftoverEvery):
+		}
+	}
+}
+
+func checkLeftovers(ctx context.Context, clk clock.Clock, path string, ages leftover.Ages, c *core.Core) error {
+	r, err := git.Open(ctx, path, "")
+	if err != nil {
+		return err
+	}
+	snap, err := r.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	found, err := leftover.Find(ctx, r, snap, clk.Now(), ages)
+	if err != nil {
+		return err
+	}
+	return c.RecordLeftovers(ctx, path, found)
 }
 
 // DiscoverEvery is how often discovery rescans when scan.interval isn't set.

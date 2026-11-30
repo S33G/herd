@@ -104,6 +104,16 @@ type Git struct {
 	// Repos are watched whether or not discovery is on. Repos linked from a
 	// task are watched too.
 	Repos []string `yaml:"repos"`
+	// LooseEnds set when left-over work counts as a loose end. Used only
+	// when modules.worktrees_and_stashes is on; zero means the default.
+	LooseEnds LooseEndAges `yaml:"loose_ends"`
+}
+
+// LooseEndAges say how long work may sit before Herd flags it.
+type LooseEndAges struct {
+	WorktreeAfter item.Duration `yaml:"worktree_after"` // a linked worktree with no new commits; default 14d
+	StashAfter    item.Duration `yaml:"stash_after"`    // a stash; default 30d
+	UnpushedAfter item.Duration `yaml:"unpushed_after"` // commits not on the remote; default 2d
 }
 
 // Listen is an optional network listener. Off unless enabled.
