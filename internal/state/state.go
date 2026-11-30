@@ -143,12 +143,98 @@ type LooseEnd struct {
 	First    time.Time `json:"first"`
 	At       time.Time `json:"at"` // the latest event
 	Count    int       `json:"count"`
+	// Key, when set, names the loose end in place of its branch. Leftovers
+	// such as old stashes use it; it is only read when the loose end is added.
+	Key string `json:"-"`
 }
 
 // LooseEndID is the stable short ID of the loose end for a repo and branch.
 func LooseEndID(repo, branch string) string {
 	sum := sha256.Sum256([]byte(repo + "\x00" + branch))
 	return hex.EncodeToString(sum[:])[:10]
+}
+
+// LooseEndKeyID is the stable short ID of a loose end named by a key.
+func LooseEndKeyID(repo, key string) string {
+	return LooseEndID(repo, "\x01"+key)
+}
+
+func (le LooseEnd) id() string {
+	if le.Key != "" {
+		return LooseEndKeyID(le.Repo, le.Key)
+	}
+	return LooseEndID(le.Repo, le.Branch)
+}
+
+// SyncLeftovers makes the repo's loose ends of the given kinds match les:
+// new ones are added, ones still there keep their place (and stay
+// dismissed if they were), and ones whose work has gone are deleted. It
+// returns the IDs it added.
+func (d *DB) SyncLeftovers(ctx context.Context, repo string, kinds []string, les []LooseEnd) ([]string, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+
+	want := map[string]bool{}
+	var added []string
+	for _, le := range les {
+		le.Repo = repo
+		id := le.id()
+		want[id] = true
+		at := le.At.UTC().Format(stamp)
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO loose_ends (id, kind, repo, branch, worktree, commit_hash, subject, first_at, at, count, dismissed)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)
+			ON CONFLICT(id) DO NOTHING`,
+			id, le.Kind, repo, le.Branch, le.Worktree, le.Commit, le.Subject, at, at)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			added = append(added, id)
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE loose_ends SET kind = ?, branch = ?, worktree = ?, commit_hash = ?, subject = ?, at = ? WHERE id = ?",
+			le.Kind, le.Branch, le.Worktree, le.Commit, le.Subject, at, id); err != nil {
+			return nil, err
+		}
+	}
+
+	rows, err := tx.QueryContext(ctx, "SELECT id, kind FROM loose_ends WHERE repo = ?", repo)
+	if err != nil {
+		return nil, err
+	}
+	isKind := map[string]bool{}
+	for _, k := range kinds {
+		isKind[k] = true
+	}
+	var gone []string
+	for rows.Next() {
+		var id, kind string
+		if err := rows.Scan(&id, &kind); err != nil {
+			rows.Close() //nolint:errcheck,gosec // already failing
+			return nil, err
+		}
+		if isKind[kind] && !want[id] {
+			gone = append(gone, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close() //nolint:errcheck,gosec // already failing
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for _, id := range gone {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM loose_ends WHERE id = ?", id); err != nil {
+			return nil, err
+		}
+	}
+	return added, tx.Commit()
 }
 
 // AddLooseEnd records an unlinked event, folding it into the loose end for
@@ -165,7 +251,7 @@ func (d *DB) AddLooseEnd(ctx context.Context, le LooseEnd) error {
 			subject = CASE WHEN excluded.subject != '' THEN excluded.subject ELSE loose_ends.subject END,
 			at = MAX(loose_ends.at, excluded.at),
 			count = loose_ends.count + 1`,
-		LooseEndID(le.Repo, le.Branch), le.Kind, le.Repo, le.Branch, le.Worktree, le.Commit, le.Subject, at, at)
+		le.id(), le.Kind, le.Repo, le.Branch, le.Worktree, le.Commit, le.Subject, at, at)
 	return err
 }
 
