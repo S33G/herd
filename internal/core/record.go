@@ -101,7 +101,8 @@ func (c *Core) LooseEnds(ctx context.Context) ([]state.LooseEnd, error) {
 
 // LinkLooseEnd links a loose end's repo and branch to a task, which then
 // gets that work and everything after it. The person chose this link, so
-// it replaces any branch link the task had.
+// it replaces any branch link the task had. A leftover (an old stash, an
+// unpushed branch) is put away instead of counted as new work.
 func (c *Core) LinkLooseEnd(ctx context.Context, id, taskRef string) (item.Item, error) {
 	le, ok, err := c.state.LooseEndByID(ctx, id)
 	if err != nil {
@@ -125,6 +126,12 @@ func (c *Core) LinkLooseEnd(ctx context.Context, id, taskRef string) (item.Item,
 	})
 	if err != nil {
 		return item.Item{}, err
+	}
+	if isLeftover(le.Kind) {
+		// The leftover work is still there, so put its loose end away
+		// rather than forget it; it would only come back on the next look.
+		_, err := c.state.DismissLooseEnd(ctx, le.ID)
+		return task, err
 	}
 	if err := c.Touch(ctx, task.ID, FromCommits, le.At); err != nil {
 		return item.Item{}, err
