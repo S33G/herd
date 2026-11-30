@@ -215,7 +215,10 @@ func seeded() *fake {
 	f.active["01KA1B2"] = now.Add(-2 * time.Hour)
 	f.active["01KC3D4"] = now.Add(-26 * time.Hour)
 	f.active["01KE5F6"] = now.Add(-5 * 24 * time.Hour)
-	f.loose = []api.LooseEnd{{ID: "le00000001", Repo: "/code/scraper", Branch: "try-cache", Subject: "cache the pages", Count: 3, At: now.Add(-3 * time.Hour)}}
+	f.loose = []api.LooseEnd{
+		{ID: "le00000001", Repo: "/code/scraper", Branch: "try-cache", Subject: "cache the pages", Count: 3, At: now.Add(-3 * time.Hour)},
+		{ID: "le00000002", Kind: "old_stash", Repo: "/code/scraper", Subject: "WIP on main: retries", Count: 1, At: now.Add(-40 * 24 * time.Hour)},
+	}
 	return f
 }
 
@@ -441,7 +444,10 @@ func TestLooseEndsGoldenAndDismiss(t *testing.T) {
 	m := start(t, f, tui.Options{})
 	m = run(t, m, key("4"))
 	golden(t, "loose", screen(m))
-	m = run(t, m, key("x"))
+	if !strings.Contains(screen(m), "old stash") {
+		t.Fatalf("leftover not labelled:\n%s", screen(m))
+	}
+	m = run(t, m, key("x"), key("x"))
 	if len(f.loose) != 0 || !strings.Contains(screen(m), "No loose ends") {
 		t.Fatalf("dismiss:\n%s", screen(m))
 	}

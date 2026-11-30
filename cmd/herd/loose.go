@@ -7,6 +7,7 @@ import (
 	"text/tabwriter"
 
 	"herd/internal/api"
+	"herd/internal/leftover"
 )
 
 type looseRow = api.LooseEnd
@@ -48,7 +49,9 @@ func printLooseEnds(w io.Writer, les []looseRow) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, le := range les {
 		events := "1 event"
-		if le.Count != 1 {
+		if label, ok := leftover.Label(le.Kind); ok {
+			events = label
+		} else if le.Count != 1 {
 			events = fmt.Sprintf("%d events", le.Count)
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", le.ID, le.Repo, le.Branch, le.Subject, events)

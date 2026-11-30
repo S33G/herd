@@ -198,3 +198,19 @@ func plural(n int, word string) string {
 	}
 	return strconv.Itoa(n) + " " + word + "s"
 }
+
+// Label is a short human name for a leftover kind, such as "old stash".
+// It reports false for kinds that aren't leftovers.
+func Label(kind string) (string, bool) {
+	switch kind {
+	case KindStaleWorktree:
+		return "stale worktree", true
+	case KindMergedWorktree:
+		return "merged worktree", true
+	case KindOldStash:
+		return "old stash", true
+	case KindUnpushed:
+		return "unpushed", true
+	}
+	return "", false
+}

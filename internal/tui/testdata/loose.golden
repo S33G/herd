@@ -1,9 +1,9 @@
-herd   1 Board  2 Plans  3 Notes  4 Loose ends (1)                                        space: All
+herd   1 Board  2 Plans  3 Notes  4 Loose ends (2)                                        space: All
 
-Work not linked to a task
+Work not linked to a task, and work left lying around
 
 ›/code/scraper             try-cache           cache the pages               3 events, 3h           
-
+ /code/scraper                                 WIP on main: retries          old stash, 40d
 
 
 

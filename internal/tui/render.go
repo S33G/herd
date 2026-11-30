@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"herd/internal/api"
+	"herd/internal/leftover"
 	"herd/internal/lifecycle"
 )
 
@@ -324,12 +325,9 @@ func (m *Model) looseLines(height int) []string {
 		return []string{faint.Render("No loose ends. Work Herd can't link to a task shows up here.")}
 	}
 	now := m.clk.Now()
-	out := []string{bold.Render("Work not linked to a task"), ""}
+	out := []string{bold.Render("Work not linked to a task, and work left lying around"), ""}
 	for i, le := range m.loose {
-		events := "1 event"
-		if le.Count != 1 {
-			events = fmt.Sprintf("%d events", le.Count)
-		}
+		events := looseWhat(le)
 		text := fmt.Sprintf("%s  %s  %s  %s", fit(le.Repo, 24), fit(le.Branch, 18), fit(le.Subject, 28), faint.Render(events+", "+age(now, le.At)))
 		out = append(out, m.listRow(i, text))
 	}
@@ -377,4 +375,16 @@ func (m *Model) plansLines(height int) []string {
 		out = append(out, m.listRow(i, text))
 	}
 	return window(out, height)
+}
+
+// looseWhat says what a loose end is: a count of unlinked events, or the
+// kind of leftover.
+func looseWhat(le api.LooseEnd) string {
+	if label, ok := leftover.Label(le.Kind); ok {
+		return label
+	}
+	if le.Count == 1 {
+		return "1 event"
+	}
+	return fmt.Sprintf("%d events", le.Count)
 }

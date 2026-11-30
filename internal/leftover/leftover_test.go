@@ -140,3 +140,14 @@ func TestFindKeysStashesStably(t *testing.T) {
 		}
 	}
 }
+
+func TestLabel(t *testing.T) {
+	for _, k := range leftover.Kinds {
+		if l, ok := leftover.Label(k); !ok || l == "" {
+			t.Errorf("%s has no label", k)
+		}
+	}
+	if _, ok := leftover.Label("commit"); ok {
+		t.Error("commit labelled as a leftover")
+	}
+}

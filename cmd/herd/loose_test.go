@@ -22,9 +22,12 @@ func TestLooseEndsCommand(t *testing.T) {
 
 func TestPrintLooseEnds(t *testing.T) {
 	var b strings.Builder
-	printLooseEnds(&b, []looseRow{{ID: "a1b2c3d4e5", Repo: "/code/x", Branch: "try-thing", Subject: "first go", Count: 3}})
+	printLooseEnds(&b, []looseRow{
+		{ID: "a1b2c3d4e5", Repo: "/code/x", Branch: "try-thing", Subject: "first go", Count: 3},
+		{ID: "f6f7f8f9f0", Kind: "old_stash", Repo: "/code/x", Subject: "WIP on main", Count: 1},
+	})
 	got := b.String()
-	for _, want := range []string{"a1b2c3d4e5", "/code/x", "try-thing", "first go", "3 events"} {
+	for _, want := range []string{"a1b2c3d4e5", "/code/x", "try-thing", "first go", "3 events", "old stash"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in %q", want, got)
 		}
