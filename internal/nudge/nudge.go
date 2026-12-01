@@ -21,6 +21,7 @@ type Kind string
 
 // Nudge kinds, in the order they are asked.
 const (
+	TimesUp   Kind = "times_up" // a time box has run out
 	NeedsYou  Kind = "needs_you"
 	GoingCold Kind = "going_cold"
 )
@@ -32,7 +33,28 @@ const (
 	Drop   = "drop"   // let it go
 	Snooze = "snooze" // ask again later, at a chosen time
 	Later  = "later"  // not now: ask again only once something happens on it
+	Stop   = "stop"   // end the time box and leave the task as it is
 )
+
+// Box is a time box the nudge engine must respect.
+type Box struct {
+	Item   item.Item
+	EndsAt time.Time
+	Paused bool
+}
+
+// Live is what is happening right now: time boxes and file saves.
+type Live struct {
+	Boxes []Box
+	// SavesOn says file-save detection is on, so a time's-up prompt waits
+	// for the next save, up to Grace after the box ran out.
+	SavesOn  bool
+	LastSave time.Time
+	Grace    time.Duration
+}
+
+// DefaultGrace is how long a time's-up prompt waits for a save.
+const DefaultGrace = 2 * time.Minute
 
 // Nudge is one question about one item.
 type Nudge struct {
@@ -68,6 +90,39 @@ const DefaultColdAfter = 14 * 24 * time.Hour
 // Needs you comes first, oldest first; then Going cold, quiet longest
 // first. Parked, done and dropped items never nudge.
 func Next(entries []board.Entry, space string, now time.Time, r Rules, marks map[string]Mark) (Nudge, bool) {
+	return NextWith(entries, space, now, r, marks, Live{})
+}
+
+// NextWith is Next with time boxes and file saves taken into account. A
+// running box holds every other nudge. When a box runs out, its "keep
+// going, park or stop?" comes first, even in quiet hours, after the next
+// file save if saves are watched.
+func NextWith(entries []board.Entry, space string, now time.Time, r Rules, marks map[string]Mark, live Live) (Nudge, bool) {
+	var up *Box
+	for i := range live.Boxes {
+		b := &live.Boxes[i]
+		switch {
+		case b.Paused:
+		case now.Before(b.EndsAt):
+			return Nudge{}, false // a box is running
+		case up == nil || b.EndsAt.Before(up.EndsAt):
+			up = b
+		}
+	}
+	if up != nil {
+		grace := live.Grace
+		if grace <= 0 {
+			grace = DefaultGrace
+		}
+		if live.SavesOn && live.LastSave.Before(up.EndsAt) && now.Before(up.EndsAt.Add(grace)) {
+			return Nudge{}, false // wait for a natural break
+		}
+		return Nudge{
+			Kind: TimesUp, Item: up.Item, Quiet: now.Sub(up.EndsAt),
+			Question: fmt.Sprintf("Time's up on %s. Keep going, park it, or stop here?", up.Item.Title),
+			Answers:  []string{Keep, Park, Stop},
+		}, true
+	}
 	if daytime.Quiet(r.QuietHours, now) {
 		return Nudge{}, false
 	}
