@@ -103,3 +103,14 @@ func (c *Core) Digest(ctx context.Context, space string) (nudge.DigestLines, err
 	}
 	return nudge.Digest(entries, space, c.now()), nil
 }
+
+// AnnounceDigest writes the digest for all spaces and sends it to
+// subscribers, for the daemon to call at the digest time.
+func (c *Core) AnnounceDigest(ctx context.Context) error {
+	d, err := c.Digest(ctx, "")
+	if err != nil {
+		return err
+	}
+	c.subs.publish(Event{Kind: DigestReady, Digest: &d})
+	return nil
+}

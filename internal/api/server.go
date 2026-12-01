@@ -259,6 +259,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			out.ID = ev.LooseEnd
 		case core.RepoAdded, core.RepoRemoved:
 			out.ID = ev.Repo
+		case core.DigestReady:
+			out.ID, out.Digest = "", ev.Digest
 		}
 		data, _ := json.Marshal(out)
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", out.Kind, data); err != nil {

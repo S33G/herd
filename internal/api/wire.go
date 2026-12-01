@@ -96,6 +96,8 @@ type Event struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 	Item *Item  `json:"item,omitempty"`
+	// Digest comes with digest.ready.
+	Digest *Digest `json:"digest,omitempty"`
 }
 
 // EditRequest changes an item. Absent fields are left alone; a link set

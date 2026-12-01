@@ -132,3 +132,21 @@ func TestDigest(t *testing.T) {
 		t.Fatalf("digest = %+v %v", d, err)
 	}
 }
+
+func TestAnnounceDigest(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	coldTask(t, r, "Ops API", 20*day)
+	events := r.core.Subscribe(ctx)
+	if err := r.core.AnnounceDigest(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for ev := range events {
+		if ev.Kind == core.DigestReady {
+			if ev.Digest == nil || ev.Digest.Cold != "Going cold: Ops API, quiet for 20 days." {
+				t.Fatalf("digest event = %+v", ev.Digest)
+			}
+			return
+		}
+	}
+}

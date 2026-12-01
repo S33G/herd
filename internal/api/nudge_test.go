@@ -3,10 +3,13 @@ package api_test
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"herd/internal/api"
+	"herd/internal/clock"
 )
 
 func TestNudgeAndDigestOverTheAPI(t *testing.T) {
@@ -37,5 +40,27 @@ func TestNudgeAndDigestOverTheAPI(t *testing.T) {
 	}
 	if n, _ := c.Nudge(ctx, ""); n != nil {
 		t.Fatalf("still nudging: %+v", n)
+	}
+}
+
+func TestDigestEventStreams(t *testing.T) {
+	co := newCoreWith(t, nil)
+	srv := httptest.NewServer(api.NewServer(co, clock.NewFake(time.Time{}), "test"))
+	t.Cleanup(srv.Close)
+	c := api.NewClient(srv.URL, srv.Client())
+	events, err := c.Events(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := co.AnnounceDigest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if ev.Kind != "digest.ready" || ev.Digest == nil || ev.Digest.Win == "" {
+			t.Fatalf("got %+v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no event")
 	}
 }

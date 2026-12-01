@@ -7,6 +7,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"herd/internal/item"
+	"herd/internal/nudge"
 )
 
 // EventKind names what changed.
@@ -20,6 +21,8 @@ const (
 	ItemSwept EventKind = "item.swept"
 	// ItemTouched is outside work, such as a commit, linked to an item.
 	ItemTouched EventKind = "item.touched"
+	// DigestReady is the daily digest, in Digest.
+	DigestReady EventKind = "digest.ready"
 	// NudgeChanged is a nudge answered; the next one may differ.
 	NudgeChanged EventKind = "nudge.changed"
 	// LooseEndAdded is work that matched no task; LooseEnd holds its ID.
@@ -31,11 +34,12 @@ const (
 
 // Event is one change, sent to subscribers such as the web UI's live feed.
 type Event struct {
-	Kind     EventKind `json:"kind"`
-	ID       ulid.ULID `json:"id"`
-	Item     item.Item `json:"-"`
-	LooseEnd string    `json:"loose_end,omitempty"`
-	Repo     string    `json:"repo,omitempty"`
+	Kind     EventKind          `json:"kind"`
+	ID       ulid.ULID          `json:"id"`
+	Item     item.Item          `json:"-"`
+	LooseEnd string             `json:"loose_end,omitempty"`
+	Repo     string             `json:"repo,omitempty"`
+	Digest   *nudge.DigestLines `json:"digest,omitempty"`
 }
 
 type subscribers struct {
