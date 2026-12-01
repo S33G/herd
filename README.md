@@ -111,6 +111,8 @@ herd add "Price tracker spike"
 herd tui
 ```
 
+Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest` and `herd loose`.
+
 **On a home-lab box**, as a mesh node (the mesh and web UI come in later releases):
 
 ```yaml
@@ -151,6 +153,8 @@ spaces:
 nudges:
   digest_time: "09:00"
   quiet_hours: "18:00-08:30"
+  space_quiet_hours:
+    work: weekends       # no work nudges at the weekend
 
 modules:
   auto_record: true
