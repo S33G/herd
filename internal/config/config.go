@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"herd/internal/contract"
+	"herd/internal/daytime"
 	"herd/internal/item"
 )
 
@@ -205,10 +206,30 @@ func Load(home string) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", filepath.Join(home, "config.yaml"), err)
 		}
 	}
+	if err := cfg.Nudges.check(); err != nil {
+		return cfg, fmt.Errorf("%s: %w", filepath.Join(home, "config.yaml"), err)
+	}
 	if cfg.Plugins.Dir == "" {
 		cfg.Plugins.Dir = filepath.Join(home, "plugins")
 	}
 	return cfg.expand(), nil
+}
+
+func (n Nudges) check() error {
+	if n.DigestTime != "" {
+		if err := daytime.CheckClock(n.DigestTime); err != nil {
+			return fmt.Errorf("nudges.digest_time: %w", err)
+		}
+	}
+	if err := daytime.CheckQuiet(n.QuietHours); err != nil {
+		return fmt.Errorf("nudges.quiet_hours: %w", err)
+	}
+	for space, q := range n.SpaceQuietHours {
+		if err := daytime.CheckQuiet(q); err != nil {
+			return fmt.Errorf("nudges.space_quiet_hours.%s: %w", space, err)
+		}
+	}
+	return nil
 }
 
 func decodeStrict(data []byte, v any) error {

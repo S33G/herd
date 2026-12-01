@@ -134,3 +134,25 @@ func TestExplicitReposAreListedWithHomeExpanded(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestNudgeTimesAreChecked(t *testing.T) {
+	for _, bad := range []string{
+		"nudges:\n  quiet_hours: 6pm-8am\n",
+		"nudges:\n  digest_time: 9am\n",
+		"nudges:\n  space_quiet_hours:\n    work: sometimes\n",
+	} {
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.Load(home); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	home := t.TempDir()
+	good := "nudges:\n  digest_time: \"09:00\"\n  quiet_hours: 18:00-08:30\n  space_quiet_hours:\n    work: weekends\n"
+	_ = os.WriteFile(filepath.Join(home, "config.yaml"), []byte(good), 0o600)
+	if _, err := config.Load(home); err != nil {
+		t.Fatal(err)
+	}
+}
