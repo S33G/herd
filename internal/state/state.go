@@ -30,6 +30,7 @@ var migrations = []string{
 		reviewed INTEGER NOT NULL, removed INTEGER NOT NULL);`,
 	`CREATE TABLE nudges (id TEXT PRIMARY KEY, snoozed_until TEXT NOT NULL, dismissed_at TEXT NOT NULL);
 	 CREATE TABLE nudge_log (id TEXT NOT NULL, kind TEXT NOT NULL, answer TEXT NOT NULL, at TEXT NOT NULL);`,
+	`CREATE TABLE timeboxes (id TEXT PRIMARY KEY, budget INTEGER NOT NULL, used INTEGER NOT NULL, started TEXT NOT NULL);`,
 }
 
 // DB is the open state database.
