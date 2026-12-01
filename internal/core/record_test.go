@@ -114,3 +114,15 @@ func TestEventsHerdDoesntTrackAreIgnored(t *testing.T) {
 		t.Fatalf("got %+v %v", got, err)
 	}
 }
+
+func TestUnlinkedSavesAreNotLooseEnds(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	got, err := r.core.Record(ctx, contract.Event{Kind: contract.EventSave, Repo: "/code/x", Path: "/code/x/a.go", Time: r.clock.Now()})
+	if err != nil || got.LooseEnd != "" || got.Item != nil {
+		t.Fatalf("recorded = %+v %v", got, err)
+	}
+	if les, _ := r.core.LooseEnds(ctx); len(les) != 0 {
+		t.Fatalf("a save became a loose end: %+v", les)
+	}
+}

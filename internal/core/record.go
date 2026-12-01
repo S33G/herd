@@ -47,7 +47,8 @@ func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) 
 	}
 	task, rule, ok := linker.Link(ev, tasks)
 	if !ok {
-		if ev.Repo == "" {
+		// A save on its own isn't work worth a loose end; commits will be.
+		if ev.Repo == "" || ev.Kind == contract.EventSave {
 			return Recorded{}, nil
 		}
 		le := state.LooseEnd{Kind: string(ev.Kind), Repo: ev.Repo, Branch: ev.Branch, Worktree: ev.Worktree, Commit: ev.Commit, Subject: ev.Subject, At: c.when(ev)}

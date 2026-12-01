@@ -12,6 +12,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -70,6 +71,7 @@ type Core struct {
 	quickCapture bool
 	nudges       nudge.Rules
 	loc          *time.Location
+	editing      atomic.Bool // file writes still settling into a save
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers

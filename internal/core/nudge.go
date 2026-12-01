@@ -24,8 +24,20 @@ type Answer struct {
 
 func (c *Core) now() time.Time { return c.clock.Now().In(c.loc) }
 
-// Nudge returns the one nudge to show now in a space ("" for all).
+// SetEditing tells the core whether file writes are still settling into
+// a save. Nudges wait while they are, and land just after the save.
+func (c *Core) SetEditing(busy bool) {
+	if c.editing.Swap(busy) && !busy {
+		c.subs.publish(Event{Kind: NudgeChanged})
+	}
+}
+
+// Nudge returns the one nudge to show now in a space ("" for all). There
+// is none while a save is settling.
 func (c *Core) Nudge(ctx context.Context, space string) (nudge.Nudge, bool, error) {
+	if c.editing.Load() {
+		return nudge.Nudge{}, false, nil
+	}
 	entries, err := c.Entries(ctx)
 	if err != nil {
 		return nudge.Nudge{}, false, err

@@ -253,8 +253,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		out := Event{Kind: string(ev.Kind), ID: ev.ID.String()}
 		switch ev.Kind {
 		case core.ItemChanged, core.ItemTouched, core.NudgeChanged:
-			it := FromItem(ev.Item)
-			out.Item = &it
+			if !ev.Item.ID.IsZero() {
+				it := FromItem(ev.Item)
+				out.Item = &it
+			} else {
+				out.ID = ""
+			}
 		case core.LooseEndAdded:
 			out.ID = ev.LooseEnd
 		case core.RepoAdded, core.RepoRemoved:

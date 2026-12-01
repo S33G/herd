@@ -150,3 +150,23 @@ func TestAnnounceDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestNudgesWaitWhileASaveIsSettling(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	coldTask(t, r, "Ops API", 20*day)
+	r.core.SetEditing(true)
+	if _, ok, _ := r.core.Nudge(ctx, ""); ok {
+		t.Fatal("nudged mid-save")
+	}
+	events := r.core.Subscribe(ctx)
+	r.core.SetEditing(false)
+	for ev := range events {
+		if ev.Kind == core.NudgeChanged {
+			break
+		}
+	}
+	if _, ok, _ := r.core.Nudge(ctx, ""); !ok {
+		t.Fatal("nudge didn't land after the save")
+	}
+}
