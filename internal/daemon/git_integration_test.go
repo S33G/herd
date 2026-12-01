@@ -114,3 +114,47 @@ func TestLeftoversShowAsLooseEnds(t *testing.T) {
 		}
 	}
 }
+
+// TestFileSavesCountAsActivity runs the daemon with file-save detection
+// on: saving a file in a repo touches the one task moving there.
+func TestFileSavesCountAsActivity(t *testing.T) {
+	home := shortHome(t)
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := "modules:\n  file_save: true\nfile_save:\n  debounce: 1s\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clk, Version: "t"}) }()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	task, _ := c.Add(t.Context(), api.AddRequest{Title: "Ops API", Links: map[string]string{"repo": repo}})
+	_, _ = c.Move(t.Context(), task.ShortID, "moving", "")
+	events, err := c.Events(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.After(15 * time.Second)
+	file := filepath.Join(repo, "main.go")
+	for {
+		select {
+		case ev := <-events:
+			if ev.Kind == "item.touched" && ev.ID == task.ID {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the save never touched the task")
+		case <-time.After(50 * time.Millisecond):
+			// Keep saving until the watcher has picked the repo up, and
+			// step the clock so the save settles.
+			_ = os.WriteFile(file, []byte("package main"), 0o600)
+			clk.Advance(time.Second)
+		}
+	}
+}

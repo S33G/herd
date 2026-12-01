@@ -20,6 +20,7 @@ import (
 	"herd/internal/core"
 	"herd/internal/daytime"
 	"herd/internal/discover"
+	"herd/internal/filesave"
 	"herd/internal/git"
 	"herd/internal/gitwatch"
 	"herd/internal/index"
@@ -124,6 +125,9 @@ func Run(ctx context.Context, o Options) error {
 	if cfg.Modules.LooseEnds {
 		go leftoverLoop(ctx, o.Clock, cfg, c, logf)
 	}
+	if cfg.Modules.FileSave {
+		go watchSaves(ctx, o.Clock, cfg, c, logf)
+	}
 	if cfg.Nudges.DigestTime != "" {
 		go digestLoop(ctx, o.Clock, loc, cfg.Nudges.DigestTime, c, logf)
 	}
@@ -215,6 +219,32 @@ func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string
 		}
 	}
 	return out
+}
+
+// watchSaves feeds finished file saves into the core as activity, and
+// holds nudges while a save is settling.
+func watchSaves(ctx context.Context, clk clock.Clock, cfg config.Config, c *core.Core, logf func(string, ...any)) {
+	w := filesave.New(filesave.Options{
+		Clock: clk,
+		Roots: func() []string {
+			roots := watchedRepos(ctx, cfg, c)
+			for _, p := range cfg.Saves.Paths {
+				roots = append(roots, filepath.Clean(config.ExpandHome(p)))
+			}
+			return roots
+		},
+		Ignore:   cfg.Saves.Ignore,
+		Debounce: time.Duration(cfg.Saves.Debounce),
+		OnBusy:   c.SetEditing,
+		Logf:     logf,
+	})
+	if err := w.Start(ctx, func(ev contract.Event) {
+		if _, err := c.Record(ctx, ev); err != nil {
+			logf("record save of %s: %v", ev.Path, err)
+		}
+	}); err != nil {
+		logf("file saves: %v", err)
+	}
 }
 
 // digestLoop announces the daily digest at its time each day.

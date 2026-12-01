@@ -30,6 +30,7 @@ type Config struct {
 	Modules Modules             `yaml:"modules"`
 	LLM     LLM                 `yaml:"llm"`
 	Git     Git                 `yaml:"git"`
+	Saves   FileSave            `yaml:"file_save"`
 	Web     Listen              `yaml:"web"`
 	Metrics Listen              `yaml:"metrics"`
 	Mesh    Mesh                `yaml:"mesh"`
@@ -117,6 +118,18 @@ type LooseEndAges struct {
 	UnpushedAfter item.Duration `yaml:"unpushed_after"` // commits not on the remote; default 2d
 }
 
+// FileSave configures file-save detection, used when modules.file_save
+// is on.
+type FileSave struct {
+	// Paths to watch as well as every watched repo.
+	Paths []string `yaml:"paths"`
+	// Ignore lists folder or file names (or globs) to skip anywhere.
+	Ignore []string `yaml:"ignore"`
+	// Debounce is how long a file must be quiet before a write counts as
+	// a save. Zero means half a second.
+	Debounce item.Duration `yaml:"debounce"`
+}
+
 // Listen is an optional network listener. Off unless enabled.
 type Listen struct {
 	Enabled bool   `yaml:"enabled"`
@@ -171,6 +184,7 @@ type Handoff struct {
 // Default returns the config used when no file exists.
 func Default() Config {
 	return Config{
+		Saves:   FileSave{Ignore: []string{"node_modules", "vendor", "build", "dist", "target", ".venv", "*.swp", "*~"}},
 		Scan:    Scan{Ignore: []string{"node_modules", "vendor", "build", "dist", "target", ".venv"}, Depth: 4, Interval: item.Duration(10 * time.Minute)},
 		Board:   Board{DoingTimeout: item.Duration(72 * time.Hour), ColdNudgeAfter: item.Duration(14 * 24 * time.Hour)},
 		Notes:   Notes{Show: true, Nest: true, FreeFloating: true, FromTools: true},
