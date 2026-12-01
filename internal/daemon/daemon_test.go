@@ -186,3 +186,40 @@ func TestDiscoveryIsOffByDefault(t *testing.T) {
 		t.Fatalf("repos = %+v", repos)
 	}
 }
+
+func TestDaemonSendsTheDigestAtItsTime(t *testing.T) {
+	home := shortHome(t)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("nudges:\n  digest_time: \"09:30\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		_ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clk, Version: "t", Location: time.UTC})
+	}()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	events, err := c.Events(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for clk.Waiters() < 4 { // sweep, git, reload and digest loops
+		runtime.Gosched()
+	}
+	clk.Advance(30 * time.Minute)
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Kind == "digest.ready" {
+				if ev.Digest == nil || len(ev.Digest.Lines()) != 3 {
+					t.Fatalf("digest = %+v", ev.Digest)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("no digest")
+		}
+	}
+}

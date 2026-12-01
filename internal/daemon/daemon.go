@@ -18,12 +18,14 @@ import (
 	"herd/internal/config"
 	"herd/internal/contract"
 	"herd/internal/core"
+	"herd/internal/daytime"
 	"herd/internal/discover"
 	"herd/internal/git"
 	"herd/internal/gitwatch"
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/leftover"
+	"herd/internal/nudge"
 	"herd/internal/state"
 	"herd/internal/store/fsstore"
 	"herd/internal/store/multi"
@@ -36,6 +38,9 @@ type Options struct {
 	Version string
 	// Logf receives one line per notable event. Nil discards them.
 	Logf func(format string, args ...any)
+	// Location is the time zone for quiet hours and the digest. Nil
+	// means the machine's own.
+	Location *time.Location
 }
 
 // SocketPath is where the API socket lives for a Herd home.
@@ -50,6 +55,10 @@ func Run(ctx context.Context, o Options) error {
 	cfg, err := config.Load(o.Home)
 	if err != nil {
 		return err
+	}
+	loc := o.Location
+	if loc == nil {
+		loc = time.Local
 	}
 	for _, d := range []string{"items", "state"} {
 		if err := os.MkdirAll(filepath.Join(o.Home, d), 0o700); err != nil {
@@ -96,6 +105,12 @@ func Run(ctx context.Context, o Options) error {
 		FindRepos:    findRepos(cfg),
 		QuickCapture: cfg.Modules.QuickCapture,
 		TimeoutFor:   func(repo string) time.Duration { return repoConfig(repo, logf).timeout(cfg) },
+		Nudges: nudge.Rules{
+			ColdAfter:       time.Duration(cfg.Board.ColdNudgeAfter),
+			QuietHours:      cfg.Nudges.QuietHours,
+			SpaceQuietHours: cfg.Nudges.SpaceQuietHours,
+		},
+		Location: loc,
 	})
 	if err != nil {
 		_ = l.Close()
@@ -108,6 +123,9 @@ func Run(ctx context.Context, o Options) error {
 	go watchGit(ctx, o.Clock, cfg, c, logf)
 	if cfg.Modules.LooseEnds {
 		go leftoverLoop(ctx, o.Clock, cfg, c, logf)
+	}
+	if cfg.Nudges.DigestTime != "" {
+		go digestLoop(ctx, o.Clock, loc, cfg.Nudges.DigestTime, c, logf)
 	}
 	go reloadLoop(ctx, o.Clock, cfg, store, c, logf)
 
@@ -197,6 +215,26 @@ func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string
 		}
 	}
 	return out
+}
+
+// digestLoop announces the daily digest at its time each day.
+func digestLoop(ctx context.Context, clk clock.Clock, loc *time.Location, at string, c *core.Core, logf func(string, ...any)) {
+	for {
+		now := clk.Now().In(loc)
+		next, err := daytime.Next(now, at)
+		if err != nil {
+			logf("digest: %v", err) // config checks this, so it shouldn't happen
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-clk.After(next.Sub(now)):
+		}
+		if err := c.AnnounceDigest(ctx); err != nil {
+			logf("digest: %v", err)
+		}
+	}
 }
 
 // LeftoverEvery is how often watched repos are checked for stale
