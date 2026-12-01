@@ -146,6 +146,10 @@ git:
 board:
   doing_timeout: 3d
 
+file_save:               # with modules.file_save on
+  paths: [~/notes]       # watched as well as your repos
+  debounce: 500ms
+
 spaces:
   work: [~/work]
   personal: [~/code/personal]

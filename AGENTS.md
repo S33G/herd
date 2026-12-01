@@ -74,6 +74,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/leftover/` | Finds stale worktrees, old stashes and unpushed work in a snapshot; read-only |
 | `internal/nudge/` | Picks the one nudge to ask and writes the daily digest; pure |
 | `internal/daytime/` | Times of day and quiet hours, shared by config and nudges |
+| `internal/filesave/` | Turns settled file writes into save events through fsnotify; never reads contents |
 | `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |
 | `internal/core/` | Add, find, move, edit and search items; sweeps; records work and loose ends; change events |
 | `internal/tui/` | The Bubble Tea terminal UI, a client of the API; golden files in `testdata/` |
