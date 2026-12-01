@@ -8,6 +8,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -51,15 +52,17 @@ type Model struct {
 	board   api.Board
 	items   []api.Item // everything, for notes, parents and spaces
 	loose   []api.LooseEnd
+	nudge   *api.Nudge
 	results []api.Item
 	query   string
 
 	col, row int // board cursor: column 0-2, row within it
 	sel      int // cursor on the notes, loose ends and search screens
 
-	prompt *prompt
-	status string
-	events <-chan api.Event
+	prompt    *prompt
+	answering bool // the nudge's answer keys are live
+	status    string
+	events    <-chan api.Event
 }
 
 // New returns a model reading from b.
@@ -85,6 +88,7 @@ type loadedMsg struct {
 	board api.Board
 	items []api.Item
 	loose []api.LooseEnd
+	nudge *api.Nudge
 	err   error
 }
 
@@ -113,6 +117,9 @@ func (m *Model) load() tea.Cmd {
 		}
 		if msg.err == nil {
 			msg.loose, msg.err = m.b.LooseEnds(m.ctx)
+		}
+		if msg.err == nil {
+			msg.nudge, msg.err = m.b.Nudge(m.ctx, space)
 		}
 		return msg
 	}
@@ -148,7 +155,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.err.Error()
 			return m, nil
 		}
-		m.board, m.items, m.loose = msg.board, msg.items, msg.loose
+		m.board, m.items, m.loose, m.nudge = msg.board, msg.items, msg.loose, msg.nudge
 		m.spaces = spacesOf(msg.items)
 		m.clamp()
 	case subscribedMsg:
@@ -236,6 +243,15 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 	s := k.String()
+	if m.answering {
+		if s == "esc" || s == "q" || s == "ctrl+c" {
+			m.answering = false
+			return nil
+		}
+		cmd, ok := m.answerKey(s)
+		m.answering = !ok
+		return cmd
+	}
 	if m.help {
 		if s == "q" || s == "ctrl+c" {
 			return tea.Quit
@@ -249,6 +265,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	case "?":
 		m.help = true
+	case "n":
+		m.answering = m.nudge != nil
 	case "1":
 		m.screen = boardScreen
 	case "2":
@@ -481,4 +499,61 @@ func (m *Model) notesKey(s string) tea.Cmd {
 		return m.do("Cleared "+n.Title, func() error { return m.b.Clear(m.ctx, n.ShortID) })
 	}
 	return nil
+}
+
+// answerKeys maps a key to a nudge answer and how it is shown.
+var answerKeys = []struct{ key, answer, label string }{
+	{"k", "keep", "k keep"},
+	{"p", "park", "p park"},
+	{"d", "drop", "d drop"},
+	{"s", "snooze", "s snooze a day"},
+	{"w", "snooze", "w snooze a week"},
+	{"l", "later", "l later"},
+}
+
+// answerHints lists the keys that answer the current nudge.
+func (m *Model) answerHints() string {
+	var out []string
+	for _, a := range answerKeys {
+		if m.nudge != nil && slices.Contains(m.nudge.Answers, a.answer) {
+			out = append(out, a.label)
+		}
+	}
+	return strings.Join(append(out, "esc cancel"), " · ")
+}
+
+// answerKey answers the nudge with the key pressed, if the nudge takes
+// it, and reports whether it did. Other keys are ignored.
+func (m *Model) answerKey(s string) (tea.Cmd, bool) {
+	n := m.nudge
+	if n == nil {
+		return nil, true
+	}
+	for _, a := range answerKeys {
+		if a.key != s || !slices.Contains(n.Answers, a.answer) {
+			continue
+		}
+		req := api.AnswerRequest{Answer: a.answer}
+		switch s {
+		case "s":
+			req.Until = m.clk.Now().Add(24 * time.Hour)
+		case "w":
+			req.Until = m.clk.Now().Add(7 * 24 * time.Hour)
+		case "d":
+			m.ask("Why let "+n.Item.Title+" go?", func(m *Model, why string) tea.Cmd {
+				req.Reason = why
+				return m.answer(n, req)
+			})
+			return nil, true
+		}
+		return m.answer(n, req), true
+	}
+	return nil, false
+}
+
+func (m *Model) answer(n *api.Nudge, req api.AnswerRequest) tea.Cmd {
+	return m.do("Answered: "+req.Answer, func() error {
+		_, err := m.b.AnswerNudge(m.ctx, n.Item.ShortID, req)
+		return err
+	})
 }

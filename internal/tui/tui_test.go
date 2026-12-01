@@ -31,7 +31,26 @@ type fake struct {
 	loose  []api.LooseEnd
 	moves  []string
 	calls  map[string]string
+	nudge  *api.Nudge
 	events chan api.Event
+}
+
+func (f *fake) Nudge(context.Context, string) (*api.Nudge, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.nudge, nil
+}
+
+func (f *fake) AnswerNudge(_ context.Context, ref string, a api.AnswerRequest) (api.Item, error) {
+	args := ref + " " + a.Answer
+	if !a.Until.IsZero() {
+		args += " " + a.Until.Format(time.RFC3339)
+	}
+	if a.Reason != "" {
+		args += " " + a.Reason
+	}
+	f.call("answer", args)
+	return api.Item{}, nil
 }
 
 func (f *fake) call(name, args string) {
@@ -549,5 +568,47 @@ func TestInboxActionsOnTheNotesScreen(t *testing.T) {
 	run(t, m, key("x"))
 	if f.calls["clear"] != "OTE1" {
 		t.Fatalf("calls = %v", f.calls)
+	}
+}
+
+func TestNudgeLineAndAnswers(t *testing.T) {
+	f := seeded()
+	f.nudge = &api.Nudge{
+		Kind: "going_cold", Question: "Price tracker has gone cold, quiet for 20 days. Keep going, park it, or let it go?",
+		Answers: []string{"keep", "park", "drop", "snooze", "later"},
+		Item:    api.Item{ShortID: "PRCE", Title: "Price tracker"},
+	}
+	m := start(t, f, tui.Options{Clock: clock.NewFake(now)})
+	golden(t, "nudge", screen(m))
+
+	m = run(t, m, key("n"))
+	if !strings.Contains(screen(m), "k keep") || !strings.Contains(screen(m), "w snooze a week") {
+		t.Fatalf("answer keys not shown:\n%s", screen(m))
+	}
+	m = run(t, m, key("w"))
+	if got := f.calls["answer"]; got != "PRCE snooze "+now.Add(7*24*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("answer = %q", got)
+	}
+
+	// Drop asks why first.
+	m = run(t, m, key("n"), key("d"))
+	m = run(t, m, typed("not worth it")...)
+	run(t, m, key("enter"))
+	if got := f.calls["answer"]; got != "PRCE drop not worth it" {
+		t.Fatalf("answer = %q", got)
+	}
+
+	// A needs-you nudge can't be parked.
+	f.nudge = &api.Nudge{Kind: "needs_you", Question: "Review is waiting on you. Pick it up?", Answers: []string{"keep", "snooze", "later"}, Item: api.Item{ShortID: "REVW"}}
+	f.calls = nil
+	m = start(t, f, tui.Options{Clock: clock.NewFake(now)})
+	m = run(t, m, key("n"))
+	if strings.Contains(screen(m), "p park") {
+		t.Fatalf("park offered for needs-you:\n%s", screen(m))
+	}
+	m = run(t, m, key("p")) // ignored
+	run(t, m, key("l"))
+	if got := f.calls["answer"]; got != "REVW later" {
+		t.Fatalf("answer = %q (calls %v)", got, f.calls)
 	}
 }

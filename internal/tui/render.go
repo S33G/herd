@@ -26,6 +26,8 @@ var (
 	bold     = lipgloss.NewStyle().Bold(true)
 	faint    = lipgloss.NewStyle().Faint(true)
 	selected = lipgloss.NewStyle().Reverse(true)
+	// nudgeStyle is calm on purpose: amber, never red.
+	nudgeStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 )
 
 func glyph(state string) string {
@@ -130,6 +132,9 @@ func (m *Model) statusLine() string {
 	if m.prompt != nil {
 		return m.prompt.view()
 	}
+	if m.status == "" && m.nudge != nil {
+		return nudgeStyle.Render("? "+m.nudge.Question) + faint.Render("  n to answer")
+	}
 	return m.status
 }
 
@@ -137,6 +142,8 @@ func (m *Model) keys() string {
 	switch {
 	case m.prompt != nil:
 		return "enter to confirm · esc to cancel"
+	case m.answering:
+		return m.answerHints()
 	case m.help:
 		return "any key to close"
 	case m.screen == looseScreen:
@@ -156,6 +163,7 @@ func helpLines() []string {
 		{"j k / ↓ ↑", "choose a task"},
 		{"> or shift+→", "move right: start it, or mark it done"},
 		{"< or shift+←", "move left: step away from it, or reopen it"},
+		{"n", "answer the nudge: keep, park, drop, snooze or later"},
 		{"!", "needs you"},
 		{"z", "park it"},
 		{"D", "drop it, saying why"},
