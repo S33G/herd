@@ -105,6 +105,8 @@ func Run(ctx context.Context, o Options) error {
 		SpacesFor:    func(p string) []string { return spacesFor(cfg, p) },
 		FindRepos:    findRepos(cfg),
 		QuickCapture: cfg.Modules.QuickCapture,
+		Timebox:      cfg.Modules.Timebox,
+		FileSave:     cfg.Modules.FileSave,
 		TimeoutFor:   func(repo string) time.Duration { return repoConfig(repo, logf).timeout(cfg) },
 		Nudges: nudge.Rules{
 			ColdAfter:       time.Duration(cfg.Board.ColdNudgeAfter),
