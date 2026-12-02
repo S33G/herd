@@ -50,7 +50,11 @@ func (c *Core) Nudge(ctx context.Context, space string) (nudge.Nudge, bool, erro
 	for id, m := range marks {
 		nm[id] = nudge.Mark{SnoozedUntil: m.SnoozedUntil, DismissedAt: m.DismissedAt}
 	}
-	n, ok := nudge.Next(entries, space, c.now(), c.nudges, nm)
+	live, err := c.live(ctx)
+	if err != nil {
+		return nudge.Nudge{}, false, err
+	}
+	n, ok := nudge.NextWith(entries, space, c.now(), c.nudges, nm, live)
 	return n, ok, nil
 }
 
@@ -61,6 +65,11 @@ func (c *Core) AnswerNudge(ctx context.Context, ref string, a Answer) (item.Item
 	it, err := c.Get(ctx, ref)
 	if err != nil {
 		return item.Item{}, err
+	}
+	if c.timebox {
+		if _, b, err := c.box(ctx, it.ID.String()); err == nil && b.Running() && b.Remaining(c.clock.Now()) <= 0 {
+			return c.answerTimesUp(ctx, it, b, a.Answer)
+		}
 	}
 	var kind nudge.Kind
 	var answers []string

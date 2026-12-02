@@ -23,6 +23,8 @@ const (
 	ItemTouched EventKind = "item.touched"
 	// DigestReady is the daily digest, in Digest.
 	DigestReady EventKind = "digest.ready"
+	// TimeboxChanged is a time box started, paused, extended or ended.
+	TimeboxChanged EventKind = "timebox.changed"
 	// NudgeChanged is a nudge answered; the next one may differ.
 	NudgeChanged EventKind = "nudge.changed"
 	// LooseEndAdded is work that matched no task; LooseEnd holds its ID.

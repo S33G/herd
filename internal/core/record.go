@@ -41,6 +41,12 @@ func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) 
 	if !ok {
 		return Recorded{}, nil
 	}
+	if ev.Kind == contract.EventSave {
+		c.lastSave.Store(c.when(ev).UnixNano())
+		if c.timebox {
+			c.subs.publish(Event{Kind: NudgeChanged}) // a held time's-up may land now
+		}
+	}
 	tasks, err := c.store.List(ctx, contract.Filter{Type: item.Task})
 	if err != nil {
 		return Recorded{}, err

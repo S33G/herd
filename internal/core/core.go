@@ -48,6 +48,11 @@ type Options struct {
 	// TimeoutFor returns a repo's own Doing timeout from its
 	// .herd/config.yaml, or 0 to use the default.
 	TimeoutFor func(repo string) time.Duration
+	// Timebox switches on time boxes.
+	Timebox bool
+	// FileSave says file saves are watched, so a time's-up prompt waits
+	// for the next save.
+	FileSave bool
 	// Nudges shape when nudges are asked.
 	Nudges nudge.Rules
 	// Location is the time zone for quiet hours and the digest. Nil
@@ -71,7 +76,10 @@ type Core struct {
 	quickCapture bool
 	nudges       nudge.Rules
 	loc          *time.Location
-	editing      atomic.Bool // file writes still settling into a save
+	editing      atomic.Bool  // file writes still settling into a save
+	lastSave     atomic.Int64 // when the last save finished, in Unix nanoseconds
+	timebox      bool
+	fileSave     bool
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -105,6 +113,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
 		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
 		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
+		timebox: o.Timebox, fileSave: o.FileSave,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
