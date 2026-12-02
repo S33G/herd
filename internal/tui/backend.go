@@ -24,6 +24,8 @@ type Backend interface {
 	Clear(ctx context.Context, ref string) error
 	Nudge(ctx context.Context, space string) (*api.Nudge, error)
 	AnswerNudge(ctx context.Context, ref string, a api.AnswerRequest) (api.Item, error)
+	Timeboxes(ctx context.Context) ([]api.Timebox, error)
+	Timebox(ctx context.Context, ref string, r api.TimeboxRequest) (api.Timebox, error)
 	Events(ctx context.Context) (<-chan api.Event, error)
 }
 

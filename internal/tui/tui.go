@@ -53,6 +53,8 @@ type Model struct {
 	items   []api.Item // everything, for notes, parents and spaces
 	loose   []api.LooseEnd
 	nudge   *api.Nudge
+	boxes   []api.Timebox
+	ticking bool // a one-second tick is on its way, for the countdown
 	results []api.Item
 	query   string
 
@@ -89,8 +91,11 @@ type loadedMsg struct {
 	items []api.Item
 	loose []api.LooseEnd
 	nudge *api.Nudge
+	boxes []api.Timebox
 	err   error
 }
+
+type tickMsg struct{}
 
 type subscribedMsg struct{ ch <-chan api.Event }
 
@@ -120,6 +125,9 @@ func (m *Model) load() tea.Cmd {
 		}
 		if msg.err == nil {
 			msg.nudge, msg.err = m.b.Nudge(m.ctx, space)
+		}
+		if msg.err == nil {
+			msg.boxes, msg.err = m.b.Timeboxes(m.ctx)
 		}
 		return msg
 	}
@@ -155,9 +163,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.err.Error()
 			return m, nil
 		}
-		m.board, m.items, m.loose, m.nudge = msg.board, msg.items, msg.loose, msg.nudge
+		m.board, m.items, m.loose, m.nudge, m.boxes = msg.board, msg.items, msg.loose, msg.nudge, msg.boxes
 		m.spaces = spacesOf(msg.items)
 		m.clamp()
+		return m, m.tick()
+	case tickMsg:
+		m.ticking = false
+		return m, m.tick()
 	case subscribedMsg:
 		m.events = msg.ch
 		return m, wait(msg.ch)
@@ -395,6 +407,8 @@ func (m *Model) boardKey(s string) tea.Cmd {
 				return err
 			})
 		}
+	case "b", "B":
+		return m.boxKey(s)
 	case "D":
 		if e, ok := m.selected(); ok {
 			m.ask("Why drop "+e.Title, func(m *Model, reason string) tea.Cmd {
@@ -556,4 +570,53 @@ func (m *Model) answer(n *api.Nudge, req api.AnswerRequest) tea.Cmd {
 		_, err := m.b.AnswerNudge(m.ctx, n.Item.ShortID, req)
 		return err
 	})
+}
+
+// running is the time box whose clock is going, if any.
+func (m *Model) running() (api.Timebox, bool) {
+	for _, b := range m.boxes {
+		if b.Running {
+			return b, true
+		}
+	}
+	return api.Timebox{}, false
+}
+
+// tick asks for a redraw in a second while a box counts down.
+func (m *Model) tick() tea.Cmd {
+	if _, ok := m.running(); !ok || m.ticking {
+		return nil
+	}
+	m.ticking = true
+	after := m.clk.After(time.Second)
+	return func() tea.Msg {
+		<-after
+		return tickMsg{}
+	}
+}
+
+// boxKey starts a box on the selected task, or pauses or resumes the one
+// that is running.
+func (m *Model) boxKey(s string) tea.Cmd {
+	if s == "B" {
+		for _, b := range m.boxes {
+			action := map[bool]string{true: "pause", false: "resume"}[b.Running]
+			return m.do("Time box: "+action, func() error {
+				_, err := m.b.Timebox(m.ctx, b.Item.ShortID, api.TimeboxRequest{Action: action})
+				return err
+			})
+		}
+		return nil
+	}
+	e, ok := m.selected()
+	if !ok {
+		return nil
+	}
+	m.ask("Time box for "+e.Title+" (such as 25m)", func(m *Model, length string) tea.Cmd {
+		return m.do("Time box started", func() error {
+			_, err := m.b.Timebox(m.ctx, e.ShortID, api.TimeboxRequest{Action: "start", For: length})
+			return err
+		})
+	})
+	return nil
 }

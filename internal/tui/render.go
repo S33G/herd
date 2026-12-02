@@ -123,6 +123,9 @@ func (m *Model) header() string {
 	if m.parked {
 		right += " · parked shown"
 	}
+	if b, ok := m.running(); ok {
+		right = nudgeStyle.Render("⏱ "+countdown(b.EndsAt.Sub(m.clk.Now()))+" "+b.Item.Title) + "   " + right
+	}
 	left := bold.Render("herd") + "   " + strings.Join(tabs, "  ")
 	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
 	return left + strings.Repeat(" ", max(1, gap)) + right
@@ -163,6 +166,7 @@ func helpLines() []string {
 		{"j k / ↓ ↑", "choose a task"},
 		{"> or shift+→", "move right: start it, or mark it done"},
 		{"< or shift+←", "move left: step away from it, or reopen it"},
+		{"b / B", "time box the task; pause or resume the box"},
 		{"n", "answer the nudge: keep, park, drop, snooze or later"},
 		{"!", "needs you"},
 		{"z", "park it"},
@@ -395,4 +399,16 @@ func looseWhat(le api.LooseEnd) string {
 		return "1 event"
 	}
 	return fmt.Sprintf("%d events", le.Count)
+}
+
+// countdown writes the time left as m:ss, or "time's up".
+func countdown(d time.Duration) string {
+	if d <= 0 {
+		return "time's up"
+	}
+	secs := int(d.Round(time.Second) / time.Second)
+	if secs >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", secs/3600, secs/60%60, secs%60)
+	}
+	return fmt.Sprintf("%d:%02d", secs/60, secs%60)
 }

@@ -32,7 +32,23 @@ type fake struct {
 	moves  []string
 	calls  map[string]string
 	nudge  *api.Nudge
+	boxes  []api.Timebox
 	events chan api.Event
+}
+
+func (f *fake) Timeboxes(context.Context) ([]api.Timebox, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.boxes, nil
+}
+
+func (f *fake) Timebox(_ context.Context, ref string, r api.TimeboxRequest) (api.Timebox, error) {
+	args := ref + " " + r.Action
+	if r.For != "" {
+		args += " " + r.For
+	}
+	f.call("timebox", args)
+	return api.Timebox{}, nil
 }
 
 func (f *fake) Nudge(context.Context, string) (*api.Nudge, error) {
@@ -610,5 +626,31 @@ func TestNudgeLineAndAnswers(t *testing.T) {
 	run(t, m, key("l"))
 	if got := f.calls["answer"]; got != "REVW later" {
 		t.Fatalf("answer = %q (calls %v)", got, f.calls)
+	}
+}
+
+func TestTimeboxCountdownAndKeys(t *testing.T) {
+	f := seeded()
+	f.boxes = []api.Timebox{{
+		Item: api.Item{ShortID: "OPS1", Title: "Gantry ops API"}, Running: true,
+		BudgetSeconds: 25 * 60, RemainingSeconds: 25 * 60, EndsAt: now.Add(24*time.Minute + 13*time.Second),
+	}}
+	m := start(t, f, tui.Options{})
+	if !strings.Contains(screen(m), "⏱ 24:13 Gantry ops API") {
+		t.Fatalf("no countdown:\n%s", screen(m))
+	}
+	run(t, m, key("B"))
+	if got := f.calls["timebox"]; got != "OPS1 pause" {
+		t.Fatalf("B = %q", got)
+	}
+
+	// b on the selected task asks for a length and starts a box.
+	f.boxes = nil
+	m = start(t, f, tui.Options{})
+	m = run(t, m, key("b"))
+	m = run(t, m, typed("25m")...)
+	run(t, m, key("enter"))
+	if got := f.calls["timebox"]; !strings.HasSuffix(got, " start 25m") {
+		t.Fatalf("b = %q", got)
 	}
 }
