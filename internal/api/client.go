@@ -304,5 +304,9 @@ func (c *Client) Timeboxes(ctx context.Context) ([]Timebox, error) {
 // A cancel returns an empty Timebox.
 func (c *Client) Timebox(ctx context.Context, ref string, r TimeboxRequest) (Timebox, error) {
 	var out Timebox
-	return out, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/timebox", r, &out)
+	path := "/v1/items/" + url.PathEscape(ref) + "/timebox"
+	if r.Action == "cancel" {
+		return out, c.do(ctx, http.MethodPost, path, r, nil) // nothing comes back
+	}
+	return out, c.do(ctx, http.MethodPost, path, r, &out)
 }
