@@ -172,3 +172,20 @@ type AnswerRequest = core.Answer
 // Digest is the daily digest: a win, something waiting on you and
 // something going cold.
 type Digest = nudge.DigestLines
+
+// Timebox is a task's time box as the API sends it.
+type Timebox struct {
+	Item             Item      `json:"item"`
+	Running          bool      `json:"running"`
+	BudgetSeconds    int       `json:"budget_seconds"`
+	RemainingSeconds int       `json:"remaining_seconds"` // below zero once time's up
+	EndsAt           time.Time `json:"ends_at,omitzero"`  // while running
+}
+
+// TimeboxRequest changes a task's time box. Action is start, pause,
+// resume, extend or cancel; For is a length such as 25m, for start (where
+// it may be left out to use the task's own length) and extend.
+type TimeboxRequest struct {
+	Action string `json:"action"`
+	For    string `json:"for,omitempty"`
+}

@@ -198,3 +198,6 @@ func (c *Core) answerTimesUp(ctx context.Context, it item.Item, b state.Timebox,
 	c.subs.publish(Event{Kind: NudgeChanged, ID: it.ID, Item: it})
 	return it, nil
 }
+
+// Now is the core's time, so clients count time boxes down on the same clock.
+func (c *Core) Now() time.Time { return c.clock.Now() }

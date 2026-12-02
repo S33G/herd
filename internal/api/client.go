@@ -293,3 +293,16 @@ func (c *Client) Digest(ctx context.Context, space string) (Digest, error) {
 	var d Digest
 	return d, c.do(ctx, http.MethodGet, "/v1/digest?space="+url.QueryEscape(space), nil, &d)
 }
+
+// Timeboxes lists every time box.
+func (c *Client) Timeboxes(ctx context.Context) ([]Timebox, error) {
+	var out []Timebox
+	return out, c.do(ctx, http.MethodGet, "/v1/timeboxes", nil, &out)
+}
+
+// Timebox starts, pauses, resumes, extends or cancels a task's time box.
+// A cancel returns an empty Timebox.
+func (c *Client) Timebox(ctx context.Context, ref string, r TimeboxRequest) (Timebox, error) {
+	var out Timebox
+	return out, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/timebox", r, &out)
+}

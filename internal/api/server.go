@@ -21,6 +21,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
+	"herd/internal/state"
 )
 
 // Server serves the API for one Core.
@@ -56,6 +57,8 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/nudge", s.nudge)
 	s.mux.HandleFunc("POST /v1/items/{ref}/answer", s.answer)
 	s.mux.HandleFunc("GET /v1/digest", s.digest)
+	s.mux.HandleFunc("GET /v1/timeboxes", s.timeboxes)
+	s.mux.HandleFunc("POST /v1/items/{ref}/timebox", s.timebox)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -311,7 +314,7 @@ func fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &off):
 		code = http.StatusForbidden
-	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd):
+	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd), errors.Is(err, core.ErrNoTimebox):
 		code = http.StatusNotFound
 	case errors.As(err, &amb):
 		code = http.StatusConflict
@@ -453,4 +456,82 @@ func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, d)
+}
+
+func (s *Server) boxView(ctx context.Context, b state.Timebox) (Timebox, error) {
+	it, err := s.core.Get(ctx, b.ID)
+	if err != nil {
+		return Timebox{}, err
+	}
+	v := Timebox{
+		Item: FromItem(it), Running: b.Running(),
+		BudgetSeconds:    int(b.Budget / time.Second),
+		RemainingSeconds: int(b.Remaining(s.core.Now()) / time.Second),
+	}
+	if b.Running() {
+		v.EndsAt = b.EndsAt()
+	}
+	return v, nil
+}
+
+func (s *Server) timeboxes(w http.ResponseWriter, r *http.Request) {
+	boxes, err := s.core.Timeboxes(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := []Timebox{}
+	for _, b := range boxes {
+		if v, err := s.boxView(r.Context(), b); err == nil {
+			out = append(out, v)
+		}
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (s *Server) timebox(w http.ResponseWriter, r *http.Request) {
+	var req TimeboxRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	var d time.Duration
+	if req.For != "" {
+		pd, err := item.ParseDuration(req.For)
+		if err != nil {
+			reply(w, http.StatusBadRequest, Error{Error: "time box length: " + err.Error()})
+			return
+		}
+		d = time.Duration(pd)
+	}
+	ctx, ref := r.Context(), r.PathValue("ref")
+	var b state.Timebox
+	var err error
+	switch req.Action {
+	case "start":
+		b, err = s.core.StartTimebox(ctx, ref, d)
+	case "pause":
+		b, err = s.core.PauseTimebox(ctx, ref)
+	case "resume":
+		b, err = s.core.ResumeTimebox(ctx, ref)
+	case "extend":
+		b, err = s.core.ExtendTimebox(ctx, ref, d)
+	case "cancel":
+		if err = s.core.CancelTimebox(ctx, ref); err == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	default:
+		reply(w, http.StatusBadRequest, Error{Error: "action must be start, pause, resume, extend or cancel"})
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	v, err := s.boxView(ctx, b)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, v)
 }
