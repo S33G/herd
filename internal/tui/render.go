@@ -77,6 +77,8 @@ func (m *Model) render() string {
 	switch {
 	case m.help:
 		content = helpLines()
+	case m.resume != nil:
+		content = resumeLines(*m.resume)
 	case m.screen == plansScreen:
 		content = m.plansLines(body)
 	case m.screen == notesScreen:
@@ -147,7 +149,7 @@ func (m *Model) keys() string {
 		return "enter to confirm · esc to cancel"
 	case m.answering:
 		return m.answerHints()
-	case m.help:
+	case m.help, m.resume != nil:
 		return "any key to close"
 	case m.screen == looseScreen:
 		return "j/k choose · enter link to a task · x dismiss · tab next screen · ? help · q quit"
@@ -166,6 +168,7 @@ func helpLines() []string {
 		{"j k / ↓ ↑", "choose a task"},
 		{"> or shift+→", "move right: start it, or mark it done"},
 		{"< or shift+←", "move left: step away from it, or reopen it"},
+		{"r", "pick up where you left off"},
 		{"b / B", "time box the task; pause or resume the box"},
 		{"n", "answer the nudge: keep, park, drop, snooze or later"},
 		{"!", "needs you"},
@@ -411,4 +414,37 @@ func countdown(d time.Duration) string {
 		return fmt.Sprintf("%d:%02d:%02d", secs/3600, secs/60%60, secs%60)
 	}
 	return fmt.Sprintf("%d:%02d", secs/60, secs%60)
+}
+
+func resumeLines(r api.Resume) []string {
+	out := []string{bold.Render("Pick up where you left off: " + r.Task.Title), ""}
+	if r.Breadcrumb != "" {
+		out = append(out, "Where you got to  "+r.Breadcrumb)
+	}
+	if r.Branch != "" {
+		line := "Branch            " + r.Branch
+		if r.Worktree != "" {
+			line += faint.Render("  in " + r.Worktree)
+		}
+		out = append(out, line)
+	}
+	if len(r.Commits) > 0 {
+		out = append(out, "", bold.Render("Last commits"))
+		for _, c := range r.Commits {
+			out = append(out, faint.Render(fmt.Sprintf("%.7s", c.Hash))+" "+c.Subject)
+		}
+	}
+	if len(r.Changes) > 0 {
+		out = append(out, "", bold.Render("Uncommitted"))
+		for _, c := range r.Changes {
+			out = append(out, c.Code+" "+c.Path)
+		}
+	}
+	if r.LastNote != nil {
+		out = append(out, "", "Last note  "+r.LastNote.Title)
+	}
+	if r.RepoError != "" {
+		out = append(out, "", faint.Render("Couldn't read the repo: "+r.RepoError))
+	}
+	return out
 }

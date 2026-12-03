@@ -55,6 +55,7 @@ type Model struct {
 	nudge   *api.Nudge
 	boxes   []api.Timebox
 	ticking bool // a one-second tick is on its way, for the countdown
+	resume  *api.Resume
 	results []api.Item
 	query   string
 
@@ -96,6 +97,11 @@ type loadedMsg struct {
 }
 
 type tickMsg struct{}
+
+type resumeMsg struct {
+	res api.Resume
+	err error
+}
 
 type subscribedMsg struct{ ch <-chan api.Event }
 
@@ -170,6 +176,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.ticking = false
 		return m, m.tick()
+	case resumeMsg:
+		if msg.err != nil {
+			m.status = msg.err.Error()
+			return m, nil
+		}
+		m.resume = &msg.res
 	case subscribedMsg:
 		m.events = msg.ch
 		return m, wait(msg.ch)
@@ -264,11 +276,11 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.answering = !ok
 		return cmd
 	}
-	if m.help {
+	if m.help || m.resume != nil {
 		if s == "q" || s == "ctrl+c" {
 			return tea.Quit
 		}
-		m.help = false
+		m.help, m.resume = false, nil
 		return nil
 	}
 	m.status = ""
@@ -409,6 +421,13 @@ func (m *Model) boardKey(s string) tea.Cmd {
 		}
 	case "b", "B":
 		return m.boxKey(s)
+	case "r":
+		if e, ok := m.selected(); ok {
+			return func() tea.Msg {
+				res, err := m.b.Resume(m.ctx, e.ShortID)
+				return resumeMsg{res, err}
+			}
+		}
 	case "D":
 		if e, ok := m.selected(); ok {
 			m.ask("Why drop "+e.Title, func(m *Model, reason string) tea.Cmd {

@@ -36,6 +36,14 @@ type fake struct {
 	events chan api.Event
 }
 
+func (f *fake) Resume(_ context.Context, ref string) (api.Resume, error) {
+	f.call("resume", ref)
+	return api.Resume{
+		Task: api.Item{ShortID: ref, Title: "Some task"}, Breadcrumb: "routes half done", Branch: "feat/ops",
+		Commits: []api.Commit{{Hash: "abcdef1234", Subject: "routes"}}, Changes: []api.Change{{Code: "M", Path: "api/routes.go"}},
+	}, nil
+}
+
 func (f *fake) Timeboxes(context.Context) ([]api.Timebox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -652,5 +660,19 @@ func TestTimeboxCountdownAndKeys(t *testing.T) {
 	run(t, m, key("enter"))
 	if got := f.calls["timebox"]; !strings.HasSuffix(got, " start 25m") {
 		t.Fatalf("b = %q", got)
+	}
+}
+
+func TestResumeView(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("r"))
+	s := screen(m)
+	if f.calls["resume"] == "" || !strings.Contains(s, "Pick up where you left off") || !strings.Contains(s, "routes half done") || !strings.Contains(s, "M api/routes.go") {
+		t.Fatalf("resume view:\n%s", s)
+	}
+	m = run(t, m, key("esc"))
+	if strings.Contains(screen(m), "Pick up where you left off") {
+		t.Fatal("resume view didn't close")
 	}
 }
