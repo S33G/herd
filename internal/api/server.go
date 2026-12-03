@@ -58,6 +58,7 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/items/{ref}/answer", s.answer)
 	s.mux.HandleFunc("GET /v1/digest", s.digest)
 	s.mux.HandleFunc("GET /v1/timeboxes", s.timeboxes)
+	s.mux.HandleFunc("GET /v1/items/{ref}/resume", s.resume)
 	s.mux.HandleFunc("POST /v1/items/{ref}/timebox", s.timebox)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
@@ -534,4 +535,27 @@ func (s *Server) timebox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, v)
+}
+
+func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
+	res, err := s.core.Resume(r.Context(), r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := Resume{
+		Task: FromItem(res.Task), Breadcrumb: res.Breadcrumb, Repo: res.Repo, Branch: res.Branch,
+		Worktree: res.Worktree, RepoError: res.RepoError,
+	}
+	for _, c := range res.Commits {
+		out.Commits = append(out.Commits, Commit{Hash: c.Hash, Subject: c.Subject, Time: c.Time})
+	}
+	for _, c := range res.Changes {
+		out.Changes = append(out.Changes, Change{Code: c.Code, Path: c.Path})
+	}
+	if res.LastNote != nil {
+		n := FromItem(*res.LastNote)
+		out.LastNote = &n
+	}
+	reply(w, http.StatusOK, out)
 }

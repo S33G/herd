@@ -310,3 +310,9 @@ func (c *Client) Timebox(ctx context.Context, ref string, r TimeboxRequest) (Tim
 	}
 	return out, c.do(ctx, http.MethodPost, path, r, &out)
 }
+
+// Resume returns the "pick up where I left off" view of a task.
+func (c *Client) Resume(ctx context.Context, ref string) (Resume, error) {
+	var out Resume
+	return out, c.do(ctx, http.MethodGet, "/v1/items/"+url.PathEscape(ref)+"/resume", nil, &out)
+}

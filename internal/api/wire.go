@@ -189,3 +189,29 @@ type TimeboxRequest struct {
 	Action string `json:"action"`
 	For    string `json:"for,omitempty"`
 }
+
+// Resume is the "pick up where I left off" view of a task.
+type Resume struct {
+	Task       Item     `json:"task"`
+	Breadcrumb string   `json:"breadcrumb,omitempty"`
+	Repo       string   `json:"repo,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	Worktree   string   `json:"worktree,omitempty"`
+	Commits    []Commit `json:"commits,omitempty"`
+	Changes    []Change `json:"changes,omitempty"`
+	LastNote   *Item    `json:"last_note,omitempty"`
+	RepoError  string   `json:"repo_error,omitempty"`
+}
+
+// Commit is one commit in a resume view.
+type Commit struct {
+	Hash    string    `json:"hash"`
+	Subject string    `json:"subject"`
+	Time    time.Time `json:"time"`
+}
+
+// Change is one uncommitted file: a status code such as M or ? and its path.
+type Change struct {
+	Code string `json:"code"`
+	Path string `json:"path"`
+}

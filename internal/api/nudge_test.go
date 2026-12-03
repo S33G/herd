@@ -10,6 +10,7 @@ import (
 
 	"herd/internal/api"
 	"herd/internal/clock"
+	"herd/internal/core"
 )
 
 func TestNudgeAndDigestOverTheAPI(t *testing.T) {
@@ -62,5 +63,19 @@ func TestDigestEventStreams(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no event")
+	}
+}
+
+func TestResumeOverTheAPI(t *testing.T) {
+	co := newCoreWith(t, func(o *core.Options) { o.SessionResume = true })
+	srv := httptest.NewServer(api.NewServer(co, clock.NewFake(time.Time{}), "test"))
+	t.Cleanup(srv.Close)
+	c := api.NewClient(srv.URL, srv.Client())
+	ctx := t.Context()
+	task, _ := c.Add(ctx, api.AddRequest{Title: "Ops API"})
+	_, _ = c.Add(ctx, api.AddRequest{Type: "note", Title: "use chi", Parent: task.ShortID})
+	got, err := c.Resume(ctx, task.ShortID)
+	if err != nil || got.Task.ShortID != task.ShortID || got.LastNote == nil || got.LastNote.Title != "use chi" {
+		t.Fatalf("resume = %+v %v", got, err)
 	}
 }
