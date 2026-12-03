@@ -102,12 +102,16 @@ func Run(ctx context.Context, o Options) error {
 	c, err := core.New(ctx, core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
-		SpacesFor:    func(p string) []string { return spacesFor(cfg, p) },
-		FindRepos:    findRepos(cfg),
-		QuickCapture: cfg.Modules.QuickCapture,
-		Timebox:      cfg.Modules.Timebox,
-		FileSave:     cfg.Modules.FileSave,
-		TimeoutFor:   func(repo string) time.Duration { return repoConfig(repo, logf).timeout(cfg) },
+		SpacesFor:     func(p string) []string { return spacesFor(cfg, p) },
+		FindRepos:     findRepos(cfg),
+		QuickCapture:  cfg.Modules.QuickCapture,
+		Timebox:       cfg.Modules.Timebox,
+		SessionResume: cfg.Modules.SessionResume,
+		OpenRepo: func(ctx context.Context, path string) (core.RepoReader, error) {
+			return git.Open(ctx, path, "")
+		},
+		FileSave:   cfg.Modules.FileSave,
+		TimeoutFor: func(repo string) time.Duration { return repoConfig(repo, logf).timeout(cfg) },
 		Nudges: nudge.Rules{
 			ColdAfter:       time.Duration(cfg.Board.ColdNudgeAfter),
 			QuietHours:      cfg.Nudges.QuietHours,
