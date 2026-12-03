@@ -51,6 +51,14 @@ func (s *Store) forward(ctx context.Context, d *fsstore.Dir) {
 	ch, _ := d.Watch(ctx) // fsstore's Watch never fails
 	go func() {
 		for c := range ch {
+			if c.Op == contract.ChangeRemove {
+				// Gone from this folder but held by another: it moved.
+				if h, ok := s.holder(c.ID); ok {
+					if it, err := h.Get(ctx, c.ID); err == nil {
+						c = contract.Change{Op: contract.ChangePut, ID: c.ID, Item: it}
+					}
+				}
+			}
 			s.notify(c)
 		}
 	}()
@@ -206,6 +214,44 @@ func (s *Store) Put(ctx context.Context, it item.Item) error {
 		return d.Remove(ctx, it.ID)
 	}
 	return d.Put(ctx, it)
+}
+
+// MoveToRepo moves an item into a repo's .herd folder: tasks to plans,
+// notes to notes. It reports false, and leaves the item where it is, when
+// the repo has no such folder (Herd never makes one) or the item is
+// private or auto-recorded.
+func (s *Store) MoveToRepo(ctx context.Context, id ulid.ULID, repo string) (bool, error) {
+	from, ok := s.holder(id)
+	if !ok {
+		return false, contract.ErrNotFound
+	}
+	it, err := from.Get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if it.Private || it.Origin == item.Auto {
+		return false, nil
+	}
+	sub := "plans"
+	if it.Type == item.Note {
+		sub = "notes"
+	}
+	want := filepath.Join(filepath.Clean(repo), ".herd", sub)
+	var to *fsstore.Dir
+	s.mu.Lock()
+	for _, m := range s.mounts[filepath.Clean(repo)] {
+		if m.dir.Root() == want {
+			to = m.dir
+		}
+	}
+	s.mu.Unlock()
+	if to == nil || to == from {
+		return false, nil
+	}
+	if err := to.Put(ctx, it); err != nil {
+		return false, err
+	}
+	return true, from.Remove(ctx, id)
 }
 
 // Remove implements contract.Store.

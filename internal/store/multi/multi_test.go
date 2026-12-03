@@ -187,3 +187,74 @@ func TestNotesFolderIsReadToo(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMoveToRepoPutsAKeptItemInItsHerdFolder(t *testing.T) {
+	s, home := newStore(t)
+	ctx := t.Context()
+	repo := repoWith(t)
+	if err := s.Sync([]string{repo}); err != nil {
+		t.Fatal(err)
+	}
+	it := task(t, "Kept task")
+	if err := s.Put(ctx, it); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := s.MoveToRepo(ctx, it.ID, repo)
+	if err != nil || !moved {
+		t.Fatalf("move = %v, %v", moved, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".herd", "plans", it.FileName())); err != nil {
+		t.Fatalf("not in the repo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, it.FileName())); !os.IsNotExist(err) {
+		t.Fatalf("still at home: %v", err)
+	}
+	if s.RepoOf(it.ID) != repo {
+		t.Fatalf("repo of = %q", s.RepoOf(it.ID))
+	}
+
+	// A repo with no .herd folder: the item stays where it is.
+	plain := t.TempDir()
+	other := task(t, "Stays home")
+	if err := s.Put(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.MoveToRepo(ctx, other.ID, plain); err != nil || moved {
+		t.Fatalf("plain repo move = %v, %v", moved, err)
+	}
+
+	// Auto-recorded items are never moved into a repo.
+	auto := task(t, "Auto")
+	auto.Origin = item.Auto
+	if err := s.Put(ctx, auto); err != nil {
+		t.Fatal(err)
+	}
+	if moved, _ := s.MoveToRepo(ctx, auto.ID, repo); moved {
+		t.Fatal("moved an auto-recorded item into a repo")
+	}
+}
+
+func TestAMoveIsNeverReportedAsARemove(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := t.Context()
+	repo := repoWith(t)
+	if err := s.Sync([]string{repo}); err != nil {
+		t.Fatal(err)
+	}
+	it := task(t, "Moving house")
+	if err := s.Put(ctx, it); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := s.Watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.MoveToRepo(ctx, it.ID, repo); err != nil || !moved {
+		t.Fatalf("move = %v, %v", moved, err)
+	}
+	for range 2 { // one change from each folder
+		if c := <-ch; c.Op != contract.ChangePut || c.ID != it.ID {
+			t.Fatalf("change = %+v", c)
+		}
+	}
+}
