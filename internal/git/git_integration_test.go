@@ -213,3 +213,23 @@ func TestMergedListsBranchesContainedInAnother(t *testing.T) {
 		t.Fatalf("merged = %v", got)
 	}
 }
+
+func TestChangesListsUncommittedFiles(t *testing.T) {
+	dir := newRepo(t)
+	commit(t, dir, "a.go", "1", "first")
+	commit(t, dir, "b.go", "1", "second")
+	_ = os.WriteFile(filepath.Join(dir, "a.go"), []byte("2"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "new file.go"), []byte("x"), 0o600)
+	_ = os.Remove(filepath.Join(dir, "b.go"))
+	r, err := git.Open(context.Background(), dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Changes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != "[{M a.go} {D b.go} {? new file.go}]" {
+		t.Fatalf("changes = %v", got)
+	}
+}

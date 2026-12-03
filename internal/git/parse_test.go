@@ -86,3 +86,17 @@ func TestOnlyReadOnlyCommandsRun(t *testing.T) {
 		}
 	}
 }
+
+func TestParseStatus(t *testing.T) {
+	out := " M a.go\x00D  b.go\x00R  new.go\x00old.go\x00?? dir/c.go\x00"
+	got := parseStatus(out)
+	want := []Change{{"M", "a.go"}, {"D", "b.go"}, {"R", "new.go"}, {"?", "dir/c.go"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}

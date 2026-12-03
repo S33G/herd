@@ -124,3 +124,28 @@ func unix(s string) time.Time {
 	}
 	return time.Unix(n, 0)
 }
+
+// parseStatus reads `git status --porcelain=v1 -z`. A rename's old name
+// follows it and is skipped.
+func parseStatus(out string) []Change {
+	var cs []Change
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		code := strings.TrimSpace(f[:2])
+		if code == "??" {
+			code = "?"
+		}
+		if len(code) > 1 {
+			code = code[:1]
+		}
+		cs = append(cs, Change{Code: code, Path: f[3:]})
+		if f[0] == 'R' || f[0] == 'C' {
+			i++ // the old name
+		}
+	}
+	return cs
+}

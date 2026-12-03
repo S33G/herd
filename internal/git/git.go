@@ -145,6 +145,23 @@ func (r *Repo) Commits(ctx context.Context, tips, exclude []string, limit int) (
 	return parseLog(out), nil
 }
 
+// Change is one uncommitted file: Code is M (modified), A (added),
+// D (deleted), R (renamed), ? (untracked) and so on. Only names are read,
+// never contents.
+type Change struct {
+	Code string
+	Path string
+}
+
+// Changes lists the uncommitted files in the working tree.
+func (r *Repo) Changes(ctx context.Context) ([]Change, error) {
+	out, err := r.run(ctx, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	if err != nil {
+		return nil, err
+	}
+	return parseStatus(out), nil
+}
+
 // Merged lists the local branches whose heads are already contained in
 // into, which is a branch name or commit. into itself is listed too.
 func (r *Repo) Merged(ctx context.Context, into string) ([]string, error) {
