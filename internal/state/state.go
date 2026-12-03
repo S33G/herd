@@ -31,6 +31,8 @@ var migrations = []string{
 	`CREATE TABLE nudges (id TEXT PRIMARY KEY, snoozed_until TEXT NOT NULL, dismissed_at TEXT NOT NULL);
 	 CREATE TABLE nudge_log (id TEXT NOT NULL, kind TEXT NOT NULL, answer TEXT NOT NULL, at TEXT NOT NULL);`,
 	`CREATE TABLE timeboxes (id TEXT PRIMARY KEY, budget INTEGER NOT NULL, used INTEGER NOT NULL, started TEXT NOT NULL);`,
+	`CREATE TABLE auto_records (key TEXT PRIMARY KEY, item TEXT NOT NULL, at TEXT NOT NULL, dismissed_at TEXT NOT NULL DEFAULT '');
+	 CREATE INDEX auto_records_item ON auto_records (item);`,
 }
 
 // DB is the open state database.
