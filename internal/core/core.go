@@ -48,6 +48,10 @@ type Options struct {
 	// TimeoutFor returns a repo's own Doing timeout from its
 	// .herd/config.yaml, or 0 to use the default.
 	TimeoutFor func(repo string) time.Duration
+	// SessionResume switches on the "pick up where you left off" view.
+	SessionResume bool
+	// OpenRepo opens a repo for the resume view. Nil means repos aren't read.
+	OpenRepo func(ctx context.Context, path string) (RepoReader, error)
 	// Timebox switches on time boxes.
 	Timebox bool
 	// FileSave says file saves are watched, so a time's-up prompt waits
@@ -71,15 +75,17 @@ type Core struct {
 	counts  func(string) bool
 	spaces  func(string) []string
 
-	findRepos    func() ([]string, error)
-	timeoutFor   func(string) time.Duration
-	quickCapture bool
-	nudges       nudge.Rules
-	loc          *time.Location
-	editing      atomic.Bool  // file writes still settling into a save
-	lastSave     atomic.Int64 // when the last save finished, in Unix nanoseconds
-	timebox      bool
-	fileSave     bool
+	findRepos     func() ([]string, error)
+	timeoutFor    func(string) time.Duration
+	quickCapture  bool
+	nudges        nudge.Rules
+	loc           *time.Location
+	editing       atomic.Bool  // file writes still settling into a save
+	lastSave      atomic.Int64 // when the last save finished, in Unix nanoseconds
+	timebox       bool
+	fileSave      bool
+	sessionResume bool
+	openRepo      func(context.Context, string) (RepoReader, error)
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
@@ -113,7 +119,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
 		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
 		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
-		timebox: o.Timebox, fileSave: o.FileSave,
+		timebox: o.Timebox, fileSave: o.FileSave, sessionResume: o.SessionResume, openRepo: o.OpenRepo,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
