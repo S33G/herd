@@ -80,3 +80,15 @@ func TestShortSlugsDontMatchByAccident(t *testing.T) {
 		t.Fatal("one-letter slug matched a branch")
 	}
 }
+
+func TestRepoFocusSkipsATaskOnAnotherBranch(t *testing.T) {
+	const repo = "/code/r"
+	onBranch := task("ops api", lifecycle.Moving, map[string]string{"repo": repo, "branch": "feat/ops-api"})
+	if got, rule, ok := linker.Link(contract.Event{Repo: repo, Branch: "feat/other"}, []item.Item{onBranch}); ok {
+		t.Fatalf("linked %q by %s", got.Title, rule)
+	}
+	// Work with no branch, such as a save, still goes to it.
+	if _, rule, ok := linker.Link(contract.Event{Repo: repo}, []item.Item{onBranch}); !ok || rule != linker.RepoFocus {
+		t.Fatalf("no-branch event: %v %v", rule, ok)
+	}
+}

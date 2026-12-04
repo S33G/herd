@@ -21,7 +21,7 @@ const (
 	BranchLink Rule = "branch_link" // the task names the repo and branch
 	BranchName Rule = "branch_name" // the branch name holds the task's short id or slug
 	Worktree   Rule = "worktree"    // the event is in a worktree or folder the task links
-	RepoFocus  Rule = "repo_focus"  // the repo has exactly one task in Doing
+	RepoFocus  Rule = "repo_focus"  // the repo has exactly one task in Doing, not on another branch
 )
 
 // minSlug stops tiny slugs such as "x" matching any branch with that word.
@@ -67,7 +67,8 @@ func Link(ev contract.Event, tasks []item.Item) (item.Item, Rule, bool) {
 	if ev.Repo != "" {
 		var doing []item.Item
 		for _, t := range open {
-			if t.State.Column() == lifecycle.Doing && samePath(t.Links["repo"], ev.Repo) {
+			if t.State.Column() == lifecycle.Doing && samePath(t.Links["repo"], ev.Repo) &&
+				(ev.Branch == "" || t.Links["branch"] == "" || t.Links["branch"] == ev.Branch) {
 				doing = append(doing, t)
 			}
 		}
