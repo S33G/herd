@@ -107,6 +107,7 @@ func Run(ctx context.Context, o Options) error {
 		QuickCapture:  cfg.Modules.QuickCapture,
 		Timebox:       cfg.Modules.Timebox,
 		SessionResume: cfg.Modules.SessionResume,
+		AutoRecord:    cfg.Modules.AutoRecord,
 		OpenRepo: func(ctx context.Context, path string) (core.RepoReader, error) {
 			return git.Open(ctx, path, "")
 		},

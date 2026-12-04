@@ -158,3 +158,49 @@ func TestFileSavesCountAsActivity(t *testing.T) {
 		}
 	}
 }
+
+// TestNewBranchesAreAutoRecorded runs the daemon with auto_record on: a
+// new branch with no task becomes an auto-recorded task, and nothing
+// that was there at the first look is recorded.
+func TestNewBranchesAreAutoRecorded(t *testing.T) {
+	home := shortHome(t)
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "start")
+	gitIn(t, repo, "branch", "already-here")
+	cfg := "modules:\n  auto_record: true\ngit:\n  repos: [" + filepath.ToSlash(repo) + "]\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clk, Version: "t"}) }()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	for clk.Waiters() < 3 {
+		runtime.Gosched()
+	}
+	gitIn(t, repo, "switch", "-q", "-c", "feat/rate-limits")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "token bucket")
+
+	deadline := time.After(10 * time.Second)
+	for {
+		card, _ := c.Auto(t.Context())
+		if len(card.Items) == 1 && card.Items[0].Title == "Rate limits" && card.Items[0].Links["branch"] == "feat/rate-limits" {
+			les, _ := c.LooseEnds(t.Context())
+			if len(les) != 0 {
+				t.Fatalf("loose ends as well: %+v", les)
+			}
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("card %+v", card)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if clk.Waiters() >= 3 {
+			clk.Advance(30 * time.Second)
+		}
+	}
+}
