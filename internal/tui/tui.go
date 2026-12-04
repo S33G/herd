@@ -29,11 +29,12 @@ const (
 	plansScreen
 	notesScreen
 	looseScreen
+	autoScreen
 	searchScreen
 )
 
 // tabs is how many screens the tab key cycles through.
-const tabs = 4
+const tabs = 5
 
 // Model is the Bubble Tea model.
 type Model struct {
@@ -243,6 +244,8 @@ func (m *Model) listLen() int {
 		return len(m.notes())
 	case looseScreen:
 		return len(m.loose)
+	case autoScreen:
+		return len(m.auto())
 	case searchScreen:
 		return len(m.results)
 	}
@@ -299,6 +302,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.screen, m.sel = notesScreen, 0
 	case "4":
 		m.screen, m.sel = looseScreen, 0
+	case "5":
+		m.screen, m.sel = autoScreen, 0
 	case "tab":
 		m.screen, m.sel = (m.screen+1)%tabs, 0
 	case "esc":
@@ -338,6 +343,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 			return m.boardKey(s)
 		case looseScreen:
 			return m.looseKey(s)
+		case autoScreen:
+			return m.autoKey(s)
 		case notesScreen:
 			return m.notesKey(s)
 		default:
@@ -507,6 +514,46 @@ func (m *Model) View() tea.View {
 }
 
 // notesKey handles the inbox actions: promote, file and clear.
+// auto returns the auto-recorded items not yet kept or dismissed, newest
+// first.
+func (m *Model) auto() []api.Item {
+	var out []api.Item
+	for _, it := range m.items {
+		if it.Origin == "auto" && (m.space == "" || hasSpace(it, m.space)) {
+			out = append(out, it)
+		}
+	}
+	slices.SortFunc(out, func(a, b api.Item) int { return strings.Compare(b.ID, a.ID) })
+	return out
+}
+
+func (m *Model) autoKey(s string) tea.Cmd {
+	m.listKey(s)
+	m.clamp()
+	items := m.auto()
+	if m.sel >= len(items) {
+		return nil
+	}
+	it := items[m.sel]
+	switch s {
+	case "enter":
+		return m.do("Kept "+it.Title, func() error {
+			_, err := m.b.Keep(m.ctx, it.ShortID)
+			return err
+		})
+	case "x":
+		return m.do("Dismissed "+it.Title+"; Herd won't record it again", func() error { return m.b.DismissAuto(m.ctx, it.ShortID) })
+	case "e":
+		m.ask("Rename "+it.Title, func(m *Model, title string) tea.Cmd {
+			return m.do("Renamed", func() error {
+				_, err := m.b.Edit(m.ctx, it.ShortID, api.EditRequest{Title: &title})
+				return err
+			})
+		})
+	}
+	return nil
+}
+
 func (m *Model) notesKey(s string) tea.Cmd {
 	m.listKey(s)
 	m.clamp()

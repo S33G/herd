@@ -22,6 +22,8 @@ type Backend interface {
 	Promote(ctx context.Context, ref string) (api.Item, error)
 	File(ctx context.Context, ref, parent string) (api.Item, error)
 	Clear(ctx context.Context, ref string) error
+	Keep(ctx context.Context, ref string) (api.Item, error)
+	DismissAuto(ctx context.Context, ref string) error
 	Nudge(ctx context.Context, space string) (*api.Nudge, error)
 	AnswerNudge(ctx context.Context, ref string, a api.AnswerRequest) (api.Item, error)
 	Timeboxes(ctx context.Context) ([]api.Timebox, error)

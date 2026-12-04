@@ -85,6 +85,8 @@ func (m *Model) render() string {
 		content = m.notesLines(body)
 	case m.screen == looseScreen:
 		content = m.looseLines(body)
+	case m.screen == autoScreen:
+		content = m.autoLines(body)
 	case m.screen == searchScreen:
 		content = m.searchLines(body)
 	default:
@@ -105,11 +107,14 @@ func (m *Model) render() string {
 }
 
 func (m *Model) header() string {
-	tabs := []string{"Board", "Plans", "Notes", "Loose ends"}
+	tabs := []string{"Board", "Plans", "Notes", "Loose ends", "Noticed"}
 	for i, t := range tabs {
 		label := fmt.Sprintf("%d %s", i+1, t)
 		if screenKind(i) == looseScreen && len(m.loose) > 0 {
 			label += fmt.Sprintf(" (%d)", len(m.loose))
+		}
+		if n := len(m.auto()); screenKind(i) == autoScreen && n > 0 {
+			label += fmt.Sprintf(" (%d)", n)
 		}
 		if screenKind(i) == m.screen || (i == 0 && m.screen == searchScreen) {
 			tabs[i] = bold.Render(label)
@@ -153,6 +158,8 @@ func (m *Model) keys() string {
 		return "any key to close"
 	case m.screen == looseScreen:
 		return "j/k choose · enter link to a task · x dismiss · tab next screen · ? help · q quit"
+	case m.screen == autoScreen:
+		return "j/k choose · enter keep · e rename · x dismiss · tab next screen · ? help · q quit"
 	case m.screen == notesScreen:
 		return "j/k choose · p make a task · f file under · x clear · c capture · ? help · q quit"
 	case m.screen == boardScreen:
@@ -181,7 +188,7 @@ func helpLines() []string {
 		{"/", "search everything"},
 		{"s", "next space"},
 		{"P", "show or hide parked tasks"},
-		{"1 2 3 4 / tab", "board, plans, notes, loose ends"},
+		{"1-5 / tab", "board, plans, notes, loose ends, what Herd noticed"},
 		{"q", "quit"},
 	}
 	out := []string{bold.Render("Keys"), ""}
@@ -233,6 +240,9 @@ func (m *Model) boardLines(height int) []string {
 				idx += m.row - (rows - 2)
 			}
 			a := age(now, e.LastActivity)
+			if e.Origin == "auto" {
+				a = "auto " + a
+			}
 			text := fit(glyph(e.State)+" "+e.Title, colW-2-len(a)-1) + " " + faint.Render(a)
 			if c == m.col && idx == m.row && m.screen == boardScreen && !m.help {
 				text = selected.Render(ansi.Strip("›" + text))
@@ -344,6 +354,27 @@ func (m *Model) looseLines(height int) []string {
 	for i, le := range m.loose {
 		events := looseWhat(le)
 		text := fmt.Sprintf("%s  %s  %s  %s", fit(le.Repo, 24), fit(le.Branch, 18), fit(le.Subject, 28), faint.Render(events+", "+age(now, le.At)))
+		out = append(out, m.listRow(i, text))
+	}
+	return window(out, height)
+}
+
+func (m *Model) autoLines(height int) []string {
+	items := m.auto()
+	if len(items) == 0 {
+		return []string{faint.Render("Nothing new. Work you didn't write down shows up here when auto-recording is on.")}
+	}
+	summary := "Herd noticed 1 thing"
+	if len(items) > 1 {
+		summary = fmt.Sprintf("Herd noticed %d things", len(items))
+	}
+	out := []string{bold.Render(summary), ""}
+	for i, it := range items {
+		where := it.Links["repo"]
+		if b := it.Links["branch"]; b != "" {
+			where += " " + b
+		}
+		text := fmt.Sprintf("%s %s  %s", glyph(it.State), fit(it.Title, 36), faint.Render(where))
 		out = append(out, m.listRow(i, text))
 	}
 	return window(out, height)

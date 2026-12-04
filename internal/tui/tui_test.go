@@ -96,6 +96,16 @@ func (f *fake) File(_ context.Context, ref, parent string) (api.Item, error) {
 	return api.Item{}, nil
 }
 
+func (f *fake) Keep(_ context.Context, ref string) (api.Item, error) {
+	f.call("keep", ref)
+	return api.Item{ShortID: ref}, nil
+}
+
+func (f *fake) DismissAuto(_ context.Context, ref string) error {
+	f.call("dismiss", ref)
+	return nil
+}
+
 func (f *fake) Clear(_ context.Context, ref string) error {
 	f.call("clear", ref)
 	return nil
@@ -205,6 +215,12 @@ func (f *fake) Edit(_ context.Context, ref string, r api.EditRequest) (api.Item,
 	defer f.mu.Unlock()
 	for i, it := range f.items {
 		if it.ShortID == ref {
+			if r.Title != nil {
+				if f.calls == nil {
+					f.calls = map[string]string{}
+				}
+				f.calls["edit"] = ref + " " + *r.Title
+			}
 			if r.Pinned != nil {
 				f.items[i].Pinned = *r.Pinned
 			}
@@ -674,5 +690,30 @@ func TestResumeView(t *testing.T) {
 	m = run(t, m, key("esc"))
 	if strings.Contains(screen(m), "Pick up where you left off") {
 		t.Fatal("resume view didn't close")
+	}
+}
+
+func TestNoticedScreenKeepsAndDismisses(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	if s := screen(m); !strings.Contains(s, "5 Noticed (1)") {
+		t.Fatalf("no Noticed tab:\n%s", s)
+	}
+	m = run(t, m, key("5"))
+	s := screen(m)
+	if !strings.Contains(s, "Herd noticed 1 thing") || !strings.Contains(s, "Cache layer plan") {
+		t.Fatalf("noticed screen:\n%s", s)
+	}
+	m = run(t, m, key("enter"))
+	if f.calls["keep"] != "P1Q2" {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	m = run(t, m, key("x"))
+	if f.calls["dismiss"] != "P1Q2" {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	run(t, m, key("e"), key("C"), key("enter"))
+	if f.calls["edit"] != "P1Q2 C" {
+		t.Fatalf("calls = %v", f.calls)
 	}
 }
