@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"time"
 
 	"herd/internal/core"
@@ -214,4 +215,27 @@ type Commit struct {
 type Change struct {
 	Code string `json:"code"`
 	Path string `json:"path"`
+}
+
+// AutoCard is the one "Herd noticed" card: every auto-recorded task not
+// yet kept or dismissed, newest first.
+type AutoCard struct {
+	Summary string `json:"summary"` // "Herd noticed 3 things", or empty
+	Items   []Item `json:"items"`
+}
+
+// NewAutoCard builds the card from auto-recorded tasks.
+func NewAutoCard(its []item.Item) AutoCard {
+	card := AutoCard{Items: make([]Item, len(its))}
+	for i, it := range its {
+		card.Items[i] = FromItem(it)
+	}
+	switch len(its) {
+	case 0:
+	case 1:
+		card.Summary = "Herd noticed 1 thing"
+	default:
+		card.Summary = fmt.Sprintf("Herd noticed %d things", len(its))
+	}
+	return card
 }

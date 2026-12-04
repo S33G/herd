@@ -265,6 +265,23 @@ func (c *Client) Promote(ctx context.Context, ref string) (Item, error) {
 	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/promote", nil, &it)
 }
 
+// Auto returns the "Herd noticed" card of auto-recorded tasks.
+func (c *Client) Auto(ctx context.Context) (AutoCard, error) {
+	var card AutoCard
+	return card, c.do(ctx, http.MethodGet, "/v1/auto", nil, &card)
+}
+
+// Keep keeps an auto-recorded task.
+func (c *Client) Keep(ctx context.Context, ref string) (Item, error) {
+	var it Item
+	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/keep", nil, &it)
+}
+
+// DismissAuto deletes an auto-recorded task; Herd won't record it again.
+func (c *Client) DismissAuto(ctx context.Context, ref string) error {
+	return c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/dismiss", nil, nil)
+}
+
 // File puts a captured note under a parent.
 func (c *Client) File(ctx context.Context, ref, parent string) (Item, error) {
 	var it Item

@@ -60,6 +60,9 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/timeboxes", s.timeboxes)
 	s.mux.HandleFunc("GET /v1/items/{ref}/resume", s.resume)
 	s.mux.HandleFunc("POST /v1/items/{ref}/timebox", s.timebox)
+	s.mux.HandleFunc("GET /v1/auto", s.auto)
+	s.mux.HandleFunc("POST /v1/items/{ref}/keep", s.keep)
+	s.mux.HandleFunc("POST /v1/items/{ref}/dismiss", s.dismissAuto)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -317,6 +320,8 @@ func fail(w http.ResponseWriter, err error) {
 		code = http.StatusForbidden
 	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd), errors.Is(err, core.ErrNoTimebox):
 		code = http.StatusNotFound
+	case errors.Is(err, core.ErrNotAuto):
+		code = http.StatusConflict
 	case errors.As(err, &amb):
 		code = http.StatusConflict
 	case errors.Is(err, core.ErrBadAnswer):
@@ -389,6 +394,32 @@ func (s *Server) capture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusCreated, FromItem(it))
+}
+
+func (s *Server) auto(w http.ResponseWriter, r *http.Request) {
+	its, err := s.core.AutoTasks(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, NewAutoCard(its))
+}
+
+func (s *Server) keep(w http.ResponseWriter, r *http.Request) {
+	it, err := s.core.KeepAuto(r.Context(), r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, FromItem(it))
+}
+
+func (s *Server) dismissAuto(w http.ResponseWriter, r *http.Request) {
+	if err := s.core.DismissAuto(r.Context(), r.PathValue("ref")); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) promote(w http.ResponseWriter, r *http.Request) {
