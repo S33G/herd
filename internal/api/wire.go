@@ -7,6 +7,7 @@ import (
 	"herd/internal/core"
 	"herd/internal/item"
 	"herd/internal/nudge"
+	"herd/internal/recap"
 	"herd/internal/state"
 )
 
@@ -238,4 +239,14 @@ func NewAutoCard(its []item.Item) AutoCard {
 		card.Summary = fmt.Sprintf("Herd noticed %d things", len(its))
 	}
 	return card
+}
+
+// Recap is the Friday recap; Markdown writes it for pasting.
+type Recap = recap.Report
+
+// RecapOptions pick the week, space and grouping of a recap.
+type RecapOptions struct {
+	Space string
+	By    string // project, day or tool; empty means project
+	Back  int    // weeks back; 0 is this week
 }

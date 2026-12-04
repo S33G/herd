@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
+	"herd/internal/recap"
 	"herd/internal/state"
 )
 
@@ -60,6 +62,7 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/timeboxes", s.timeboxes)
 	s.mux.HandleFunc("GET /v1/items/{ref}/resume", s.resume)
 	s.mux.HandleFunc("POST /v1/items/{ref}/timebox", s.timebox)
+	s.mux.HandleFunc("GET /v1/recap", s.recap)
 	s.mux.HandleFunc("GET /v1/auto", s.auto)
 	s.mux.HandleFunc("POST /v1/items/{ref}/keep", s.keep)
 	s.mux.HandleFunc("POST /v1/items/{ref}/dismiss", s.dismissAuto)
@@ -394,6 +397,33 @@ func (s *Server) capture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusCreated, FromItem(it))
+}
+
+func (s *Server) recap(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	by, err := recap.ParseBy(q.Get("by"))
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	back := 0
+	if v := q.Get("back"); v != "" {
+		if back, err = strconv.Atoi(v); err != nil || back < 0 {
+			badRequest(w, errors.New("back is a number of weeks, 0 or more"))
+			return
+		}
+	}
+	rep, err := s.core.Recap(r.Context(), core.RecapRequest{Space: q.Get("space"), By: by, Back: back})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if q.Get("format") == "markdown" {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		_, _ = io.WriteString(w, recap.Markdown(rep))
+		return
+	}
+	reply(w, http.StatusOK, rep)
 }
 
 func (s *Server) auto(w http.ResponseWriter, r *http.Request) {

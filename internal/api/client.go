@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -263,6 +264,16 @@ func (c *Client) Capture(ctx context.Context, text string) (Item, error) {
 func (c *Client) Promote(ctx context.Context, ref string) (Item, error) {
 	var it Item
 	return it, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/promote", nil, &it)
+}
+
+// Recap returns the Friday recap.
+func (c *Client) Recap(ctx context.Context, o RecapOptions) (Recap, error) {
+	q := url.Values{}
+	q.Set("space", o.Space)
+	q.Set("by", o.By)
+	q.Set("back", strconv.Itoa(o.Back))
+	var r Recap
+	return r, c.do(ctx, http.MethodGet, "/v1/recap?"+q.Encode(), nil, &r)
 }
 
 // Auto returns the "Herd noticed" card of auto-recorded tasks.
