@@ -43,6 +43,7 @@ func init() {
 		{"tui", "[--space s]", "open the terminal UI", cmdTUI},
 		{"status", "", "check the daemon is running", cmdStatus},
 		{"add", "[--note] [--space s] [--tag t] [--parent ref] <title>", "capture a task or note", cmdAdd},
+		{"auto", "[keep|dismiss <ref>]", "see the tasks Herd recorded for you, and keep or dismiss them", cmdAuto},
 		{"nudge", "[--space s] [keep|park|later <ref> | drop <ref> <why> | snooze <ref> <1d|1w|date>]", "show or answer the one gentle question Herd has", cmdNudge},
 		{"resume", "<ref>", "pick up where you left off on a task", cmdResume},
 		{"timebox", "[start <ref> [25m] | pause|resume|cancel <ref> | extend <ref> <10m>]", "put a time box on a task, or list them", cmdTimebox},
