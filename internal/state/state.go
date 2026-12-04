@@ -33,6 +33,11 @@ var migrations = []string{
 	`CREATE TABLE timeboxes (id TEXT PRIMARY KEY, budget INTEGER NOT NULL, used INTEGER NOT NULL, started TEXT NOT NULL);`,
 	`CREATE TABLE auto_records (key TEXT PRIMARY KEY, item TEXT NOT NULL, at TEXT NOT NULL, dismissed_at TEXT NOT NULL DEFAULT '');
 	 CREATE INDEX auto_records_item ON auto_records (item);`,
+	`CREATE TABLE work_log (at TEXT NOT NULL, item TEXT NOT NULL, repo TEXT NOT NULL, kind TEXT NOT NULL,
+	   tool TEXT NOT NULL, added INTEGER NOT NULL, removed INTEGER NOT NULL, tokens INTEGER NOT NULL);
+	 CREATE INDEX work_log_at ON work_log (at);
+	 CREATE TABLE state_log (at TEXT NOT NULL, item TEXT NOT NULL, from_state TEXT NOT NULL, to_state TEXT NOT NULL);
+	 CREATE INDEX state_log_at ON state_log (at);`,
 }
 
 // DB is the open state database.
