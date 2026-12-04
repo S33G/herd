@@ -27,6 +27,8 @@ const (
 	TimeboxChanged EventKind = "timebox.changed"
 	// NudgeChanged is a nudge answered; the next one may differ.
 	NudgeChanged EventKind = "nudge.changed"
+	// AutoRecorded is a task Herd recorded for work nobody wrote down.
+	AutoRecorded EventKind = "item.auto_recorded"
 	// LooseEndAdded is work that matched no task; LooseEnd holds its ID.
 	LooseEndAdded EventKind = "loose_end.added"
 	// RepoAdded and RepoRemoved come from discovery; Repo holds the path.

@@ -17,6 +17,7 @@ type Recorded struct {
 	Item     *item.Item  `json:"item,omitempty"` // the task the work was linked to
 	Rule     linker.Rule `json:"rule,omitempty"`
 	LooseEnd string      `json:"loose_end,omitempty"` // the loose end's ID when nothing matched
+	Auto     bool        `json:"auto,omitempty"`      // the auto_record module made or matched the task
 }
 
 // ErrNoLooseEnd is returned for a loose end ID that doesn't exist.
@@ -33,10 +34,18 @@ var activitySource = map[contract.EventKind]string{
 
 // Record links one piece of outside work to a task by the linking rules
 // and counts it as activity. Work that matches nothing becomes a loose
-// end. When a branch name or worktree gave the match, the task gains repo
+// end, or an auto-recorded task when that module is on. When a branch name or worktree gave the match, the task gains repo
 // and branch links so later work goes straight to it; links someone set by
 // hand are never replaced.
 func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) {
+	if ev.Kind == contract.EventRepoCreated {
+		tasks, err := c.store.List(ctx, contract.Filter{Type: item.Task})
+		if err != nil {
+			return Recorded{}, err
+		}
+		r, _, err := c.recordAuto(ctx, ev, tasks)
+		return r, err
+	}
 	source, ok := activitySource[ev.Kind]
 	if !ok {
 		return Recorded{}, nil
@@ -56,6 +65,9 @@ func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) 
 		// A save on its own isn't work worth a loose end; commits will be.
 		if ev.Repo == "" || ev.Kind == contract.EventSave {
 			return Recorded{}, nil
+		}
+		if r, done, err := c.recordAuto(ctx, ev, tasks); done || err != nil {
+			return r, err
 		}
 		le := state.LooseEnd{Kind: string(ev.Kind), Repo: ev.Repo, Branch: ev.Branch, Worktree: ev.Worktree, Commit: ev.Commit, Subject: ev.Subject, At: c.when(ev)}
 		if err := c.state.AddLooseEnd(ctx, le); err != nil {

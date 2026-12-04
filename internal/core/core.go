@@ -59,6 +59,8 @@ type Options struct {
 	FileSave bool
 	// Nudges shape when nudges are asked.
 	Nudges nudge.Rules
+	// AutoRecord switches on auto-recorded tasks for work nobody wrote down.
+	AutoRecord bool
 	// Location is the time zone for quiet hours and the digest. Nil
 	// means UTC.
 	Location *time.Location
@@ -85,6 +87,7 @@ type Core struct {
 	timebox       bool
 	fileSave      bool
 	sessionResume bool
+	autoRecord    bool
 	openRepo      func(context.Context, string) (RepoReader, error)
 
 	mu   sync.Mutex // serialises writes and entropy use
@@ -120,6 +123,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
 		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
 		timebox: o.Timebox, fileSave: o.FileSave, sessionResume: o.SessionResume, openRepo: o.OpenRepo,
+		autoRecord: o.AutoRecord,
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
