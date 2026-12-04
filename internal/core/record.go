@@ -32,12 +32,27 @@ var activitySource = map[contract.EventKind]string{
 	contract.EventSession:       FromSessions,
 }
 
-// Record links one piece of outside work to a task by the linking rules
-// and counts it as activity. Work that matches nothing becomes a loose
+// Record links one piece of outside work to a task by the linking rules,
+// counts it as activity, and keeps it for the Friday recap. Work that matches nothing becomes a loose
 // end, or an auto-recorded task when that module is on. When a branch name or worktree gave the match, the task gains repo
 // and branch links so later work goes straight to it; links someone set by
 // hand are never replaced.
 func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) {
+	r, err := c.record(ctx, ev)
+	if err != nil || ev.Kind == contract.EventSave || ev.Kind == contract.EventRepoCreated {
+		return r, err
+	}
+	if _, ok := activitySource[ev.Kind]; !ok {
+		return r, nil
+	}
+	w := state.Work{At: c.when(ev), Repo: ev.Repo, Kind: string(ev.Kind), Tool: ev.Tool, Added: ev.Added, Removed: ev.Removed, Tokens: ev.Tokens}
+	if r.Item != nil {
+		w.Item = r.Item.ID.String()
+	}
+	return r, c.state.LogWork(ctx, w)
+}
+
+func (c *Core) record(ctx context.Context, ev contract.Event) (Recorded, error) {
 	if ev.Kind == contract.EventRepoCreated {
 		tasks, err := c.store.List(ctx, contract.Filter{Type: item.Task})
 		if err != nil {

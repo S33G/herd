@@ -92,6 +92,9 @@ type Core struct {
 
 	mu   sync.Mutex // serialises writes and entropy use
 	subs subscribers
+
+	statesMu sync.Mutex
+	states   map[ulid.ULID]lifecycle.State // each task's last known state, to log moves
 }
 
 // New starts a Core: it rebuilds the index from the store and follows the
@@ -124,6 +127,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
 		timebox: o.Timebox, fileSave: o.FileSave, sessionResume: o.SessionResume, openRepo: o.OpenRepo,
 		autoRecord: o.AutoRecord,
+		states:     map[ulid.ULID]lifecycle.State{},
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
@@ -141,7 +145,31 @@ func (c *Core) reindex(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list items: %w", err)
 	}
+	c.statesMu.Lock()
+	for _, it := range all {
+		if _, ok := c.states[it.ID]; !ok && it.Type == item.Task {
+			c.states[it.ID] = it.State
+		}
+	}
+	c.statesMu.Unlock()
 	return c.index.Rebuild(ctx, all)
+}
+
+// noteState logs a task's move when its state differs from the last one
+// seen, whoever made the change: Herd, a tool, or a hand edit. A new
+// task is logged with no from state.
+func (c *Core) noteState(ctx context.Context, it item.Item) {
+	if it.Type != item.Task {
+		return
+	}
+	c.statesMu.Lock()
+	prev, ok := c.states[it.ID]
+	c.states[it.ID] = it.State
+	c.statesMu.Unlock()
+	if ok && prev == it.State {
+		return
+	}
+	_ = c.state.LogMove(ctx, state.Move{At: c.clock.Now(), Item: it.ID.String(), From: string(prev), To: string(it.State)})
 }
 
 func (c *Core) follow(ctx context.Context, changes <-chan contract.Change) {
@@ -149,6 +177,7 @@ func (c *Core) follow(ctx context.Context, changes <-chan contract.Change) {
 		switch ch.Op {
 		case contract.ChangePut:
 			_ = c.index.Upsert(ctx, ch.Item)
+			c.noteState(ctx, ch.Item)
 			c.subs.publish(Event{Kind: ItemChanged, ID: ch.ID, Item: ch.Item})
 		case contract.ChangeRemove:
 			_ = c.index.Delete(ctx, ch.ID)
@@ -240,6 +269,7 @@ func (c *Core) put(ctx context.Context, it item.Item) error {
 	if err := c.store.Put(ctx, it); err != nil {
 		return err
 	}
+	c.noteState(ctx, it)
 	// Index now as well as from the change feed, so a search straight
 	// after a write sees it.
 	return c.index.Upsert(ctx, it)
