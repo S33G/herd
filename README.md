@@ -111,7 +111,7 @@ herd add "Price tracker spike"
 herd tui
 ```
 
-Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, and `herd resume <task>` to pick up where you left off.
+Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off, and `herd recap` for the week as Markdown.
 
 **On a home-lab box**, as a mesh node (the mesh and web UI come in later releases):
 
