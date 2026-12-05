@@ -1,0 +1,221 @@
+// Herd's web UI. Plain JavaScript, no build step: it reads the same JSON
+// API as the TUI and redraws when the daemon's live feed reports a change.
+"use strict";
+
+const glyphs = {
+  captured: "+", planned: "○", moving: "▶", needs_you: "!",
+  going_cold: "~", parked: "‖", done: "✓", dropped: "×",
+};
+// Right and left moves, as in the TUI.
+const right = { todo: "moving", doing: "done" };
+const left = { doing: "going_cold", done: "captured" };
+
+const $ = (sel) => document.querySelector(sel);
+const state = { space: localStorage.getItem("herd.space") || "", col: "doing" };
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).error || msg; } catch { /* not JSON */ }
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+function el(tag, props = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  n.append(...children);
+  return n;
+}
+
+function ago(iso) {
+  if (!iso || iso.startsWith("0001")) return "";
+  const mins = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
+  if (mins < 60) return `${Math.round(mins)}m`;
+  if (mins < 48 * 60) return `${Math.round(mins / 60)}h`;
+  return `${Math.round(mins / 1440)}d`;
+}
+
+let toastTimer;
+function toast(text, action) {
+  const t = $("#toast");
+  t.replaceChildren(el("span", { text }));
+  if (action) t.append(el("button", { type: "button", text: action.label, onclick: () => { t.hidden = true; action.run(); } }));
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 10000 : 4000);
+}
+
+async function act(label, fn) {
+  try {
+    await fn();
+    toast(label);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function card(e, col) {
+  const actions = el("span", { class: "actions" });
+  if (left[col]) {
+    actions.append(el("button", {
+      type: "button", title: "Move left", "aria-label": `Move ${e.title} left`, text: "‹",
+      onclick: () => act(`${e.title} → ${left[col].replace("_", " ")}`, () => api("POST", `/v1/items/${e.short_id}/move`, { state: left[col] })),
+    }));
+  }
+  if (right[col]) {
+    actions.append(el("button", {
+      type: "button", title: "Move right", "aria-label": `Move ${e.title} right`, text: "›",
+      onclick: () => act(`${e.title} → ${right[col]}`, () => api("POST", `/v1/items/${e.short_id}/move`, { state: right[col] })),
+    }));
+  }
+  const li = el("li", { class: `item ${e.state}` },
+    el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[e.state] || "·" }),
+    el("span", { class: "title", text: e.title }),
+  );
+  if (e.origin === "auto") li.append(el("span", { class: "badge", text: "auto" }));
+  li.append(el("span", { class: "age", text: ago(e.last_activity) }), actions);
+  li.title = `${e.state.replace("_", " ")} · ${e.short_id}`;
+  return li;
+}
+
+function drawBoard(b) {
+  const today = $("#today");
+  today.replaceChildren(...(b.today || []).map((e) => el("li", { class: e.state },
+    el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[e.state] || "·" }), " ", e.title)));
+  if (!today.children.length) today.append(el("li", { class: "quiet", text: "Nothing pinned or waiting on you." }));
+  for (const col of ["todo", "doing", "done"]) {
+    const section = document.querySelector(`.col[data-col="${col}"]`);
+    const entries = b[col] || [];
+    section.querySelector(".count").textContent = entries.length;
+    section.querySelector("ul").replaceChildren(...entries.map((e) => card(e, col)));
+  }
+}
+
+function drawNudge(reply) {
+  const box = $("#nudge");
+  const n = reply && reply.nudge;
+  if (!n) { box.hidden = true; return; }
+  const labels = { keep: "Keep", park: "Park", drop: "Drop", snooze: "Snooze a day", later: "Later", stop: "Stop" };
+  const buttons = n.answers.map((a) => el("button", {
+    type: "button", text: labels[a] || a,
+    onclick: () => {
+      const body = { answer: a };
+      if (a === "drop") {
+        const why = prompt(`Why drop ${n.item.title}?`);
+        if (!why) return;
+        body.reason = why;
+      }
+      if (a === "snooze") body.until = new Date(Date.now() + 86400000).toISOString();
+      act("Answered", () => api("POST", `/v1/items/${n.item.short_id}/answer`, body));
+    },
+  }));
+  box.replaceChildren(el("p", { text: n.question }), el("div", { class: "row" }, ...buttons));
+  box.hidden = false;
+}
+
+function drawLoose(les) {
+  $("#loose-count").textContent = les.length || "";
+  const ul = $("#loose");
+  ul.replaceChildren(...les.slice(0, 8).map((le) => el("li", {},
+    el("span", { class: "title", text: le.subject || le.branch || le.repo }),
+    el("span", { class: "age", text: ago(le.at) }))));
+  if (!les.length) ul.append(el("li", { class: "quiet", text: "No loose ends." }));
+}
+
+function drawSpaces(items) {
+  const names = new Set();
+  for (const it of items) for (const s of it.spaces || []) names.add(s);
+  const select = $("#space");
+  const keep = state.space;
+  select.replaceChildren(el("option", { value: "", text: "All" }), ...[...names].sort().map((s) => el("option", { value: s, text: s })));
+  select.value = keep;
+}
+
+let loading = null;
+async function load() {
+  if (loading) return loading;
+  const q = `?space=${encodeURIComponent(state.space)}`;
+  loading = Promise.all([
+    api("GET", `/v1/board${q}`).then(drawBoard),
+    api("GET", `/v1/nudge${q}`).then(drawNudge),
+    api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
+    api("GET", "/v1/items").then((items) => drawSpaces(items || [])),
+  ]).catch((err) => toast(err.message)).finally(() => { loading = null; });
+  return loading;
+}
+
+// Redraw at most a few times a second, however busy the feed is.
+let pending = false;
+function soon() {
+  if (pending) return;
+  pending = true;
+  setTimeout(() => { pending = false; load(); }, 250);
+}
+
+function follow() {
+  const es = new EventSource("/v1/events");
+  es.onopen = () => $("#live").classList.add("on");
+  es.onerror = () => $("#live").classList.remove("on");
+  es.onmessage = soon;
+  for (const kind of ["item.changed", "item.removed", "item.touched", "item.auto_recorded", "nudge.changed", "loose_end.added", "timebox.changed"]) {
+    es.addEventListener(kind, soon);
+  }
+  es.addEventListener("item.swept", (m) => {
+    soon();
+    const ev = JSON.parse(m.data);
+    toast("A quiet task went cold.", { label: "Undo", run: () => act("Back in Doing", () => api("POST", `/v1/items/${ev.id}/undo`)) });
+  });
+}
+
+function showCol(col) {
+  state.col = col;
+  document.body.dataset.col = col;
+  for (const b of document.querySelectorAll(".tabs button")) {
+    if (b.dataset.col === col) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  }
+}
+
+$("#add").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("#add-title");
+  const title = input.value.trim();
+  if (!title) return;
+  const spaces = state.space ? [state.space] : undefined;
+  act(`Added ${title}`, () => api("POST", "/v1/items", { title, spaces })).then(() => { input.value = ""; });
+});
+$("#space").addEventListener("change", (e) => {
+  state.space = e.target.value;
+  localStorage.setItem("herd.space", state.space);
+  load();
+});
+for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => showCol(b.dataset.col));
+
+// Swipe between columns on a phone.
+let startX = null;
+$("#board").addEventListener("touchstart", (e) => { startX = e.touches[0].clientX; }, { passive: true });
+$("#board").addEventListener("touchend", (e) => {
+  if (startX === null) return;
+  const dx = e.changedTouches[0].clientX - startX;
+  startX = null;
+  if (Math.abs(dx) < 60) return;
+  const order = ["todo", "doing", "done"];
+  const i = order.indexOf(state.col) + (dx < 0 ? 1 : -1);
+  if (i >= 0 && i < order.length) showCol(order[i]);
+});
+
+showCol(state.col);
+load();
+follow();
