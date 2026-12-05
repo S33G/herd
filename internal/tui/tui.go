@@ -14,6 +14,7 @@ import (
 
 	"herd/internal/api"
 	"herd/internal/clock"
+	"herd/internal/recap"
 )
 
 // Options configure the TUI.
@@ -57,6 +58,7 @@ type Model struct {
 	boxes   []api.Timebox
 	ticking bool // a one-second tick is on its way, for the countdown
 	resume  *api.Resume
+	recap   *api.Recap
 	results []api.Item
 	query   string
 
@@ -98,6 +100,11 @@ type loadedMsg struct {
 }
 
 type tickMsg struct{}
+
+type recapMsg struct {
+	rep api.Recap
+	err error
+}
 
 type resumeMsg struct {
 	res api.Resume
@@ -177,6 +184,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.ticking = false
 		return m, m.tick()
+	case recapMsg:
+		if msg.err != nil {
+			m.status = msg.err.Error()
+			return m, nil
+		}
+		m.recap = &msg.rep
+		return m, nil
 	case resumeMsg:
 		if msg.err != nil {
 			m.status = msg.err.Error()
@@ -279,11 +293,14 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.answering = !ok
 		return cmd
 	}
-	if m.help || m.resume != nil {
+	if m.recap != nil && s == "g" {
+		return m.loadRecap(nextGrouping[m.recap.By])
+	}
+	if m.help || m.resume != nil || m.recap != nil {
 		if s == "q" || s == "ctrl+c" {
 			return tea.Quit
 		}
-		m.help, m.resume = false, nil
+		m.help, m.resume, m.recap = false, nil, nil
 		return nil
 	}
 	m.status = ""
@@ -292,6 +309,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	case "?":
 		m.help = true
+	case "R":
+		return m.loadRecap(recap.ByProject)
 	case "n":
 		m.answering = m.nudge != nil
 	case "1":
@@ -514,6 +533,17 @@ func (m *Model) View() tea.View {
 }
 
 // notesKey handles the inbox actions: promote, file and clear.
+// nextGrouping is the order g steps through the recap's groupings.
+var nextGrouping = map[recap.By]recap.By{recap.ByProject: recap.ByDay, recap.ByDay: recap.ByTool, recap.ByTool: recap.ByProject}
+
+func (m *Model) loadRecap(by recap.By) tea.Cmd {
+	space := m.space
+	return func() tea.Msg {
+		rep, err := m.b.Recap(m.ctx, api.RecapOptions{Space: space, By: string(by)})
+		return recapMsg{rep, err}
+	}
+}
+
 // auto returns the auto-recorded items not yet kept or dismissed, newest
 // first.
 func (m *Model) auto() []api.Item {

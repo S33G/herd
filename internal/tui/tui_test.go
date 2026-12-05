@@ -16,6 +16,7 @@ import (
 
 	"herd/internal/api"
 	"herd/internal/clock"
+	"herd/internal/recap"
 	"herd/internal/tui"
 )
 
@@ -94,6 +95,14 @@ func (f *fake) Promote(_ context.Context, ref string) (api.Item, error) {
 func (f *fake) File(_ context.Context, ref, parent string) (api.Item, error) {
 	f.call("file", ref+" "+parent)
 	return api.Item{}, nil
+}
+
+func (f *fake) Recap(_ context.Context, o api.RecapOptions) (api.Recap, error) {
+	f.call("recap", o.By)
+	return api.Recap{
+		From: time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), By: recap.By(o.By), Wins: []string{"Turntable wiki page"},
+		Rows: []recap.Row{{Name: "turntable", Moved: 1, Done: 1}}, Total: recap.Row{Name: "Total", Moved: 1, Done: 1},
+	}, nil
 }
 
 func (f *fake) Keep(_ context.Context, ref string) (api.Item, error) {
@@ -715,5 +724,28 @@ func TestNoticedScreenKeepsAndDismisses(t *testing.T) {
 	run(t, m, key("e"), key("C"), key("enter"))
 	if f.calls["edit"] != "P1Q2 C" {
 		t.Fatalf("calls = %v", f.calls)
+	}
+}
+
+func TestRecapPanel(t *testing.T) {
+	f := seeded()
+	m := start(t, f, tui.Options{})
+	m = run(t, m, key("R"))
+	s := screen(m)
+	if f.calls["recap"] != "project" || !strings.Contains(s, "# Week of 7 Dec 2026") || !strings.Contains(s, "Turntable wiki page") {
+		t.Fatalf("recap panel (%v):\n%s", f.calls, s)
+	}
+	m = run(t, m, key("g"))
+	if f.calls["recap"] != "day" || !strings.Contains(screen(m), "# Week of") {
+		t.Fatalf("g didn't regroup: %v", f.calls)
+	}
+	m = run(t, m, key("g"))
+	m = run(t, m, key("g"))
+	if f.calls["recap"] != "project" {
+		t.Fatalf("g didn't cycle back: %v", f.calls)
+	}
+	m = run(t, m, key("esc"))
+	if strings.Contains(screen(m), "# Week of") {
+		t.Fatal("recap panel didn't close")
 	}
 }

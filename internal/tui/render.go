@@ -13,6 +13,7 @@ import (
 	"herd/internal/api"
 	"herd/internal/leftover"
 	"herd/internal/lifecycle"
+	"herd/internal/recap"
 )
 
 var (
@@ -79,6 +80,8 @@ func (m *Model) render() string {
 		content = helpLines()
 	case m.resume != nil:
 		content = resumeLines(*m.resume)
+	case m.recap != nil:
+		content = strings.Split(strings.TrimRight(recap.Markdown(*m.recap), "\n"), "\n")
 	case m.screen == plansScreen:
 		content = m.plansLines(body)
 	case m.screen == notesScreen:
@@ -154,6 +157,8 @@ func (m *Model) keys() string {
 		return "enter to confirm · esc to cancel"
 	case m.answering:
 		return m.answerHints()
+	case m.recap != nil:
+		return "g group by project, day or tool · herd recap > week.md to export · any key to close"
 	case m.help, m.resume != nil:
 		return "any key to close"
 	case m.screen == looseScreen:
@@ -176,6 +181,7 @@ func helpLines() []string {
 		{"> or shift+→", "move right: start it, or mark it done"},
 		{"< or shift+←", "move left: step away from it, or reopen it"},
 		{"r", "pick up where you left off"},
+		{"R", "the Friday recap of this week"},
 		{"b / B", "time box the task; pause or resume the box"},
 		{"n", "answer the nudge: keep, park, drop, snooze or later"},
 		{"!", "needs you"},
