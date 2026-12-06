@@ -34,6 +34,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); }
 h1, h2 { margin: 0; }
 h1 { font-size: 1.1rem; letter-spacing: 0.04em; }
@@ -59,8 +60,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .today h2 { margin: 0; }
 .today ul { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; }
 
-.layout { display: grid; grid-template-columns: 1fr 18rem; gap: 1.25rem; padding: 0 1.25rem 1.25rem; }
-.board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; align-items: start; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: 1.25rem; padding: 0 1.25rem 1.25rem; }
+.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 .col { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem; min-height: 8rem; }
 .count { font-weight: 400; }
 
@@ -101,6 +102,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   animation: arrive var(--speed) ease-out;
 }
 .toast button { border-color: var(--faint); color: var(--bg); }
+
+/* A narrow desktop: the side panel goes under the board. */
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); align-items: start; }
+}
 
 /* A phone: one column at a time, chosen by the tabs or a swipe. */
 @media (max-width: 760px) {
