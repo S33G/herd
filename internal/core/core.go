@@ -59,6 +59,15 @@ type Options struct {
 	FileSave bool
 	// Nudges shape when nudges are asked.
 	Nudges nudge.Rules
+	// Handoff switches on Send to tool.
+	Handoff bool
+	// HandoffDir is the file target's folder when none is given.
+	HandoffDir string
+	// HandoffTargets are the plugin targets, by name.
+	HandoffTargets map[string]contract.HandoffTarget
+	// WatchedRepos lists the repos Herd watches, which the file target
+	// won't write into outside their .herd folders.
+	WatchedRepos func() []string
 	// AutoRecord switches on auto-recorded tasks for work nobody wrote down.
 	AutoRecord bool
 	// Location is the time zone for quiet hours and the digest. Nil
@@ -88,6 +97,10 @@ type Core struct {
 	fileSave      bool
 	sessionResume bool
 	autoRecord    bool
+	handoff       bool
+	handoffDir    string
+	handoffs      map[string]contract.HandoffTarget
+	watched       func() []string
 	openRepo      func(context.Context, string) (RepoReader, error)
 
 	mu   sync.Mutex // serialises writes and entropy use
@@ -127,7 +140,8 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
 		timebox: o.Timebox, fileSave: o.FileSave, sessionResume: o.SessionResume, openRepo: o.OpenRepo,
 		autoRecord: o.AutoRecord,
-		states:     map[ulid.ULID]lifecycle.State{},
+		handoff:    o.Handoff, handoffDir: o.HandoffDir, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
+		states: map[ulid.ULID]lifecycle.State{},
 	}
 	changes, err := c.store.Watch(ctx)
 	if err != nil {
