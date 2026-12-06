@@ -31,7 +31,7 @@ type Config struct {
 	LLM     LLM                 `yaml:"llm"`
 	Git     Git                 `yaml:"git"`
 	Saves   FileSave            `yaml:"file_save"`
-	Web     Listen              `yaml:"web"`
+	Web     Web                 `yaml:"web"`
 	Metrics Listen              `yaml:"metrics"`
 	Mesh    Mesh                `yaml:"mesh"`
 	Plugins Plugins             `yaml:"plugins"`
@@ -136,6 +136,13 @@ type Listen struct {
 	Addr    string `yaml:"addr"`
 }
 
+// Web configures the optional web UI.
+type Web struct {
+	Enabled bool     `yaml:"enabled"`
+	Addr    string   `yaml:"addr"`  // localhost unless you choose otherwise
+	Hosts   []string `yaml:"hosts"` // other names it is reached by, such as a tailnet name
+}
+
 // Mesh configures sync between your own machines.
 type Mesh struct {
 	Enabled   bool            `yaml:"enabled"`
@@ -188,7 +195,7 @@ func Default() Config {
 		Scan:    Scan{Ignore: []string{"node_modules", "vendor", "build", "dist", "target", ".venv"}, Depth: 4, Interval: item.Duration(10 * time.Minute)},
 		Board:   Board{DoingTimeout: item.Duration(72 * time.Hour), ColdNudgeAfter: item.Duration(14 * 24 * time.Hour)},
 		Notes:   Notes{Show: true, Nest: true, FreeFloating: true, FromTools: true},
-		Web:     Listen{Addr: "127.0.0.1:7070"},
+		Web:     Web{Addr: "127.0.0.1:7070"},
 		Metrics: Listen{Addr: "127.0.0.1:9477"},
 		Mesh:    Mesh{Transport: "mtls", Interval: item.Duration(30 * time.Second)},
 	}

@@ -30,6 +30,7 @@ import (
 	"herd/internal/state"
 	"herd/internal/store/fsstore"
 	"herd/internal/store/multi"
+	"herd/internal/web"
 )
 
 // Options configures a daemon run.
@@ -140,16 +141,23 @@ func Run(ctx context.Context, o Options) error {
 	}
 	go reloadLoop(ctx, o.Clock, cfg, store, c, logf)
 
+	apiHandler := api.NewServer(c, o.Clock, o.Version)
 	srv := &http.Server{
-		Handler:           api.NewServer(c, o.Clock, o.Version),
+		Handler:           apiHandler,
 		ReadHeaderTimeout: 5 * time.Second,
 		// Requests end with the daemon, so open event streams don't hold
 		// up a stop.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
 	go func() { errc <- srv.Serve(l) }()
 	logf("herd %s listening on %s", o.Version, SocketPath(o.Home))
+	var webSrv *http.Server
+	if cfg.Web.Enabled {
+		if webSrv, err = serveWeb(ctx, cfg.Web, apiHandler, errc, logf); err != nil {
+			return err
+		}
+	}
 
 	select {
 	case <-ctx.Done():
@@ -159,10 +167,38 @@ func Run(ctx context.Context, o Options) error {
 	logf("stopping")
 	shutdown, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
+	if webSrv != nil {
+		_ = webSrv.Shutdown(shutdown)
+	}
 	if err := srv.Shutdown(shutdown); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	return nil
+}
+
+// serveWeb starts the web UI on its own TCP address, in front of the same
+// API handler the socket serves.
+func serveWeb(ctx context.Context, cfg config.Web, h http.Handler, errc chan<- error, logf func(string, ...any)) (*http.Server, error) {
+	l, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("web UI: %w", err)
+	}
+	addr := l.Addr().String()
+	if host, _, _ := net.SplitHostPort(addr); !net.ParseIP(host).IsLoopback() {
+		logf("web UI listens on %s, beyond this machine; add the names you reach it by to web.hosts", addr)
+	}
+	srv := &http.Server{
+		Handler:           web.Handler(h, web.Options{Addr: addr, Hosts: cfg.Hosts}),
+		ReadHeaderTimeout: 5 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	go func() {
+		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+	logf("web UI on http://%s", addr)
+	return srv, nil
 }
 
 // SweepEvery is how often the daemon looks for quiet Doing tasks.

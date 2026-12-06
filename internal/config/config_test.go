@@ -156,3 +156,19 @@ func TestNudgeTimesAreChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWebHostsAreRead(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), `
+web:
+  enabled: true
+  hosts: [herd.example.ts.net]
+`)
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Web.Enabled || cfg.Web.Addr != "127.0.0.1:7070" || len(cfg.Web.Hosts) != 1 {
+		t.Fatalf("web = %+v", cfg.Web)
+	}
+}

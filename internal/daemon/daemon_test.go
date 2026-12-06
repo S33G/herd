@@ -3,6 +3,8 @@ package daemon_test
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -221,5 +223,43 @@ func TestDaemonSendsTheDigestAtItsTime(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no digest")
 		}
+	}
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip("can't listen on loopback:", err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
+
+func TestWebUIIsServedWhenSwitchedOn(t *testing.T) {
+	home := shortHome(t)
+	addr := freeAddr(t)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("web:\n  enabled: true\n  addr: "+addr+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		_ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clock.NewFake(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)), Version: "t"})
+	}()
+	waitUp(t, api.Dial(daemon.SocketPath(home)))
+
+	web := api.NewClient("http://"+addr, http.DefaultClient)
+	if _, err := web.Board(t.Context(), "", false); err != nil {
+		t.Fatalf("board over the web UI: %v", err)
+	}
+	res, err := http.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("page: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 }
