@@ -80,6 +80,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |
 | `internal/core/` | Add, find, move, edit and search items; sweeps; records work and loose ends; change events |
 | `internal/tui/` | The Bubble Tea terminal UI, a client of the API; golden files in `testdata/` |
+| `internal/web/` | The optional web UI: one embedded page over the API, with a host and same-origin guard |
 | `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
 | `internal/daemon/` | Wires store, index, core and API into the running daemon |
 | `internal/plugin/` | Plugin discovery, checksum pins, and JSON-RPC over stdio (`Serve`, `Load`) |

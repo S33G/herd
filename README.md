@@ -166,6 +166,10 @@ modules:
   worktrees_and_stashes: true
   local_llm: false
 
+web:
+  enabled: false         # the web UI, on http://127.0.0.1:7070
+  hosts: []              # other names you reach it by, e.g. a tailnet name
+
 mesh:
   enabled: false
 ```
