@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,9 @@ func (f File) Import(_ context.Context, plan item.Item, file []byte, dir string)
 	}
 	path := filepath.Join(dir, plan.FileName())
 	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a folder the person chose
+	if errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("%s is already there; Herd won't replace it: %w", path, fs.ErrExist)
+	}
 	if err != nil {
 		return "", err
 	}
