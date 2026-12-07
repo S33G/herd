@@ -27,6 +27,7 @@ import (
 	"herd/internal/item"
 	"herd/internal/leftover"
 	"herd/internal/nudge"
+	"herd/internal/plugin"
 	"herd/internal/state"
 	"herd/internal/store/fsstore"
 	"herd/internal/store/multi"
@@ -100,15 +101,30 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer sdb.Close() //nolint:errcheck // closing on the way out
-	c, err := core.New(ctx, core.Options{
+	var c *core.Core
+	watched := func() []string {
+		if c == nil {
+			return startRepos(cfg)
+		}
+		return watchedRepos(ctx, cfg, c)
+	}
+	var targets map[string]contract.HandoffTarget
+	if cfg.Modules.Handoff {
+		targets = loadHandoffs(ctx, cfg.Plugins, logf)
+	}
+	c, err = core.New(ctx, core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
-		SpacesFor:     func(p string) []string { return spacesFor(cfg, p) },
-		FindRepos:     findRepos(cfg),
-		QuickCapture:  cfg.Modules.QuickCapture,
-		Timebox:       cfg.Modules.Timebox,
-		SessionResume: cfg.Modules.SessionResume,
-		AutoRecord:    cfg.Modules.AutoRecord,
+		SpacesFor:      func(p string) []string { return spacesFor(cfg, p) },
+		FindRepos:      findRepos(cfg),
+		QuickCapture:   cfg.Modules.QuickCapture,
+		Timebox:        cfg.Modules.Timebox,
+		SessionResume:  cfg.Modules.SessionResume,
+		AutoRecord:     cfg.Modules.AutoRecord,
+		Handoff:        cfg.Modules.Handoff,
+		HandoffDir:     cfg.Handoff.Dir,
+		HandoffTargets: targets,
+		WatchedRepos:   watched,
 		OpenRepo: func(ctx context.Context, path string) (core.RepoReader, error) {
 			return git.Open(ctx, path, "")
 		},
@@ -174,6 +190,35 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	return nil
+}
+
+// loadHandoffs starts every enabled, checksum-pinned plugin that is a
+// hand-off target. They stop with ctx. Plugins of other kinds are skipped.
+func loadHandoffs(ctx context.Context, cfg config.Plugins, logf func(string, ...any)) map[string]contract.HandoffTarget {
+	found, err := plugin.Discover(cfg.Dir)
+	if err != nil {
+		logf("plugins: %v", err)
+		return nil
+	}
+	out := map[string]contract.HandoffTarget{}
+	for _, cand := range found {
+		if st, _ := plugin.Check(cand, cfg.Enabled); st != plugin.Enabled {
+			continue
+		}
+		p, err := plugin.Load(ctx, cand.Path, contract.KindHandoff, os.Stderr)
+		if err != nil {
+			continue // not a hand-off target, or it didn't start
+		}
+		h, err := p.Handoff()
+		if err != nil {
+			_ = p.Close()
+			continue
+		}
+		go func() { <-ctx.Done(); _ = p.Close() }()
+		out[cand.Name] = h
+		logf("hand-off target %s loaded", cand.Name)
+	}
+	return out
 }
 
 // serveWeb starts the web UI on its own TCP address, in front of the same
