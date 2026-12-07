@@ -218,6 +218,24 @@ type Change struct {
 	Path string `json:"path"`
 }
 
+// Export is a plan in the shared item format, ready to hand to a tool.
+type Export struct {
+	Name     string `json:"name"`     // the file name it would have
+	Markdown string `json:"markdown"` // the whole file
+}
+
+// SendRequest hands a plan to a target. Dir is for the file target; empty
+// means handoff.dir.
+type SendRequest struct {
+	Target string `json:"target"`
+	Dir    string `json:"dir,omitempty"`
+}
+
+// SendReply says where a plan went.
+type SendReply struct {
+	Result string `json:"result"`
+}
+
 // AutoCard is the one "Herd noticed" card: every auto-recorded task not
 // yet kept or dismissed, newest first.
 type AutoCard struct {

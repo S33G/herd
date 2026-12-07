@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"herd/internal/handoff"
+
 	"herd/internal/board"
 	"herd/internal/clock"
 	"herd/internal/contract"
@@ -66,6 +68,9 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/auto", s.auto)
 	s.mux.HandleFunc("POST /v1/items/{ref}/keep", s.keep)
 	s.mux.HandleFunc("POST /v1/items/{ref}/dismiss", s.dismissAuto)
+	s.mux.HandleFunc("GET /v1/items/{ref}/export", s.export)
+	s.mux.HandleFunc("POST /v1/items/{ref}/send", s.send)
+	s.mux.HandleFunc("GET /v1/handoff-targets", s.handoffTargets)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -319,9 +324,11 @@ func fail(w http.ResponseWriter, err error) {
 	var amb *core.AmbiguousError
 	var off *core.ModuleOffError
 	switch {
-	case errors.As(err, &off):
+	case errors.As(err, &off), errors.Is(err, handoff.ErrInsideRepo):
 		code = http.StatusForbidden
-	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd), errors.Is(err, core.ErrNoTimebox):
+	case errors.Is(err, core.ErrRunsWhereYouAre):
+		code = http.StatusBadRequest
+	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd), errors.Is(err, core.ErrNoTimebox), errors.Is(err, core.ErrNoTarget):
 		code = http.StatusNotFound
 	case errors.Is(err, core.ErrNotAuto):
 		code = http.StatusConflict
@@ -619,4 +626,34 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 		out.LastNote = &n
 	}
 	reply(w, http.StatusOK, out)
+}
+
+func (s *Server) export(w http.ResponseWriter, r *http.Request) {
+	it, data, err := s.core.Export(r.Context(), r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, Export{Name: it.FileName(), Markdown: string(data)})
+}
+
+func (s *Server) send(w http.ResponseWriter, r *http.Request) {
+	var req SendRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	where, err := s.core.Send(r.Context(), r.PathValue("ref"), req.Target, req.Dir)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, SendReply{Result: where})
+}
+
+func (s *Server) handoffTargets(w http.ResponseWriter, _ *http.Request) {
+	names := s.core.HandoffTargets()
+	if names == nil {
+		names = []string{}
+	}
+	reply(w, http.StatusOK, names)
 }

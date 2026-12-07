@@ -344,3 +344,21 @@ func (c *Client) Resume(ctx context.Context, ref string) (Resume, error) {
 	var out Resume
 	return out, c.do(ctx, http.MethodGet, "/v1/items/"+url.PathEscape(ref)+"/resume", nil, &out)
 }
+
+// Export returns a plan in the shared item format.
+func (c *Client) Export(ctx context.Context, ref string) (Export, error) {
+	var out Export
+	return out, c.do(ctx, http.MethodGet, "/v1/items/"+url.PathEscape(ref)+"/export", nil, &out)
+}
+
+// Send hands a plan to a target the daemon runs: file or a plugin.
+func (c *Client) Send(ctx context.Context, ref string, r SendRequest) (SendReply, error) {
+	var out SendReply
+	return out, c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/send", r, &out)
+}
+
+// HandoffTargets names every target a plan can be sent to.
+func (c *Client) HandoffTargets(ctx context.Context) ([]string, error) {
+	var out []string
+	return out, c.do(ctx, http.MethodGet, "/v1/handoff-targets", nil, &out)
+}
