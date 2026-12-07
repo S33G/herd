@@ -44,6 +44,7 @@ func init() {
 		{"status", "", "check the daemon is running", cmdStatus},
 		{"add", "[--note] [--space s] [--tag t] [--parent ref] <title>", "capture a task or note", cmdAdd},
 		{"auto", "[keep|dismiss <ref>]", "see the tasks Herd recorded for you, and keep or dismiss them", cmdAuto},
+		{"mcp", "[--tool name]", "the MCP server a tool starts to report its plans to Herd", cmdMCP},
 		{"nudge", "[--space s] [keep|park|later <ref> | drop <ref> <why> | snooze <ref> <1d|1w|date>]", "show or answer the one gentle question Herd has", cmdNudge},
 		{"recap", "[--by project|day|tool] [--space s] [--back weeks]", "the Friday recap of a week, as Markdown to paste", cmdRecap},
 		{"resume", "<ref>", "pick up where you left off on a task", cmdResume},
