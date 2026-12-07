@@ -71,6 +71,7 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/items/{ref}/export", s.export)
 	s.mux.HandleFunc("POST /v1/items/{ref}/send", s.send)
 	s.mux.HandleFunc("GET /v1/handoff-targets", s.handoffTargets)
+	s.mux.HandleFunc("POST /v1/report", s.report)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -656,4 +657,26 @@ func (s *Server) handoffTargets(w http.ResponseWriter, _ *http.Request) {
 		names = []string{}
 	}
 	reply(w, http.StatusOK, names)
+}
+
+func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	var req ReportRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	kinds := map[string]contract.EventKind{"plan": contract.EventPlan, "note": contract.EventItem}
+	kind, ok := kinds[req.Kind]
+	if !ok {
+		badRequest(w, fmt.Errorf("kind is plan or note, not %q", req.Kind))
+		return
+	}
+	got, err := s.core.Report(r.Context(), contract.Event{
+		Kind: kind, Tool: req.Tool, Session: req.Key, Title: req.Title, Text: req.Text,
+		ItemID: req.Parent, Repo: req.Repo, Branch: req.Branch, Source: "api",
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, ReportReply{Item: FromItem(got.Item), Created: got.Created, Kept: got.Kept})
 }

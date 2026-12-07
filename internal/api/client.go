@@ -362,3 +362,9 @@ func (c *Client) HandoffTargets(ctx context.Context) ([]string, error) {
 	var out []string
 	return out, c.do(ctx, http.MethodGet, "/v1/handoff-targets", nil, &out)
 }
+
+// Report sends a plan or a note from a tool.
+func (c *Client) Report(ctx context.Context, r ReportRequest) (ReportReply, error) {
+	var out ReportReply
+	return out, c.do(ctx, http.MethodPost, "/v1/report", r, &out)
+}

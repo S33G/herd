@@ -236,6 +236,26 @@ type SendReply struct {
 	Result string `json:"result"`
 }
 
+// ReportRequest is a plan or a note from a tool, such as one reached
+// through the MCP server.
+type ReportRequest struct {
+	Kind   string `json:"kind"` // plan or note
+	Tool   string `json:"tool"`
+	Key    string `json:"key,omitempty"` // the tool's own name for it, so later reports update it
+	Title  string `json:"title,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Parent string `json:"parent,omitempty"` // a note's task
+	Repo   string `json:"repo,omitempty"`
+	Branch string `json:"branch,omitempty"`
+}
+
+// ReportReply says what came of a report.
+type ReportReply struct {
+	Item    Item `json:"item"`
+	Created bool `json:"created"`
+	Kept    bool `json:"kept"` // a person's edit was kept; the update is a note under it
+}
+
 // AutoCard is the one "Herd noticed" card: every auto-recorded task not
 // yet kept or dismissed, newest first.
 type AutoCard struct {
