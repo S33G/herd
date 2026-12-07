@@ -121,6 +121,7 @@ func Run(ctx context.Context, o Options) error {
 		Timebox:        cfg.Modules.Timebox,
 		SessionResume:  cfg.Modules.SessionResume,
 		AutoRecord:     cfg.Modules.AutoRecord,
+		MCP:            cfg.Modules.MCP,
 		Handoff:        cfg.Modules.Handoff,
 		HandoffDir:     cfg.Handoff.Dir,
 		HandoffTargets: targets,
