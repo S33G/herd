@@ -21,6 +21,9 @@ import (
 type Options struct {
 	Clock clock.Clock
 	Space string // start in this space; empty means All
+	// Exec runs a program on this machine for the clipboard and editor
+	// targets, with stdin as its input; nil runs it for real.
+	Exec func(argv []string, stdin string, done func(error) tea.Msg) tea.Cmd
 }
 
 type screenKind int
@@ -39,9 +42,10 @@ const tabs = 5
 
 // Model is the Bubble Tea model.
 type Model struct {
-	b   Backend
-	clk clock.Clock
-	ctx context.Context
+	b    Backend
+	clk  clock.Clock
+	ctx  context.Context
+	exec func(argv []string, stdin string, done func(error) tea.Msg) tea.Cmd
 
 	width, height int
 	screen        screenKind
@@ -76,7 +80,10 @@ func New(b Backend, o Options) *Model {
 	if o.Clock == nil {
 		o.Clock = clock.Real{}
 	}
-	return &Model{b: b, clk: o.Clock, ctx: context.Background(), space: o.Space, width: 80, height: 24}
+	if o.Exec == nil {
+		o.Exec = execLocal
+	}
+	return &Model{b: b, clk: o.Clock, ctx: context.Background(), exec: o.Exec, space: o.Space, width: 80, height: 24}
 }
 
 // Run starts the TUI on the terminal and returns when the person quits.
@@ -197,6 +204,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.resume = &msg.res
+	case exportedMsg:
+		if msg.err != nil {
+			m.status = msg.err.Error()
+			return m, nil
+		}
+		return m, m.exec(msg.argv, msg.stdin, func(err error) tea.Msg { return doneMsg{status: msg.ok, err: err} })
 	case subscribedMsg:
 		m.events = msg.ch
 		return m, wait(msg.ch)
@@ -311,6 +324,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.help = true
 	case "R":
 		return m.loadRecap(recap.ByProject)
+	case "S":
+		m.sendKey()
 	case "n":
 		m.answering = m.nudge != nil
 	case "1":

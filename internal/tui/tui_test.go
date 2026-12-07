@@ -45,6 +45,16 @@ func (f *fake) Resume(_ context.Context, ref string) (api.Resume, error) {
 	}, nil
 }
 
+func (f *fake) Export(_ context.Context, ref string) (api.Export, error) {
+	f.call("export", ref)
+	return api.Export{Name: "plan--" + ref + ".md", Markdown: "---\ntitle: plan " + ref + "\n---\n"}, nil
+}
+
+func (f *fake) Send(_ context.Context, ref string, r api.SendRequest) (api.SendReply, error) {
+	f.call("send", ref+" "+r.Target+" "+r.Dir)
+	return api.SendReply{Result: "sent to " + r.Target}, nil
+}
+
 func (f *fake) Timeboxes(context.Context) ([]api.Timebox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -747,5 +757,52 @@ func TestRecapPanel(t *testing.T) {
 	m = run(t, m, key("esc"))
 	if strings.Contains(screen(m), "# Week of") {
 		t.Fatal("recap panel didn't close")
+	}
+}
+
+// ran records programs the TUI runs for the clipboard and editor.
+type ran struct {
+	argv  []string
+	stdin string
+}
+
+func TestSendToToolFromThePlansScreen(t *testing.T) {
+	f := seeded()
+	var got []ran
+	m := start(t, f, tui.Options{Exec: func(argv []string, stdin string, done func(error) tea.Msg) tea.Cmd {
+		got = append(got, ran{argv, stdin})
+		return func() tea.Msg { return done(nil) }
+	}})
+	m = run(t, m, key("2"), key("S"))
+	if s := screen(m); !strings.Contains(s, "Send Cache layer plan to") {
+		t.Fatalf("no send prompt:\n%s", s)
+	}
+	m = run(t, m, typed("codex")...)
+	m = run(t, m, key("enter"))
+	if f.calls["send"] != "P1Q2 codex " || !strings.Contains(screen(m), "sent to codex") {
+		t.Fatalf("plugin: %v\n%s", f.calls, screen(m))
+	}
+	m = run(t, m, key("S"))
+	m = run(t, m, typed("file ~/handoff")...)
+	run(t, m, key("enter"))
+	if f.calls["send"] != "P1Q2 file ~/handoff" {
+		t.Fatalf("file: %v", f.calls)
+	}
+
+	m = run(t, m, key("S"))
+	m = run(t, m, typed("clipboard")...)
+	m = run(t, m, key("enter"))
+	if len(got) != 1 || got[0].stdin != "---\ntitle: plan P1Q2\n---\n" || !strings.Contains(screen(m), "Copied") {
+		t.Fatalf("clipboard: %+v\n%s", got, screen(m))
+	}
+	t.Setenv("VISUAL", "myedit")
+	m = run(t, m, key("S"))
+	m = run(t, m, typed("editor")...)
+	run(t, m, key("enter"))
+	if len(got) != 2 || got[1].argv[0] != "myedit" || !strings.HasSuffix(got[1].argv[1], "plan--P1Q2.md") || got[1].stdin != "" {
+		t.Fatalf("editor: %+v", got)
+	}
+	if b, err := os.ReadFile(got[1].argv[1]); err != nil || !strings.Contains(string(b), "title: plan P1Q2") {
+		t.Fatalf("editor file: %q %v", b, err)
 	}
 }

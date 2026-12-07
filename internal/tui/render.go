@@ -169,6 +169,8 @@ func (m *Model) keys() string {
 		return "j/k choose · p make a task · f file under · x clear · c capture · ? help · q quit"
 	case m.screen == boardScreen:
 		return "h/l/j/k choose · > < move · a add · c capture · / search · s space · ? help · q quit"
+	case m.screen == plansScreen:
+		return "j/k choose · S send to a tool · esc board · / search · ? help · q quit"
 	default:
 		return "j/k choose · esc board · / search · ? help · q quit"
 	}
@@ -182,6 +184,7 @@ func helpLines() []string {
 		{"< or shift+←", "move left: step away from it, or reopen it"},
 		{"r", "pick up where you left off"},
 		{"R", "the Friday recap of this week"},
+		{"S", "send the plan to another tool"},
 		{"b / B", "time box the task; pause or resume the box"},
 		{"n", "answer the nudge: keep, park, drop, snooze or later"},
 		{"!", "needs you"},
