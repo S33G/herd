@@ -74,4 +74,7 @@ func TestSendToToolIsAModule(t *testing.T) {
 	if _, err := r.core.Send(t.Context(), it.ShortID(), "file", t.TempDir()); !errors.As(err, &off) || off.Key != "handoff" {
 		t.Fatalf("got %v", err)
 	}
+	if _, _, err := r.core.Export(t.Context(), it.ShortID()); !errors.As(err, &off) {
+		t.Fatalf("export: %v", err)
+	}
 }

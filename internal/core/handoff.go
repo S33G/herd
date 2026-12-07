@@ -46,6 +46,9 @@ func (c *Core) HandoffTargets() []string {
 
 // Export returns an item in the shared item format, as it would be sent.
 func (c *Core) Export(ctx context.Context, ref string) (item.Item, []byte, error) {
+	if err := c.needHandoff(); err != nil {
+		return item.Item{}, nil, err
+	}
 	it, err := c.Get(ctx, ref)
 	if err != nil {
 		return item.Item{}, nil, err
@@ -57,9 +60,6 @@ func (c *Core) Export(ctx context.Context, ref string) (item.Item, []byte, error
 // Send hands a plan to a target and says where it went. The file target
 // writes into dir, or handoff.dir when dir is empty.
 func (c *Core) Send(ctx context.Context, ref, target, dir string) (string, error) {
-	if err := c.needHandoff(); err != nil {
-		return "", err
-	}
 	it, data, err := c.Export(ctx, ref)
 	if err != nil {
 		return "", err
