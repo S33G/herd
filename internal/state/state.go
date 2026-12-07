@@ -38,6 +38,8 @@ var migrations = []string{
 	 CREATE INDEX work_log_at ON work_log (at);
 	 CREATE TABLE state_log (at TEXT NOT NULL, item TEXT NOT NULL, from_state TEXT NOT NULL, to_state TEXT NOT NULL);
 	 CREATE INDEX state_log_at ON state_log (at);`,
+	`CREATE TABLE tool_reports (tool TEXT NOT NULL, key TEXT NOT NULL, item TEXT NOT NULL, sum TEXT NOT NULL,
+	   at TEXT NOT NULL, PRIMARY KEY (tool, key));`,
 }
 
 // DB is the open state database.
