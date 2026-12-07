@@ -111,7 +111,7 @@ herd add "Price tracker spike"
 herd tui
 ```
 
-Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off, and `herd recap` for the week as Markdown.
+Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off, `herd send <task> clipboard` to hand a plan to another tool, and `herd recap` for the week as Markdown.
 
 **On a home-lab box**, as a mesh node (the mesh and web UI come in later releases):
 
@@ -162,9 +162,13 @@ nudges:
 
 modules:
   auto_record: true
+  handoff: true          # Send to tool: clipboard, editor, file or a plugin
   file_save: false
   worktrees_and_stashes: true
   local_llm: false
+
+handoff:
+  dir: ~/handoff         # where `herd send <task> file` writes
 
 web:
   enabled: false         # the web UI, on http://127.0.0.1:7070
