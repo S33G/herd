@@ -47,6 +47,7 @@ func init() {
 		{"nudge", "[--space s] [keep|park|later <ref> | drop <ref> <why> | snooze <ref> <1d|1w|date>]", "show or answer the one gentle question Herd has", cmdNudge},
 		{"recap", "[--by project|day|tool] [--space s] [--back weeks]", "the Friday recap of a week, as Markdown to paste", cmdRecap},
 		{"resume", "<ref>", "pick up where you left off on a task", cmdResume},
+		{"send", "<ref> [clipboard|editor|file [dir]|<plugin>]", "hand a plan to another tool", cmdSend},
 		{"timebox", "[start <ref> [25m] | pause|resume|cancel <ref> | extend <ref> <10m>]", "put a time box on a task, or list them", cmdTimebox},
 		{"digest", "[--space s]", "today's digest: a win, what waits on you, what's going cold", cmdDigest},
 		{"capture", "[text]", "save a half-thought to the inbox (reads stdin if no text)", cmdCapture},
