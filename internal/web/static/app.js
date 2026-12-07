@@ -134,6 +134,45 @@ function drawLoose(les) {
   if (!les.length) ul.append(el("li", { class: "quiet", text: "No loose ends." }));
 }
 
+// Send a plan to a tool. The browser has its own clipboard; the editor
+// target needs a terminal, so it is left to the CLI and TUI.
+async function sendPlan(it, target) {
+  if (target === "clipboard") {
+    const ex = await api("GET", `/v1/items/${it.short_id}/export`);
+    await navigator.clipboard.writeText(ex.markdown);
+    toast(`Copied ${it.title} to the clipboard`);
+    return;
+  }
+  const r = await api("POST", `/v1/items/${it.short_id}/send`, { target });
+  toast(`Sent: ${r.result}`);
+}
+
+function drawPlans(items, targets) {
+  const plans = items
+    .filter((it) => it.type === "task" && it.plan && it.column !== "done" && (!state.space || (it.spaces || []).includes(state.space)))
+    .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+  const usable = targets.filter((t) => t !== "editor");
+  $("#plans-count").textContent = plans.length || "";
+  const ul = $("#plans");
+  ul.replaceChildren(...plans.slice(0, 8).map((it) => {
+    const li = el("li", {},
+      el("span", { class: "title", text: it.title }),
+      el("span", { class: "age", text: `by ${it.author || "you"}` }));
+    if (usable.length) {
+      const pick = el("select", { "aria-label": `Send ${it.title} to a tool` },
+        el("option", { value: "", text: "Send to…" }), ...usable.map((t) => el("option", { value: t, text: t })));
+      pick.addEventListener("change", () => {
+        const target = pick.value;
+        pick.value = "";
+        if (target) sendPlan(it, target).catch((err) => toast(err.message));
+      });
+      li.append(pick);
+    }
+    return li;
+  }));
+  if (!plans.length) ul.append(el("li", { class: "quiet", text: "No plans yet." }));
+}
+
 function drawSpaces(items) {
   const names = new Set();
   for (const it of items) for (const s of it.spaces || []) names.add(s);
@@ -151,7 +190,10 @@ async function load() {
     api("GET", `/v1/board${q}`).then(drawBoard),
     api("GET", `/v1/nudge${q}`).then(drawNudge),
     api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
-    api("GET", "/v1/items").then((items) => drawSpaces(items || [])),
+    Promise.all([api("GET", "/v1/items"), api("GET", "/v1/handoff-targets")]).then(([items, targets]) => {
+      drawSpaces(items || []);
+      drawPlans(items || [], targets || []);
+    }),
   ]).catch((err) => toast(err.message)).finally(() => { loading = null; });
   return loading;
 }

@@ -95,7 +95,7 @@ func TestCrossSiteChangesAreRefused(t *testing.T) {
 
 func TestThePageUsesOnlyEndpointsTheAPIHas(t *testing.T) {
 	js := do(t, web.Handler(fakeAPI, web.Options{Addr: "127.0.0.1:7070"}), http.MethodGet, "/app.js", "127.0.0.1:7070", nil).Body.String()
-	for _, path := range []string{"/v1/board", "/v1/events", "/v1/nudge", "/v1/loose-ends", "/v1/items", "/move", "/undo", "/answer"} {
+	for _, path := range []string{"/v1/board", "/v1/events", "/v1/nudge", "/v1/loose-ends", "/v1/items", "/move", "/undo", "/answer", "/v1/handoff-targets", "/export", "/send"} {
 		if !strings.Contains(js, path) {
 			t.Errorf("app.js never calls %s", path)
 		}

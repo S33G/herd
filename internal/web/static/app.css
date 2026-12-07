@@ -71,7 +71,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 .item + .item { border-top: 1px solid var(--line); }
 .item .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item .age, .loose .age { color: var(--faint); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.item .age, .loose .age, .plans .age { color: var(--faint); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .item .actions { display: flex; gap: 0.2rem; opacity: 0.35; transition: opacity var(--speed); }
 .item:hover .actions, .item:focus-within .actions { opacity: 1; }
 .badge { font-size: 0.7rem; color: var(--faint); border: 1px solid var(--line); border-radius: 999px; padding: 0 0.4rem; }
@@ -89,8 +89,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .nudge { border-color: var(--amber); }
 .nudge p { margin: 0 0 0.6rem; }
 .row { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.loose li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0; }
-.loose .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loose li, .plans li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0; }
+.loose .title, .plans .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plans li { align-items: center; }
+.plans select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.1rem 0.3rem; font-size: 0.8rem; }
 .add label { display: block; font-size: 0.85rem; color: var(--faint); margin-bottom: 0.4rem; }
 .add input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.5rem; }
 .quiet { color: var(--faint); }
