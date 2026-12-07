@@ -130,6 +130,25 @@ func (s *ScriptedSource) Start(ctx context.Context, emit func(contract.Event)) e
 	return nil
 }
 
+// Importer is a HandoffTarget that keeps every file it is sent.
+type Importer struct {
+	mu    sync.Mutex
+	Files [][]byte
+}
+
+// Describe implements contract.HandoffTarget.
+func (im *Importer) Describe() contract.Info {
+	return contract.Info{Name: "importer", Kind: contract.KindHandoff, Versions: []int{1}}
+}
+
+// Import implements contract.HandoffTarget.
+func (im *Importer) Import(_ context.Context, plan item.Item, file []byte) (string, error) {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	im.Files = append(im.Files, file)
+	return "imported " + plan.Title, nil
+}
+
 // Recorder is a Sink that records notices and answers with a fixed outcome.
 type Recorder struct {
 	mu      sync.Mutex

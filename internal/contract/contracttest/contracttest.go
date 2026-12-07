@@ -224,6 +224,22 @@ func Sink(t *testing.T, newSink func(t *testing.T) contract.Sink) {
 	})
 }
 
+// Handoff runs the HandoffTarget contract suite.
+func Handoff(t *testing.T, newTarget func(t *testing.T) contract.HandoffTarget) {
+	t.Run("describe", func(t *testing.T) { checkInfo(t, newTarget(t).Describe(), contract.KindHandoff) })
+
+	t.Run("import says where the plan went", func(t *testing.T) {
+		plan := newItem(t, item.Task, "Ops API plan")
+		file, err := item.Marshal(plan)
+		must(t, err)
+		where, err := newTarget(t).Import(t.Context(), plan, file)
+		must(t, err)
+		if where == "" {
+			t.Fatal("Import returned no result to show the person")
+		}
+	})
+}
+
 // Nudge runs the NudgeType contract suite. With items is a set the nudge
 // type should fire on.
 func Nudge(t *testing.T, newNudge func(t *testing.T) contract.NudgeType, items []item.Item) {

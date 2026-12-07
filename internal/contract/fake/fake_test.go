@@ -30,6 +30,18 @@ func TestRecorderPassesSinkContract(t *testing.T) {
 	contracttest.Sink(t, func(t *testing.T) contract.Sink { return fake.NewRecorder(contract.OutcomeActed) })
 }
 
+func TestImporterPassesHandoffContract(t *testing.T) {
+	contracttest.Handoff(t, func(t *testing.T) contract.HandoffTarget { return &fake.Importer{} })
+}
+
+func TestImporterKeepsWhatItWasSent(t *testing.T) {
+	var im fake.Importer
+	where, err := im.Import(t.Context(), item.Item{Title: "Plan"}, []byte("---"))
+	if err != nil || where != "imported Plan" || len(im.Files) != 1 || string(im.Files[0]) != "---" {
+		t.Fatalf("%q, %v, %q", where, err, im.Files)
+	}
+}
+
 func TestColdNudgePassesNudgeContract(t *testing.T) {
 	cold := item.Item{ID: ulid.Make(), Type: item.Task, Title: "quiet branch", State: lifecycle.GoingCold}
 	moving := item.Item{ID: ulid.Make(), Type: item.Task, Title: "busy", State: lifecycle.Moving}

@@ -113,6 +113,16 @@ func TestStoreOverRPCPassesTheStoreKit(t *testing.T) {
 	})
 }
 
+func TestHandoffOverRPCPassesTheHandoffKit(t *testing.T) {
+	contracttest.Handoff(t, func(t *testing.T) contract.HandoffTarget {
+		h, err := connect(t, &fake.Importer{}, contract.KindHandoff).Handoff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	})
+}
+
 func TestHandoffOverRPC(t *testing.T) {
 	h, err := connect(t, handoff{}, contract.KindHandoff).Handoff()
 	if err != nil {
