@@ -68,6 +68,8 @@ type Options struct {
 	// WatchedRepos lists the repos Herd watches, which the file target
 	// won't write into outside their .herd folders.
 	WatchedRepos func() []string
+	// MCP lets tools report plans and notes in.
+	MCP bool
 	// AutoRecord switches on auto-recorded tasks for work nobody wrote down.
 	AutoRecord bool
 	// Location is the time zone for quiet hours and the digest. Nil
@@ -98,6 +100,7 @@ type Core struct {
 	sessionResume bool
 	autoRecord    bool
 	handoff       bool
+	mcp           bool
 	handoffDir    string
 	handoffs      map[string]contract.HandoffTarget
 	watched       func() []string
@@ -140,6 +143,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
 		timebox: o.Timebox, fileSave: o.FileSave, sessionResume: o.SessionResume, openRepo: o.OpenRepo,
 		autoRecord: o.AutoRecord,
+		mcp:        o.MCP,
 		handoff:    o.Handoff, handoffDir: o.HandoffDir, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
 		states: map[ulid.ULID]lifecycle.State{},
 	}

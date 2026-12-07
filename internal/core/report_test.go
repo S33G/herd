@@ -1,0 +1,91 @@
+package core_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"herd/internal/contract"
+	"herd/internal/core"
+	"herd/internal/item"
+	"herd/internal/lifecycle"
+)
+
+func TestToolsReportPlansAndNotes(t *testing.T) {
+	r := newRigWith(t, func(o *core.Options) { o.MCP = true })
+	ctx := t.Context()
+	plan := contract.Event{Kind: contract.EventPlan, Tool: "Codex", Title: "Ops API", Text: "- [ ] routes", Repo: "/code/r", Branch: "feat/ops"}
+
+	got, err := r.core.Report(ctx, plan)
+	if err != nil || !got.Created {
+		t.Fatalf("report = %+v, %v", got, err)
+	}
+	it := got.Item
+	if it.Author != "tool:codex" || it.Type != item.Task || !it.IsPlan() || it.State != lifecycle.Planned ||
+		it.Links["repo"] != "/code/r" || it.Links["branch"] != "feat/ops" || !strings.Contains(it.Body, "- [ ] routes") {
+		t.Fatalf("plan item = %+v", it)
+	}
+
+	plan.Text = "- [x] routes\n- [ ] auth"
+	again, err := r.core.Report(ctx, plan)
+	if err != nil || again.Created || again.Item.ID != it.ID || !strings.Contains(again.Item.Body, "- [ ] auth") {
+		t.Fatalf("update by title = %+v, %v", again, err)
+	}
+
+	keyed := contract.Event{Kind: contract.EventPlan, Tool: "codex", Session: "s1", Title: "Cache", Text: "x"}
+	first, _ := r.core.Report(ctx, keyed)
+	keyed.Title = "Cache layer"
+	renamed, err := r.core.Report(ctx, keyed)
+	if err != nil || renamed.Item.ID != first.Item.ID || renamed.Item.Title != "Cache layer" {
+		t.Fatalf("update by key = %+v, %v", renamed, err)
+	}
+
+	// A person edits the plan; the tool's next report doesn't overwrite it.
+	if _, err := r.core.Update(ctx, it.ShortID(), func(i *item.Item) error { i.Body = "## Plan\n\nmy own words\n"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	plan.Text = "- [x] routes\n- [x] auth"
+	kept, err := r.core.Report(ctx, plan)
+	if err != nil || !kept.Kept || kept.Item.Type != item.Note || kept.Item.Parent != it.ID.String() || kept.Item.Author != "tool:codex" ||
+		!strings.Contains(kept.Item.Body, "- [x] auth") {
+		t.Fatalf("kept = %+v, %v", kept, err)
+	}
+	if now, _ := r.core.Get(ctx, it.ShortID()); now.Body != "## Plan\n\nmy own words\n" {
+		t.Fatalf("the person's edit was overwritten: %q", now.Body)
+	}
+
+	// A person's own task with the same title is never touched.
+	mine, _ := r.core.Add(ctx, core.AddRequest{Title: "Mine", Body: "## Plan\n\nhuman\n"})
+	other, err := r.core.Report(ctx, contract.Event{Kind: contract.EventPlan, Tool: "codex", Title: "Mine", Text: "tool"})
+	if err != nil || other.Item.ID == mine.ID || !other.Created {
+		t.Fatalf("matched a human task: %+v, %v", other, err)
+	}
+
+	note, err := r.core.Report(ctx, contract.Event{Kind: contract.EventItem, Tool: "codex", Text: "Rate limit is 60/min\nper key", ItemID: it.ShortID()})
+	if err != nil || note.Item.Type != item.Note || note.Item.Title != "Rate limit is 60/min" || note.Item.Parent != it.ID.String() || note.Item.Author != "tool:codex" {
+		t.Fatalf("note = %+v, %v", note, err)
+	}
+}
+
+func TestReportsNeedATool(t *testing.T) {
+	r := newRigWith(t, func(o *core.Options) { o.MCP = true })
+	for _, ev := range []contract.Event{
+		{Kind: contract.EventPlan, Title: "x", Text: "y"},
+		{Kind: contract.EventPlan, Tool: "!!", Title: "x", Text: "y"},
+		{Kind: contract.EventPlan, Tool: "codex", Text: "y"},
+		{Kind: contract.EventItem, Tool: "codex"},
+		{Kind: contract.EventCommit, Tool: "codex", Title: "x"},
+	} {
+		if _, err := r.core.Report(t.Context(), ev); err == nil {
+			t.Errorf("accepted %+v", ev)
+		}
+	}
+}
+
+func TestReportsAreAModule(t *testing.T) {
+	r := newRig(t)
+	var off *core.ModuleOffError
+	if _, err := r.core.Report(t.Context(), contract.Event{Kind: contract.EventPlan, Tool: "codex", Title: "x", Text: "y"}); !errors.As(err, &off) || off.Key != "mcp" {
+		t.Fatalf("got %v", err)
+	}
+}

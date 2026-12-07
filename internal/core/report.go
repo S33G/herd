@@ -1,0 +1,193 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+
+	"herd/internal/contract"
+	"herd/internal/item"
+	"herd/internal/lifecycle"
+	"herd/internal/state"
+)
+
+// Reported is what came of a tool's report.
+type Reported struct {
+	Item    item.Item
+	Created bool // a new item, rather than an update to the tool's own
+	// Kept is true when a person had changed the tool's item since it last
+	// reported: their version stays, and the tool's update became a note
+	// under it.
+	Kept bool
+}
+
+// draft is the item a report asks for.
+type draft struct {
+	typ          item.Type
+	title, body  string
+	parent       string
+	repo, branch string
+}
+
+func (c *Core) needMCP() error {
+	if !c.mcp {
+		return &ModuleOffError{Module: "MCP server", Key: "mcp"}
+	}
+	return nil
+}
+
+// Report takes a plan (contract.EventPlan) or a note (contract.EventItem)
+// from a tool. The item is authored "tool:<name>". A tool's later report
+// with the same key (its Session), or the same title when it gives none,
+// updates its own item. Herd never changes an item a person wrote, nor one
+// a person has edited since the tool last reported.
+func (c *Core) Report(ctx context.Context, ev contract.Event) (Reported, error) {
+	if err := c.needMCP(); err != nil {
+		return Reported{}, err
+	}
+	tool := toolName(ev.Tool)
+	if tool == "" {
+		return Reported{}, errors.New("which tool is reporting? give its name, in letters and digits")
+	}
+	text := strings.TrimSpace(ev.Text)
+	title := strings.TrimSpace(ev.Title)
+	d := draft{repo: ev.Repo, branch: ev.Branch}
+	switch ev.Kind {
+	case contract.EventPlan:
+		if title == "" {
+			return Reported{}, errors.New("a plan needs a title")
+		}
+		d.typ, d.title, d.body = item.Task, title, planBody(text)
+	case contract.EventItem:
+		if text == "" {
+			return Reported{}, errors.New("a note needs some text")
+		}
+		if title == "" {
+			title, _, _ = strings.Cut(text, "\n")
+		}
+		d.typ, d.title, d.body = item.Note, strings.TrimSpace(title), text+"\n"
+	default:
+		return Reported{}, fmt.Errorf("a tool reports a plan or a note, not %q", ev.Kind)
+	}
+	if ev.ItemID != "" {
+		parent, err := c.Get(ctx, ev.ItemID)
+		if err != nil {
+			return Reported{}, err
+		}
+		d.parent = parent.ID.String()
+	}
+	key := ev.Session
+	if key == "" {
+		key = "title:" + strings.ToLower(d.title)
+	}
+	return c.upsert(ctx, tool, string(ev.Kind)+"|"+key, d)
+}
+
+// upsert writes a tool's report into the item it reported before, or a
+// new one.
+func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported, error) {
+	author := "tool:" + tool
+	prev, ok, err := c.state.ToolReport(ctx, tool, key)
+	if err != nil {
+		return Reported{}, err
+	}
+	if ok {
+		it, err := c.Get(ctx, prev.Item)
+		switch {
+		case errors.Is(err, contract.ErrNotFound):
+			// Deleted since; start again.
+		case err != nil:
+			return Reported{}, err
+		case it.Author != author:
+			// Not the tool's any more; start again.
+		case reportSum(it) != prev.Sum:
+			r, err := c.upsert(ctx, tool, key+"|update", draft{
+				typ: item.Note, title: tool + "'s update to " + it.Title, body: d.body, parent: it.ID.String(),
+			})
+			r.Kept = true
+			return r, err
+		default:
+			it, err = c.Update(ctx, it.ID.String(), func(i *item.Item) error {
+				i.Title, i.Body = d.title, d.body
+				fillLink(i, "repo", d.repo)
+				fillLink(i, "branch", d.branch)
+				return nil
+			})
+			if err != nil {
+				return Reported{}, err
+			}
+			return Reported{Item: it}, c.remember(ctx, tool, key, it)
+		}
+	}
+	var fresh item.Item
+	fillLink(&fresh, "repo", d.repo)
+	fillLink(&fresh, "branch", d.branch)
+	it, err := c.Add(ctx, AddRequest{Type: d.typ, Title: d.title, Body: d.body, Parent: d.parent, Links: fresh.Links})
+	if err != nil {
+		return Reported{}, err
+	}
+	if it, err = c.Update(ctx, it.ID.String(), func(i *item.Item) error {
+		i.Author = author
+		if i.Type == item.Task {
+			i.State = lifecycle.Planned
+		}
+		return nil
+	}); err != nil {
+		return Reported{}, err
+	}
+	return Reported{Item: it, Created: true}, c.remember(ctx, tool, key, it)
+}
+
+// remember records what Herd wrote for a tool, and logs it as the tool's
+// work.
+func (c *Core) remember(ctx context.Context, tool, key string, it item.Item) error {
+	at := c.clock.Now()
+	if err := c.state.SetToolReport(ctx, state.Report{Tool: tool, Key: key, Item: it.ID.String(), Sum: reportSum(it), At: at}); err != nil {
+		return err
+	}
+	return c.state.LogWork(ctx, state.Work{At: at, Item: it.ID.String(), Kind: string(it.Type), Tool: tool})
+}
+
+func fillLink(it *item.Item, key, value string) {
+	if value == "" || it.Links[key] != "" {
+		return
+	}
+	if it.Links == nil {
+		it.Links = map[string]string{}
+	}
+	it.Links[key] = value
+}
+
+// reportSum is a checksum of what a person might edit.
+func reportSum(it item.Item) string {
+	h := sha256.Sum256([]byte(it.Title + "\n" + it.Body))
+	return hex.EncodeToString(h[:])
+}
+
+// planBody makes sure the text reads as a plan.
+func planBody(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "## Plan" {
+			return text + "\n"
+		}
+	}
+	return "## Plan\n\n" + text + "\n"
+}
+
+// toolName turns a tool's name into a short lower-case word, or "" if
+// nothing usable is left.
+func toolName(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteRune('-')
+		}
+	}
+	return strings.Trim(b.String(), "-_.")
+}
