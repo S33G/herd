@@ -81,3 +81,35 @@ func ParseState(s string) (State, error) {
 	}
 	return "", fmt.Errorf("unknown lifecycle state %q", s)
 }
+
+// Path returns the shortest run of allowed moves from one state to
+// another, not counting from itself. It never passes through Parked or
+// Dropped on the way. Path to the same state is empty. ok is false when
+// no such run exists.
+func Path(from, to State) (path []State, ok bool) {
+	if from == to {
+		return nil, true
+	}
+	prev := map[State]State{from: from}
+	queue := []State{from}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		for _, next := range transitions[s] {
+			if _, seen := prev[next]; seen {
+				continue
+			}
+			prev[next] = s
+			if next == to {
+				for at := to; at != from; at = prev[at] {
+					path = append([]State{at}, path...)
+				}
+				return path, true
+			}
+			if next != Parked && next != Dropped {
+				queue = append(queue, next)
+			}
+		}
+	}
+	return nil, false
+}
