@@ -89,3 +89,35 @@ func TestReportsAreAModule(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestPlansSeenInAToolAreAutoRecorded(t *testing.T) {
+	r := newRig(t) // no MCP needed: the plan was found, not sent
+	ctx := t.Context()
+	ev := contract.Event{Kind: contract.EventPlan, Tool: "claude-code", Session: "s1", Title: "Ops API", Text: "- [ ] routes", Repo: "/code/r", Time: r.clock.Now()}
+
+	rec, err := r.core.Record(ctx, ev)
+	if err != nil || rec.Item == nil || !rec.Auto || rec.Item.Origin != item.Auto || rec.Item.Author != "tool:claude-code" || !rec.Item.IsPlan() {
+		t.Fatalf("record = %+v, %v", rec, err)
+	}
+	ev.Text = "- [x] routes"
+	again, err := r.core.Record(ctx, ev)
+	if err != nil || again.Item == nil || again.Item.ID != rec.Item.ID || !strings.Contains(again.Item.Body, "[x] routes") {
+		t.Fatalf("update = %+v, %v", again, err)
+	}
+	if auto, _ := r.core.AutoTasks(ctx); len(auto) != 1 {
+		t.Fatalf("noticed = %d", len(auto))
+	}
+
+	// Dismissed stays dismissed, even as the tool keeps updating its plan.
+	if err := r.core.DismissAuto(ctx, rec.Item.ShortID()); err != nil {
+		t.Fatal(err)
+	}
+	ev.Text = "- [x] routes\n- [ ] auth"
+	gone, err := r.core.Record(ctx, ev)
+	if err != nil || gone.Item != nil {
+		t.Fatalf("a dismissed plan came back: %+v, %v", gone, err)
+	}
+	if auto, _ := r.core.AutoTasks(ctx); len(auto) != 0 {
+		t.Fatalf("noticed after dismiss = %d", len(auto))
+	}
+}

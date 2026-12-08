@@ -26,6 +26,8 @@ type Reported struct {
 
 // draft is the item a report asks for.
 type draft struct {
+	origin       item.Origin
+	autoKey      string // set for plans Herd noticed; a dismissed one stays dismissed
 	typ          item.Type
 	title, body  string
 	parent       string
@@ -48,13 +50,27 @@ func (c *Core) Report(ctx context.Context, ev contract.Event) (Reported, error) 
 	if err := c.needMCP(); err != nil {
 		return Reported{}, err
 	}
+	return c.report(ctx, ev, item.Manual)
+}
+
+// notice records a plan Herd found in a tool's own files: an
+// auto-recorded task, to keep or dismiss like the others.
+func (c *Core) notice(ctx context.Context, ev contract.Event) (Recorded, error) {
+	r, err := c.report(ctx, ev, item.Auto)
+	if err != nil || r.Item.ID.IsZero() {
+		return Recorded{}, err
+	}
+	return Recorded{Item: &r.Item, Auto: true}, nil
+}
+
+func (c *Core) report(ctx context.Context, ev contract.Event, origin item.Origin) (Reported, error) {
 	tool := toolName(ev.Tool)
 	if tool == "" {
 		return Reported{}, errors.New("which tool is reporting? give its name, in letters and digits")
 	}
 	text := strings.TrimSpace(ev.Text)
 	title := strings.TrimSpace(ev.Title)
-	d := draft{repo: ev.Repo, branch: ev.Branch}
+	d := draft{origin: origin, repo: ev.Repo, branch: ev.Branch}
 	switch ev.Kind {
 	case contract.EventPlan:
 		if title == "" {
@@ -83,7 +99,11 @@ func (c *Core) Report(ctx context.Context, ev contract.Event) (Reported, error) 
 	if key == "" {
 		key = "title:" + strings.ToLower(d.title)
 	}
-	return c.upsert(ctx, tool, string(ev.Kind)+"|"+key, d)
+	key = string(ev.Kind) + "|" + key
+	if origin == item.Auto {
+		d.autoKey = "plan|" + tool + "|" + key
+	}
+	return c.upsert(ctx, tool, key, d)
 }
 
 // upsert writes a tool's report into the item it reported before, or a
@@ -122,10 +142,15 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 			return Reported{Item: it}, c.remember(ctx, tool, key, it)
 		}
 	}
+	if d.autoKey != "" {
+		if known, err := c.state.AutoKnown(ctx, d.autoKey); err != nil || known {
+			return Reported{}, err // recorded before and since dismissed or deleted
+		}
+	}
 	var fresh item.Item
 	fillLink(&fresh, "repo", d.repo)
 	fillLink(&fresh, "branch", d.branch)
-	it, err := c.Add(ctx, AddRequest{Type: d.typ, Title: d.title, Body: d.body, Parent: d.parent, Links: fresh.Links})
+	it, err := c.Add(ctx, AddRequest{Type: d.typ, Title: d.title, Body: d.body, Parent: d.parent, Links: fresh.Links, Origin: d.origin})
 	if err != nil {
 		return Reported{}, err
 	}
@@ -137,6 +162,12 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 		return nil
 	}); err != nil {
 		return Reported{}, err
+	}
+	if d.autoKey != "" {
+		if err := c.state.AddAutoRecord(ctx, d.autoKey, it.ID.String(), c.clock.Now()); err != nil {
+			return Reported{}, err
+		}
+		c.subs.publish(Event{Kind: AutoRecorded, ID: it.ID, Item: it})
 	}
 	return Reported{Item: it, Created: true}, c.remember(ctx, tool, key, it)
 }

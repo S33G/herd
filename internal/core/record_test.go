@@ -109,7 +109,7 @@ func TestDismissALooseEnd(t *testing.T) {
 
 func TestEventsHerdDoesntTrackAreIgnored(t *testing.T) {
 	r := newRig(t)
-	got, err := r.core.Record(t.Context(), contract.Event{Kind: contract.EventPlan, Title: "x"})
+	got, err := r.core.Record(t.Context(), contract.Event{Kind: contract.EventKind("weather"), Title: "x"})
 	if err != nil || got.Item != nil || got.LooseEnd != "" {
 		t.Fatalf("got %+v %v", got, err)
 	}

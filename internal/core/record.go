@@ -53,6 +53,9 @@ func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) 
 }
 
 func (c *Core) record(ctx context.Context, ev contract.Event) (Recorded, error) {
+	if ev.Kind == contract.EventPlan {
+		return c.notice(ctx, ev)
+	}
 	if ev.Kind == contract.EventRepoCreated {
 		tasks, err := c.store.List(ctx, contract.Filter{Type: item.Task})
 		if err != nil {
