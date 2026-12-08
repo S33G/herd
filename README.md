@@ -171,6 +171,11 @@ modules:
 handoff:
   dir: ~/handoff         # where `herd send <task> file` writes
 
+sources:                 # AI tools Herd reads; metadata, plans and tokens only
+  claude_code: {enabled: true}
+  codex: {enabled: true}
+  cursor: {enabled: false, dir: ""}   # dir defaults to the tool's own folder
+
 web:
   enabled: false         # the web UI, on http://127.0.0.1:7070
   hosts: []              # other names you reach it by, e.g. a tailnet name
@@ -194,6 +199,8 @@ For Codex, add it to `~/.codex/config.toml`:
 command = "herd"
 args = ["mcp", "--tool", "codex"]
 ```
+
+Herd can also notice plans by itself. Switch on a tool under `sources:` and Herd reads the files that tool already writes: Claude Code's project logs, Codex's session files and Cursor's chat database, opened read-only. It keeps plan text, token counts and which repo and branch you were in, never the conversation. Plans it sees show up on the Noticed card, like other auto-recorded tasks.
 
 ## Single node, optional mesh
 

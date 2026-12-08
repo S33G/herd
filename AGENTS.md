@@ -77,6 +77,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/nudge/` | Picks the one nudge to ask and writes the daily digest; pure |
 | `internal/daytime/` | Times of day and quiet hours, shared by config and nudges |
 | `internal/filesave/` | Turns settled file writes into save events through fsnotify; never reads contents |
+| `internal/aisource/` | Reads Claude Code, Codex and Cursor files for plans, sessions and tokens; never transcripts |
 | `internal/mcp/` | The small MCP server behind `herd mcp`: report_plan and add_note over stdio |
 | `internal/handoff/` | Send to tool: the file target, and which clipboard tool and editor to run |
 | `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |
