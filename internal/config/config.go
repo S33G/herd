@@ -273,6 +273,9 @@ func (c Config) expand() Config {
 	}
 	c.Plugins.Dir = ExpandHome(c.Plugins.Dir)
 	c.Handoff.Dir = ExpandHome(c.Handoff.Dir)
+	for _, src := range []*ToolSource{&c.Sources.ClaudeCode, &c.Sources.Codex, &c.Sources.Cursor} {
+		src.Dir = ExpandHome(src.Dir)
+	}
 	return c
 }
 

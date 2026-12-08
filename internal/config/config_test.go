@@ -172,3 +172,22 @@ web:
 		t.Fatalf("web = %+v", cfg.Web)
 	}
 }
+
+func TestToolSourceFoldersAreExpanded(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), `
+sources:
+  claude_code:
+    enabled: true
+    dir: ~/elsewhere/claude
+  codex:
+    enabled: true
+`)
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Sources.ClaudeCode.Enabled || cfg.Sources.ClaudeCode.Dir != config.ExpandHome("~/elsewhere/claude") || !cfg.Sources.Codex.Enabled || cfg.Sources.Codex.Dir != "" || cfg.Sources.Cursor.Enabled {
+		t.Fatalf("sources = %+v", cfg.Sources)
+	}
+}
