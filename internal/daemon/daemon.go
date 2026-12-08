@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
+	"herd/internal/aisource"
 	"herd/internal/api"
 	"herd/internal/clock"
 	"herd/internal/config"
@@ -157,6 +159,7 @@ func Run(ctx context.Context, o Options) error {
 		go digestLoop(ctx, o.Clock, loc, cfg.Nudges.DigestTime, c, logf)
 	}
 	go reloadLoop(ctx, o.Clock, cfg, store, c, logf)
+	startToolSources(ctx, o.Clock, cfg.Sources, c, sdb, logf)
 
 	apiHandler := api.NewServer(c, o.Clock, o.Version)
 	srv := &http.Server{
@@ -220,6 +223,51 @@ func loadHandoffs(ctx context.Context, cfg config.Plugins, logf func(string, ...
 		logf("hand-off target %s loaded", cand.Name)
 	}
 	return out
+}
+
+// Backfill is how far back AI tool history is read the first time a
+// source is switched on: a week, so the Friday recap has it.
+const Backfill = 7 * 24 * time.Hour
+
+// startToolSources starts the AI tool sources that are switched on. What
+// they find goes through Record like every other event.
+func startToolSources(ctx context.Context, clk clock.Clock, cfg config.Sources, c *core.Core, marks aisource.Bookmarks, logf func(string, ...any)) {
+	home, _ := os.UserHomeDir()
+	dir := func(name string, ts config.ToolSource) string {
+		if ts.Dir != "" {
+			return ts.Dir
+		}
+		return aisource.DefaultDir(name, runtime.GOOS, home, os.Getenv("APPDATA"))
+	}
+	since := clk.Now().Add(-Backfill)
+	var sources []contract.Source
+	if ts := cfg.ClaudeCode; ts.Enabled {
+		sources = append(sources, &aisource.ClaudeCode{Dir: dir("claude_code", ts), Clock: clk, Marks: marks, Since: since, Logf: prefixed(logf, "claude code")})
+	}
+	if ts := cfg.Codex; ts.Enabled {
+		sources = append(sources, &aisource.Codex{Dir: dir("codex", ts), Clock: clk, Marks: marks, Since: since, Logf: prefixed(logf, "codex")})
+	}
+	if ts := cfg.Cursor; ts.Enabled {
+		sources = append(sources, &aisource.Cursor{Dir: dir("cursor", ts), Clock: clk, Marks: marks, Since: since, Logf: prefixed(logf, "cursor")})
+	}
+	for _, src := range sources {
+		name := src.Describe().Name
+		logf("reading %s", name)
+		go func() {
+			err := src.Start(ctx, func(ev contract.Event) {
+				if _, err := c.Record(ctx, ev); err != nil && ctx.Err() == nil {
+					logf("%s: %v", name, err)
+				}
+			})
+			if err != nil {
+				logf("%s stopped: %v", name, err)
+			}
+		}()
+	}
+}
+
+func prefixed(logf func(string, ...any), name string) func(string, ...any) {
+	return func(format string, a ...any) { logf(name+": "+format, a...) }
 }
 
 // serveWeb starts the web UI on its own TCP address, in front of the same
