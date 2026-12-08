@@ -163,6 +163,7 @@ nudges:
 modules:
   auto_record: true
   handoff: true          # Send to tool: clipboard, editor, file or a plugin
+  mcp: true              # let tools report plans in through `herd mcp`
   file_save: false
   worktrees_and_stashes: true
   local_llm: false
@@ -176,6 +177,22 @@ web:
 
 mesh:
   enabled: false
+```
+
+## Plans from your other tools
+
+With `modules.mcp: true`, any tool that speaks MCP can hand its plans to Herd. The tool starts `herd mcp` itself and talks to it over standard input and output, so nothing listens on a port. Herd offers two tools, `report_plan` and `add_note`. What they report shows up as tasks and notes written by that tool. Herd never changes anything you wrote. If you edit a tool's plan, its next update is saved as a note under the plan instead.
+
+```bash
+claude mcp add herd -- herd mcp
+```
+
+For Codex, add it to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.herd]
+command = "herd"
+args = ["mcp", "--tool", "codex"]
 ```
 
 ## Single node, optional mesh
