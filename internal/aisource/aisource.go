@@ -203,3 +203,23 @@ type step struct {
 	text string
 	done bool
 }
+
+// DefaultDir is where a tool keeps its session data on a platform: tool is
+// claude_code, codex or cursor; appData is %APPDATA% on Windows.
+func DefaultDir(tool, goos, home, appData string) string {
+	switch tool {
+	case "claude_code":
+		return filepath.Join(home, ".claude", "projects")
+	case "codex":
+		return filepath.Join(home, ".codex", "sessions")
+	case "cursor":
+		switch goos {
+		case "darwin":
+			return filepath.Join(home, "Library", "Application Support", "Cursor", "User", "globalStorage")
+		case "windows":
+			return filepath.Join(appData, "Cursor", "User", "globalStorage")
+		}
+		return filepath.Join(home, ".config", "Cursor", "User", "globalStorage")
+	}
+	return ""
+}

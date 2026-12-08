@@ -178,3 +178,21 @@ func clockOf(src contract.Source) (*clock.Fake, bool) {
 	}
 	return nil, false
 }
+
+func TestDefaultDirs(t *testing.T) {
+	home := "/home/me"
+	for _, c := range []struct{ tool, goos, want string }{
+		{"claude_code", "linux", "/home/me/.claude/projects"},
+		{"codex", "darwin", "/home/me/.codex/sessions"},
+		{"cursor", "darwin", "/home/me/Library/Application Support/Cursor/User/globalStorage"},
+		{"cursor", "linux", "/home/me/.config/Cursor/User/globalStorage"},
+		{"cursor", "windows", filepath.Join("C:/Users/me/AppData/Roaming", "Cursor", "User", "globalStorage")},
+	} {
+		if got := aisource.DefaultDir(c.tool, c.goos, home, "C:/Users/me/AppData/Roaming"); got != filepath.FromSlash(c.want) && got != c.want {
+			t.Errorf("%s on %s = %q, want %q", c.tool, c.goos, got, c.want)
+		}
+	}
+	if got := aisource.DefaultDir("vim", "linux", home, ""); got != "" {
+		t.Errorf("unknown tool = %q", got)
+	}
+}
