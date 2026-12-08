@@ -169,6 +169,9 @@ func clockOf(src contract.Source) (*clock.Fake, bool) {
 	case *aisource.ClaudeCode:
 		c, ok := s.Clock.(*clock.Fake)
 		return c, ok
+	case *aisource.Codex:
+		c, ok := s.Clock.(*clock.Fake)
+		return c, ok
 	}
 	return nil, false
 }
