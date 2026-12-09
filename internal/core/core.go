@@ -70,6 +70,9 @@ type Options struct {
 	WatchedRepos func() []string
 	// MCP lets tools report plans and notes in.
 	MCP bool
+	// Churn turns on the lines tracking strip; TokenSpend adds AI token
+	// spend to it.
+	Churn, TokenSpend bool
 	// AutoRecord switches on auto-recorded tasks for work nobody wrote down.
 	AutoRecord bool
 	// Location is the time zone for quiet hours and the digest. Nil
@@ -101,6 +104,8 @@ type Core struct {
 	autoRecord    bool
 	handoff       bool
 	mcp           bool
+	churn         bool
+	tokenSpend    bool
 	handoffDir    string
 	handoffs      map[string]contract.HandoffTarget
 	watched       func() []string
@@ -144,6 +149,8 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		timebox: o.Timebox, fileSave: o.FileSave, sessionResume: o.SessionResume, openRepo: o.OpenRepo,
 		autoRecord: o.AutoRecord,
 		mcp:        o.MCP,
+		churn:      o.Churn,
+		tokenSpend: o.TokenSpend,
 		handoff:    o.Handoff, handoffDir: o.HandoffDir, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
 		states: map[ulid.ULID]lifecycle.State{},
 	}

@@ -3,8 +3,8 @@ package core
 import (
 	"context"
 	"slices"
-	"time"
 
+	"herd/internal/churn"
 	"herd/internal/contract"
 	"herd/internal/recap"
 )
@@ -22,10 +22,7 @@ func (c *Core) Recap(ctx context.Context, r RecapRequest) (recap.Report, error) 
 	if err != nil {
 		return recap.Report{}, err
 	}
-	now := c.now()
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, c.loc)
-	from := day.AddDate(0, 0, -((int(day.Weekday())+6)%7)-7*r.Back)
-	to := from.AddDate(0, 0, 7)
+	from, to := c.week(r.Back)
 
 	all, err := c.store.List(ctx, contract.Filter{})
 	if err != nil {
@@ -52,7 +49,7 @@ func (c *Core) Recap(ctx context.Context, r RecapRequest) (recap.Report, error) 
 	if err != nil {
 		return recap.Report{}, err
 	}
-	for _, w := range work {
+	for _, w := range churn.Attribute(work) {
 		if (w.Item != "" && keep[w.Item]) || (w.Item == "" && c.inSpace(w.Repo, r.Space)) {
 			in.Work = append(in.Work, w)
 		}
