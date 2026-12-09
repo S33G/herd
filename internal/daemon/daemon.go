@@ -25,6 +25,7 @@ import (
 	"herd/internal/filesave"
 	"herd/internal/git"
 	"herd/internal/gitwatch"
+	"herd/internal/hostsource"
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/leftover"
@@ -229,8 +230,8 @@ func loadHandoffs(ctx context.Context, cfg config.Plugins, logf func(string, ...
 // source is switched on: a week, so the Friday recap has it.
 const Backfill = 7 * 24 * time.Hour
 
-// startToolSources starts the AI tool sources that are switched on. What
-// they find goes through Record like every other event.
+// startToolSources starts the AI tool and Git host sources that are
+// switched on. What they find goes through Record like every other event.
 func startToolSources(ctx context.Context, clk clock.Clock, cfg config.Sources, c *core.Core, marks aisource.Bookmarks, logf func(string, ...any)) {
 	home, _ := os.UserHomeDir()
 	dir := func(name string, ts config.ToolSource) string {
@@ -250,6 +251,7 @@ func startToolSources(ctx context.Context, clk clock.Clock, cfg config.Sources, 
 	if ts := cfg.Cursor; ts.Enabled {
 		sources = append(sources, &aisource.Cursor{Dir: dir("cursor", ts), Clock: clk, Marks: marks, Since: since, Logf: prefixed(logf, "cursor")})
 	}
+	sources = append(sources, hostSources(cfg, clk, marks, os.Getenv, logf)...)
 	for _, src := range sources {
 		name := src.Describe().Name
 		logf("reading %s", name)
@@ -264,6 +266,46 @@ func startToolSources(ctx context.Context, clk clock.Clock, cfg config.Sources, 
 			}
 		}()
 	}
+}
+
+// HostPoll is how often a Git host is asked when its interval isn't set,
+// and minHostPoll the least Herd will wait between asks.
+const (
+	HostPoll    = 5 * time.Minute
+	minHostPoll = time.Minute
+)
+
+// hostSources builds the Git host sources that are switched on and have a
+// token in their environment variable. The token never goes in config.
+func hostSources(cfg config.Sources, clk clock.Clock, marks hostsource.Bookmarks, getenv func(string) string, logf func(string, ...any)) []contract.Source {
+	var out []contract.Source
+	add := func(name, defaultEnv string, hs config.HostSource, host func(token string) hostsource.Host) {
+		if !hs.Enabled {
+			return
+		}
+		env := hs.TokenEnv
+		if env == "" {
+			env = defaultEnv
+		}
+		token := getenv(env)
+		if token == "" {
+			logf("%s is on but $%s is empty, so Herd can't ask it anything", name, env)
+			return
+		}
+		every := max(time.Duration(hs.Interval), minHostPoll)
+		if hs.Interval == 0 {
+			every = HostPoll
+		}
+		out = append(out, &hostsource.Source{Host: host(token), Every: every, Clock: clk, Marks: marks, Logf: prefixed(logf, name)})
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	add("github", "GITHUB_TOKEN", cfg.GitHub, func(tok string) hostsource.Host {
+		return &hostsource.GitHub{URL: cfg.GitHub.URL, Token: tok, Client: client}
+	})
+	add("gitlab", "GITLAB_TOKEN", cfg.GitLab, func(tok string) hostsource.Host {
+		return &hostsource.GitLab{URL: cfg.GitLab.URL, Token: tok, Client: client}
+	})
+	return out
 }
 
 func prefixed(logf func(string, ...any), name string) func(string, ...any) {
