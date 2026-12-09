@@ -175,6 +175,8 @@ sources:                 # AI tools Herd reads; metadata, plans and tokens only
   claude_code: {enabled: true}
   codex: {enabled: true}
   cursor: {enabled: false, dir: ""}   # dir defaults to the tool's own folder
+  github: {enabled: false}             # reviews waiting on you; token in $GITHUB_TOKEN
+  gitlab: {enabled: false, url: https://gitlab.example.com, token_env: GITLAB_TOKEN, interval: 5m}
 
 web:
   enabled: false         # the web UI, on http://127.0.0.1:7070
@@ -201,6 +203,8 @@ args = ["mcp", "--tool", "codex"]
 ```
 
 Herd can also notice plans by itself. Switch on a tool under `sources:` and Herd reads the files that tool already writes: Claude Code's project logs, Codex's session files and Cursor's chat database, opened read-only. It keeps plan text, token counts and which repo and branch you were in, never the conversation. Plans it sees show up on the Noticed card, like other auto-recorded tasks.
+
+Switch on `github` or `gitlab` and pull requests and merge requests waiting on your review show up as Needs you. Herd only reads, with a token you put in an environment variable (`GITHUB_TOKEN` or `GITLAB_TOKEN` unless you name another). A read-only token is enough. When the review stops waiting, its task moves to Done.
 
 ## Single node, optional mesh
 
