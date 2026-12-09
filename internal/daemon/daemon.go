@@ -125,6 +125,8 @@ func Run(ctx context.Context, o Options) error {
 		SessionResume:  cfg.Modules.SessionResume,
 		AutoRecord:     cfg.Modules.AutoRecord,
 		MCP:            cfg.Modules.MCP,
+		Churn:          cfg.Modules.Churn,
+		TokenSpend:     cfg.Modules.TokenSpend,
 		Handoff:        cfg.Modules.Handoff,
 		HandoffDir:     cfg.Handoff.Dir,
 		HandoffTargets: targets,
