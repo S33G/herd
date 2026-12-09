@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"herd/internal/churn"
 	"herd/internal/contract"
 	"herd/internal/item"
 	"herd/internal/linker"
@@ -46,6 +47,9 @@ func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) 
 		return r, nil
 	}
 	w := state.Work{At: c.when(ev), Repo: ev.Repo, Kind: string(ev.Kind), Tool: ev.Tool, Added: ev.Added, Removed: ev.Removed, Tokens: ev.Tokens}
+	if ev.Kind == contract.EventCommit && w.Tool == "" {
+		w.Tool = churn.ToolFromTrailers(ev.Trailers)
+	}
 	if r.Item != nil {
 		w.Item = r.Item.ID.String()
 	}
