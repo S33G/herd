@@ -127,6 +127,13 @@ const (
 	EventItem          EventKind = "item"
 )
 
+// A review event's Subject says whether the review still waits on you.
+// Session carries the review's stable key and URL its web address.
+const (
+	ReviewWaiting = "waiting"
+	ReviewDone    = "done"
+)
+
 // Event is the one shared shape every source emits: something happened,
 // when, and where. Fields that don't apply stay empty.
 type Event struct {
