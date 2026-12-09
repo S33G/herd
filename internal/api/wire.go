@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"herd/internal/churn"
 	"herd/internal/core"
 	"herd/internal/item"
 	"herd/internal/nudge"
@@ -278,6 +279,10 @@ func NewAutoCard(its []item.Item) AutoCard {
 	}
 	return card
 }
+
+// Churn is a week's tracking strip: lines added and removed, and token
+// spend when that part is on.
+type Churn = churn.Week
 
 // Recap is the Friday recap; Markdown writes it for pasting.
 type Recap = recap.Report

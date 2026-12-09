@@ -276,6 +276,12 @@ func (c *Client) Recap(ctx context.Context, o RecapOptions) (Recap, error) {
 	return r, c.do(ctx, http.MethodGet, "/v1/recap?"+q.Encode(), nil, &r)
 }
 
+// Churn returns the tracking strip for a week: 0 is this week, 1 last week.
+func (c *Client) Churn(ctx context.Context, back int) (Churn, error) {
+	var w Churn
+	return w, c.do(ctx, http.MethodGet, "/v1/churn?back="+strconv.Itoa(back), nil, &w)
+}
+
 // Auto returns the "Herd noticed" card of auto-recorded tasks.
 func (c *Client) Auto(ctx context.Context) (AutoCard, error) {
 	var card AutoCard

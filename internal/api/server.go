@@ -65,6 +65,7 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/items/{ref}/resume", s.resume)
 	s.mux.HandleFunc("POST /v1/items/{ref}/timebox", s.timebox)
 	s.mux.HandleFunc("GET /v1/recap", s.recap)
+	s.mux.HandleFunc("GET /v1/churn", s.churn)
 	s.mux.HandleFunc("GET /v1/auto", s.auto)
 	s.mux.HandleFunc("POST /v1/items/{ref}/keep", s.keep)
 	s.mux.HandleFunc("POST /v1/items/{ref}/dismiss", s.dismissAuto)
@@ -414,12 +415,10 @@ func (s *Server) recap(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
-	back := 0
-	if v := q.Get("back"); v != "" {
-		if back, err = strconv.Atoi(v); err != nil || back < 0 {
-			badRequest(w, errors.New("back is a number of weeks, 0 or more"))
-			return
-		}
+	back, err := weeksBack(q.Get("back"))
+	if err != nil {
+		badRequest(w, err)
+		return
 	}
 	rep, err := s.core.Recap(r.Context(), core.RecapRequest{Space: q.Get("space"), By: by, Back: back})
 	if err != nil {
@@ -432,6 +431,32 @@ func (s *Server) recap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, rep)
+}
+
+// weeksBack reads the back parameter: 0 for this week, 1 for last week.
+func weeksBack(v string) (int, error) {
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, errors.New("back is a number of weeks, 0 or more")
+	}
+	return n, nil
+}
+
+func (s *Server) churn(w http.ResponseWriter, r *http.Request) {
+	back, err := weeksBack(r.URL.Query().Get("back"))
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	wk, err := s.core.Churn(r.Context(), back)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, wk)
 }
 
 func (s *Server) auto(w http.ResponseWriter, r *http.Request) {
