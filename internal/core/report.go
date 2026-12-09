@@ -32,6 +32,9 @@ type draft struct {
 	title, body  string
 	parent       string
 	repo, branch string
+	url          string
+	state        lifecycle.State // a new task's state; Planned when empty
+	quiet        bool            // not counted as the tool's work
 }
 
 func (c *Core) needMCP() error {
@@ -125,7 +128,7 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 			// Not the tool's any more; start again.
 		case reportSum(it) != prev.Sum:
 			r, err := c.upsert(ctx, tool, key+"|update", draft{
-				typ: item.Note, title: tool + "'s update to " + it.Title, body: d.body, parent: it.ID.String(),
+				typ: item.Note, title: tool + "'s update to " + it.Title, body: d.body, parent: it.ID.String(), quiet: d.quiet,
 			})
 			r.Kept = true
 			return r, err
@@ -134,12 +137,13 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 				i.Title, i.Body = d.title, d.body
 				fillLink(i, "repo", d.repo)
 				fillLink(i, "branch", d.branch)
+				fillLink(i, "url", d.url)
 				return nil
 			})
 			if err != nil {
 				return Reported{}, err
 			}
-			return Reported{Item: it}, c.remember(ctx, tool, key, it)
+			return Reported{Item: it}, c.remember(ctx, tool, key, it, d.quiet)
 		}
 	}
 	if d.autoKey != "" {
@@ -150,6 +154,7 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 	var fresh item.Item
 	fillLink(&fresh, "repo", d.repo)
 	fillLink(&fresh, "branch", d.branch)
+	fillLink(&fresh, "url", d.url)
 	it, err := c.Add(ctx, AddRequest{Type: d.typ, Title: d.title, Body: d.body, Parent: d.parent, Links: fresh.Links, Origin: d.origin})
 	if err != nil {
 		return Reported{}, err
@@ -158,6 +163,9 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 		i.Author = author
 		if i.Type == item.Task {
 			i.State = lifecycle.Planned
+			if d.state != "" {
+				i.State = d.state
+			}
 		}
 		return nil
 	}); err != nil {
@@ -169,15 +177,18 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 		}
 		c.subs.publish(Event{Kind: AutoRecorded, ID: it.ID, Item: it})
 	}
-	return Reported{Item: it, Created: true}, c.remember(ctx, tool, key, it)
+	return Reported{Item: it, Created: true}, c.remember(ctx, tool, key, it, d.quiet)
 }
 
 // remember records what Herd wrote for a tool, and logs it as the tool's
-// work.
-func (c *Core) remember(ctx context.Context, tool, key string, it item.Item) error {
+// work unless quiet.
+func (c *Core) remember(ctx context.Context, tool, key string, it item.Item, quiet bool) error {
 	at := c.clock.Now()
 	if err := c.state.SetToolReport(ctx, state.Report{Tool: tool, Key: key, Item: it.ID.String(), Sum: reportSum(it), At: at}); err != nil {
 		return err
+	}
+	if quiet {
+		return nil
 	}
 	return c.state.LogWork(ctx, state.Work{At: at, Item: it.ID.String(), Kind: string(it.Type), Tool: tool})
 }
