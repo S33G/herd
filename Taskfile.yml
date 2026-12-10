@@ -34,6 +34,13 @@ tasks:
     cmds:
       - go build -trimpath -ldflags "-s -w -X main.version={{.VERSION}}" -o {{.BIN}} ./cmd/herd
 
+  build:plugins:
+    desc: Build the plugins that ship with Herd into bin/ (the Prometheus exporter)
+    sources: ["**/*.go", go.mod]
+    generates: [bin/herd-prometheus]
+    cmds:
+      - go build -trimpath -ldflags "-s -w" -o bin/herd-prometheus ./cmd/herd-prometheus
+
   run:
     desc: Run herd with a throwaway home in .dev/, seeded with example items (never touches ~/.herd)
     deps: [build, seed]
