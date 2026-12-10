@@ -173,6 +173,36 @@ function drawPlans(items, targets) {
   if (!plans.length) ul.append(el("li", { class: "quiet", text: "No plans yet." }));
 }
 
+// Token counts the short way, as the TUI and recap write them.
+function tokens(n) {
+  if (n >= 10_000_000) return `${Math.floor(n / 1_000_000)}M`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.floor(n / 1_000)}k`;
+  return String(n);
+}
+
+// drawChurn fills the tracking strip, or hides it while the module is off.
+// Context, not a score: no targets and no streaks.
+function drawChurn(w) {
+  const card = $("#churn");
+  card.hidden = !w;
+  if (!w) return;
+  const top = Math.max(1, ...w.days.map((d) => d.added + d.removed));
+  const names = ["M", "T", "W", "T", "F", "S", "S"];
+  $("#churn-days").setAttribute("aria-label", `Lines per day: ${w.days.map((d, i) => `${names[i]} +${d.added} −${d.removed}`).join(", ")}`);
+  $("#churn-days").replaceChildren(...w.days.map((d, i) => el("div", { class: "day", title: `+${d.added} −${d.removed}` },
+    el("div", { class: "bar" },
+      el("span", { class: "added", style: `height:${(100 * d.added) / top}%` }),
+      el("span", { class: "removed", style: `height:${(100 * d.removed) / top}%` })),
+    el("span", { class: "label", text: names[i] }))));
+  let text = `+${w.added} −${w.removed} lines`;
+  if (w.tokens) text += ` · ${tokens(w.tokens)} tokens`;
+  $("#churn-lines").textContent = text;
+  $("#churn-tools").replaceChildren(...(w.tools || []).map((t) => el("li", {},
+    el("span", { class: "title", text: t.name }),
+    el("span", { class: "age", text: [t.added || t.removed ? `+${t.added} −${t.removed}` : "", t.tokens ? `${tokens(t.tokens)} tokens` : ""].filter(Boolean).join(" · ") }))));
+}
+
 function drawSpaces(items) {
   const names = new Set();
   for (const it of items) for (const s of it.spaces || []) names.add(s);
@@ -190,6 +220,7 @@ async function load() {
     api("GET", `/v1/board${q}`).then(drawBoard),
     api("GET", `/v1/nudge${q}`).then(drawNudge),
     api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
+    api("GET", "/v1/churn").then(drawChurn, () => drawChurn(null)),
     Promise.all([api("GET", "/v1/items"), api("GET", "/v1/handoff-targets")]).then(([items, targets]) => {
       drawSpaces(items || []);
       drawPlans(items || [], targets || []);
