@@ -234,3 +234,10 @@ func TestLoadPassesEnvAndCanTakeAnyKind(t *testing.T) {
 		t.Fatalf("kind = %s", p.Info().Kind)
 	}
 }
+
+func TestStartedByHerdReadsTheCookie(t *testing.T) {
+	t.Setenv("HERD_PLUGIN_COOKIE", "")
+	if plugin.StartedByHerd() {
+		t.Fatal("no cookie, but started by Herd")
+	}
+}

@@ -18,6 +18,9 @@ const AddrEnv = "HERD_METRICS_ADDR"
 // (DefaultAddr when empty) and speaks the plugin protocol on its standard
 // input and output until Herd stops it.
 func Main(addr string) error {
+	if !plugin.StartedByHerd() {
+		return plugin.ErrNotStartedByHerd
+	}
 	e := &Exporter{}
 	l, err := net.Listen("tcp", cmp.Or(addr, DefaultAddr))
 	if err != nil {

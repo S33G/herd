@@ -28,11 +28,15 @@ var ErrNotStartedByHerd = errors.New("this is a Herd plugin: put it in the plugi
 // Serve runs impl as a plugin on standard input and output until the
 // daemon closes the connection. Call it from main.
 func Serve(impl Describer) error {
-	if os.Getenv(cookieEnv) != cookieValue {
+	if !StartedByHerd() {
 		return ErrNotStartedByHerd
 	}
 	return ServeConn(stdio{}, impl)
 }
+
+// StartedByHerd says whether this process was started by Herd as a
+// plugin. A plugin that opens anything before Serve should check first.
+func StartedByHerd() bool { return os.Getenv(cookieEnv) == cookieValue }
 
 type stdio struct{}
 

@@ -3,6 +3,7 @@ package metrics_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"herd/internal/contract"
 	"herd/internal/contract/contracttest"
 	"herd/internal/metrics"
+	"herd/internal/plugin"
 )
 
 var snap = metrics.Snapshot{
@@ -110,4 +112,11 @@ func TestTheExporterServesTheLatestSnapshot(t *testing.T) {
 
 func TestExporterIsASink(t *testing.T) {
 	contracttest.Sink(t, func(*testing.T) contract.Sink { return &metrics.Exporter{} })
+}
+
+func TestMainRunByHandExplainsItselfWithoutListening(t *testing.T) {
+	t.Setenv("HERD_PLUGIN_COOKIE", "")
+	if err := metrics.Main("256.0.0.1:1"); !errors.Is(err, plugin.ErrNotStartedByHerd) {
+		t.Fatalf("Main by hand = %v", err)
+	}
 }
