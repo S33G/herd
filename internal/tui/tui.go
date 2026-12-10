@@ -60,7 +60,8 @@ type Model struct {
 	loose   []api.LooseEnd
 	nudge   *api.Nudge
 	boxes   []api.Timebox
-	ticking bool // a one-second tick is on its way, for the countdown
+	churn   *api.Churn // nil while the module is off
+	ticking bool       // a one-second tick is on its way, for the countdown
 	resume  *api.Resume
 	recap   *api.Recap
 	results []api.Item
@@ -103,6 +104,7 @@ type loadedMsg struct {
 	loose []api.LooseEnd
 	nudge *api.Nudge
 	boxes []api.Timebox
+	churn *api.Churn
 	err   error
 }
 
@@ -150,6 +152,9 @@ func (m *Model) load() tea.Cmd {
 		if msg.err == nil {
 			msg.boxes, msg.err = m.b.Timeboxes(m.ctx)
 		}
+		if w, err := m.b.Churn(m.ctx, 0); err == nil {
+			msg.churn = &w // otherwise the module is off, and there's no strip
+		}
 		return msg
 	}
 }
@@ -184,7 +189,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.err.Error()
 			return m, nil
 		}
-		m.board, m.items, m.loose, m.nudge, m.boxes = msg.board, msg.items, msg.loose, msg.nudge, msg.boxes
+		m.board, m.items, m.loose, m.nudge, m.boxes, m.churn = msg.board, msg.items, msg.loose, msg.nudge, msg.boxes, msg.churn
 		m.spaces = spacesOf(msg.items)
 		m.clamp()
 		return m, m.tick()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"herd/internal/api"
+	"herd/internal/churn"
 	"herd/internal/clock"
 	"herd/internal/recap"
 	"herd/internal/tui"
@@ -34,7 +36,15 @@ type fake struct {
 	calls  map[string]string
 	nudge  *api.Nudge
 	boxes  []api.Timebox
+	churn  *api.Churn
 	events chan api.Event
+}
+
+func (f *fake) Churn(context.Context, int) (api.Churn, error) {
+	if f.churn == nil {
+		return api.Churn{}, &api.StatusError{Code: http.StatusForbidden, Message: "Code churn is off"}
+	}
+	return *f.churn, nil
 }
 
 func (f *fake) Resume(_ context.Context, ref string) (api.Resume, error) {
@@ -804,5 +814,23 @@ func TestSendToToolFromThePlansScreen(t *testing.T) {
 	}
 	if b, err := os.ReadFile(got[1].argv[1]); err != nil || !strings.Contains(string(b), "title: plan P1Q2") {
 		t.Fatalf("editor file: %q %v", b, err)
+	}
+}
+
+func TestChurnStripOnTheBoard(t *testing.T) {
+	f := seeded()
+	f.churn = &api.Churn{
+		Days:  []churn.Day{{Added: 310, Removed: 80}, {Added: 150, Removed: 40}, {}, {}, {}, {}, {}},
+		Added: 460, Removed: 120, Tokens: 1_230_000, Approximate: true,
+		Tools: []churn.Tool{{Name: "codex", Added: 300, Tokens: 640_000}, {Name: "claude-code", Tokens: 590_000}, {Name: "you", Added: 160}},
+	}
+	got := screen(start(t, f, tui.Options{}))
+	for _, want := range []string{"This week", "+460 −120 lines", "1.2M tokens: codex 640k, claude-code 590k"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("board lacks %q:\n%s", want, got)
+		}
+	}
+	if plain := screen(start(t, seeded(), tui.Options{})); strings.Contains(plain, "This week") {
+		t.Error("the strip shows with churn off")
 	}
 }

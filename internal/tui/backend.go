@@ -30,6 +30,7 @@ type Backend interface {
 	Timebox(ctx context.Context, ref string, r api.TimeboxRequest) (api.Timebox, error)
 	Resume(ctx context.Context, ref string) (api.Resume, error)
 	Recap(ctx context.Context, o api.RecapOptions) (api.Recap, error)
+	Churn(ctx context.Context, back int) (api.Churn, error)
 	Export(ctx context.Context, ref string) (api.Export, error)
 	Send(ctx context.Context, ref string, r api.SendRequest) (api.SendReply, error)
 	Events(ctx context.Context) (<-chan api.Event, error)

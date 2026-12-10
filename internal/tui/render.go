@@ -207,6 +207,36 @@ func helpLines() []string {
 	return out
 }
 
+// sparks draws one bar per value, scaled to the largest.
+var sparks = []rune("▁▂▃▄▅▆▇█")
+
+// churnLine is the tracking strip: lines over the week, then token spend
+// with its split when that part is on. Context, not a score.
+func churnLine(w api.Churn) string {
+	top := 0
+	for _, d := range w.Days {
+		top = max(top, d.Added+d.Removed)
+	}
+	bars := make([]rune, len(w.Days))
+	for i, d := range w.Days {
+		bars[i] = ' '
+		if n := d.Added + d.Removed; n > 0 {
+			bars[i] = sparks[(n*(len(sparks)-1)+top-1)/top]
+		}
+	}
+	line := bold.Render("This week") + "  " + string(bars) + "  " + fmt.Sprintf("+%d −%d lines", w.Added, w.Removed)
+	if w.Tokens > 0 {
+		var split []string
+		for _, t := range w.Tools {
+			if t.Tokens > 0 {
+				split = append(split, t.Name+" "+recap.Tokens(t.Tokens))
+			}
+		}
+		line += " · " + recap.Tokens(w.Tokens) + " tokens: " + strings.Join(split, ", ")
+	}
+	return line
+}
+
 func (m *Model) boardLines(height int) []string {
 	now := m.clk.Now()
 	var out []string
@@ -217,7 +247,11 @@ func (m *Model) boardLines(height int) []string {
 	if len(today) == 0 {
 		today = append(today, faint.Render("nothing pinned or waiting on you"))
 	}
-	out = append(out, bold.Render("Today")+"  "+strings.Join(today, "   "), "")
+	out = append(out, bold.Render("Today")+"  "+strings.Join(today, "   "))
+	if m.churn != nil {
+		out = append(out, churnLine(*m.churn))
+	}
+	out = append(out, "")
 
 	const gap = 2
 	colW := (m.width - 2*gap) / 3
