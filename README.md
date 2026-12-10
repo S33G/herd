@@ -239,6 +239,27 @@ Plugins are Go binaries dropped into `~/.herd/plugins/` and enabled in config. E
 
 Each contract is versioned, and plugins negotiate capabilities on start-up. Interface names and methods are proposals until v1.
 
+### Prometheus exporter
+
+`herd-prometheus` ships with Herd as a Sink plugin. Pin it, switch metrics on, and Prometheus can scrape `http://127.0.0.1:9477/metrics`: items by state, loose ends, nudge answers, and, with those modules on, lines added and removed and token spend and session activity per AI tool.
+
+```bash
+task build:plugins && cp bin/herd-prometheus ~/.herd/plugins/
+```
+
+```bash
+herd plugins describe herd-prometheus
+```
+
+```yaml
+metrics:
+  enabled: true
+  addr: 127.0.0.1:9477
+plugins:
+  enabled:
+    herd-prometheus: sha256:…   # the checksum `herd plugins describe` printed
+```
+
 ## Roadmap
 
 | Milestone | What it brings |

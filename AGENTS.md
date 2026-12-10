@@ -58,6 +58,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | Path | What's there |
 | --- | --- |
 | `cmd/herd/` | The single `herd` binary |
+| `cmd/herd-prometheus/` | The Prometheus exporter plugin that ships with Herd |
 | `internal/clock/` | The only place time is read. `Real` and `Fake` |
 | `internal/lifecycle/` | The eight task states, allowed transitions, board columns |
 | `internal/board/` | Board columns, the Today strip and how notes are grouped |
@@ -80,6 +81,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/filesave/` | Turns settled file writes into save events through fsnotify; never reads contents |
 | `internal/aisource/` | Reads Claude Code, Codex and Cursor files for plans, sessions and tokens; never transcripts |
 | `internal/hostsource/` | Asks GitHub and GitLab which reviews wait on you; read-only, token from the environment |
+| `internal/metrics/` | The Prometheus exporter: the snapshot, its text format, and the Sink behind `cmd/herd-prometheus` |
 | `internal/mcp/` | The small MCP server behind `herd mcp`: report_plan and add_note over stdio |
 | `internal/handoff/` | Send to tool: the file target, and which clipboard tool and editor to run |
 | `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |

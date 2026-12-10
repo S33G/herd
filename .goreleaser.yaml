@@ -15,6 +15,14 @@ builds:
     ldflags: ["-s -w -X main.version={{ .Version }}"]
     goos: [darwin, linux, windows]
     goarch: [amd64, arm64]
+  - id: herd-prometheus
+    main: ./cmd/herd-prometheus
+    binary: herd-prometheus
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w"]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
 
 archives:
   - formats: [tar.gz]
