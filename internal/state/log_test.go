@@ -46,3 +46,38 @@ func TestWorkAndStateLogsAreReadByWindow(t *testing.T) {
 		t.Fatalf("changes = %+v", ch)
 	}
 }
+
+func TestWorkTotalsSumEverything(t *testing.T) {
+	db := open(t)
+	ctx := t.Context()
+	t0 := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
+	for _, w := range []state.Work{
+		{At: t0, Kind: "commit", Added: 10, Removed: 2},
+		{At: t0.AddDate(0, 3, 0), Kind: "commit", Tool: "codex", Added: 5},
+		{At: t0, Kind: "session", Tool: "codex", Tokens: 100},
+		{At: t0.AddDate(1, 0, 0), Kind: "session", Tool: "codex", Tokens: 50},
+		{At: t0, Kind: "session", Tool: "claude-code", Tokens: 7},
+	} {
+		if err := db.LogWork(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.WorkTotals(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []state.Total{
+		{Kind: "commit", Count: 1, Added: 10, Removed: 2},
+		{Kind: "commit", Tool: "codex", Count: 1, Added: 5},
+		{Kind: "session", Tool: "claude-code", Count: 1, Tokens: 7},
+		{Kind: "session", Tool: "codex", Count: 2, Tokens: 150},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("totals = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("total %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

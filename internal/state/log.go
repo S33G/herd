@@ -92,3 +92,32 @@ func (d *DB) window(ctx context.Context, query string, from, to time.Time) (*sql
 	return d.db.QueryContext(ctx, query+` WHERE at >= ? AND at < ? ORDER BY at, rowid`,
 		from.UTC().Format(stamp), to.UTC().Format(stamp))
 }
+
+// Total is the work log summed for one kind and tool.
+type Total struct {
+	Kind    string `json:"kind"`
+	Tool    string `json:"tool,omitempty"`
+	Count   int    `json:"count"`
+	Added   int64  `json:"added,omitempty"`
+	Removed int64  `json:"removed,omitempty"`
+	Tokens  int64  `json:"tokens,omitempty"`
+}
+
+// WorkTotals sums the whole work log by kind and tool, in that order.
+func (d *DB) WorkTotals(ctx context.Context) ([]Total, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT kind, tool, COUNT(*), SUM(added), SUM(removed), SUM(tokens)
+		FROM work_log GROUP BY kind, tool ORDER BY kind, tool`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []Total
+	for rows.Next() {
+		var t Total
+		if err := rows.Scan(&t.Kind, &t.Tool, &t.Count, &t.Added, &t.Removed, &t.Tokens); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
