@@ -4,7 +4,9 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -29,6 +31,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/leftover"
+	"herd/internal/metrics"
 	"herd/internal/nudge"
 	"herd/internal/plugin"
 	"herd/internal/state"
@@ -111,10 +114,8 @@ func Run(ctx context.Context, o Options) error {
 		}
 		return watchedRepos(ctx, cfg, c)
 	}
-	var targets map[string]contract.HandoffTarget
-	if cfg.Modules.Handoff {
-		targets = loadHandoffs(ctx, cfg.Plugins, logf)
-	}
+	plugins := loadPlugins(ctx, cfg, logf)
+	targets := plugins.handoffs
 	c, err = core.New(ctx, core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
@@ -163,6 +164,12 @@ func Run(ctx context.Context, o Options) error {
 	}
 	go reloadLoop(ctx, o.Clock, cfg, store, c, logf)
 	startToolSources(ctx, o.Clock, cfg.Sources, c, sdb, logf)
+	if cfg.Metrics.Enabled {
+		if len(plugins.sinks) == 0 {
+			logf("metrics is on, but no sink plugin is enabled: put herd-prometheus in %s and pin it", cfg.Plugins.Dir)
+		}
+		go publishMetrics(ctx, o.Clock, c, plugins.sinks, logf)
+	}
 
 	apiHandler := api.NewServer(c, o.Clock, o.Version)
 	srv := &http.Server{
@@ -199,33 +206,78 @@ func Run(ctx context.Context, o Options) error {
 	return nil
 }
 
-// loadHandoffs starts every enabled, checksum-pinned plugin that is a
-// hand-off target. They stop with ctx. Plugins of other kinds are skipped.
-func loadHandoffs(ctx context.Context, cfg config.Plugins, logf func(string, ...any)) map[string]contract.HandoffTarget {
-	found, err := plugin.Discover(cfg.Dir)
+// loaded is the plugins the daemon started, by what they're for.
+type loaded struct {
+	handoffs map[string]contract.HandoffTarget
+	sinks    map[string]contract.Sink
+}
+
+// loadPlugins starts each enabled, checksum-pinned plugin once, if a
+// switched-on part of Herd uses its kind: hand-off targets for
+// modules.handoff, sinks for metrics. They stop with ctx. Sinks are told
+// where to listen through metrics.AddrEnv.
+func loadPlugins(ctx context.Context, cfg config.Config, logf func(string, ...any)) loaded {
+	out := loaded{handoffs: map[string]contract.HandoffTarget{}, sinks: map[string]contract.Sink{}}
+	use := map[contract.Kind]bool{contract.KindHandoff: cfg.Modules.Handoff, contract.KindSink: cfg.Metrics.Enabled}
+	if !use[contract.KindHandoff] && !use[contract.KindSink] {
+		return out
+	}
+	found, err := plugin.Discover(cfg.Plugins.Dir)
 	if err != nil {
 		logf("plugins: %v", err)
-		return nil
+		return out
 	}
-	out := map[string]contract.HandoffTarget{}
+	env := metrics.AddrEnv + "=" + cmp.Or(cfg.Metrics.Addr, metrics.DefaultAddr)
 	for _, cand := range found {
-		if st, _ := plugin.Check(cand, cfg.Enabled); st != plugin.Enabled {
+		if st, _ := plugin.Check(cand, cfg.Plugins.Enabled); st != plugin.Enabled {
 			continue
 		}
-		p, err := plugin.Load(ctx, cand.Path, contract.KindHandoff, os.Stderr)
+		p, err := plugin.Load(ctx, cand.Path, "", os.Stderr, env)
 		if err != nil {
-			continue // not a hand-off target, or it didn't start
+			logf("plugin %s: %v", cand.Name, err)
+			continue
 		}
-		h, err := p.Handoff()
-		if err != nil {
+		kind := p.Info().Kind
+		if !use[kind] {
 			_ = p.Close()
 			continue
 		}
 		go func() { <-ctx.Done(); _ = p.Close() }()
-		out[cand.Name] = h
-		logf("hand-off target %s loaded", cand.Name)
+		switch kind {
+		case contract.KindHandoff:
+			out.handoffs[cand.Name], _ = p.Handoff()
+			logf("hand-off target %s loaded", cand.Name)
+		case contract.KindSink:
+			out.sinks[cand.Name], _ = p.Sink()
+			logf("sink %s loaded", cand.Name)
+		}
 	}
 	return out
+}
+
+// MetricsEvery is how often sinks are sent a fresh metrics snapshot.
+const MetricsEvery = 15 * time.Second
+
+// publishMetrics sends sinks a snapshot now and every MetricsEvery until
+// ctx ends.
+func publishMetrics(ctx context.Context, clk clock.Clock, c *core.Core, sinks map[string]contract.Sink, logf func(string, ...any)) {
+	for {
+		if snap, err := c.Metrics(ctx); err != nil {
+			logf("metrics: %v", err)
+		} else if body, err := json.Marshal(snap); err == nil {
+			n := contract.Notice{Kind: metrics.NoticeKind, Text: string(body), Time: clk.Now()}
+			for name, s := range sinks {
+				if _, err := s.Deliver(ctx, n); err != nil && ctx.Err() == nil {
+					logf("sink %s: %v", name, err)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-clk.After(MetricsEvery):
+		}
+	}
 }
 
 // Backfill is how far back AI tool history is read the first time a

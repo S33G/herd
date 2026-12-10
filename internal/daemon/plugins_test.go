@@ -16,13 +16,21 @@ import (
 	"herd/internal/clock"
 	"herd/internal/contract/fake"
 	"herd/internal/daemon"
+	"herd/internal/metrics"
 	"herd/internal/plugin"
 )
 
-// TestMain lets this test binary act as a hand-off plugin.
+// TestMain lets this test binary act as a hand-off plugin or as the
+// Prometheus exporter.
 func TestMain(m *testing.M) {
 	if os.Getenv("HERD_TEST_HANDOFF") != "" {
 		if err := plugin.Serve(&fake.Importer{}); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if os.Getenv("HERD_TEST_SINK") != "" {
+		if err := metrics.Main(os.Getenv(metrics.AddrEnv)); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
