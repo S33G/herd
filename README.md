@@ -164,6 +164,8 @@ modules:
   auto_record: true
   handoff: true          # Send to tool: clipboard, editor, file or a plugin
   mcp: true              # let tools report plans in through `herd mcp`
+  churn: false           # lines added and removed this week, on the board
+  token_spend: false     # adds AI token spend per tool to that strip
   file_save: false
   worktrees_and_stashes: true
   local_llm: false

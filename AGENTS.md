@@ -73,6 +73,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/discover/` | Finds repos under scan paths for the discovery module |
 | `internal/leftover/` | Finds stale worktrees, old stashes and unpushed work in a snapshot; read-only |
 | `internal/autorecord/` | Decides when unrecorded work becomes a task and what it is called; pure |
+| `internal/churn/` | The week's tracking strip: lines from commits, token spend per tool, commits credited to tools; pure |
 | `internal/recap/` | Builds the Friday recap from the work and move logs, and writes it as Markdown; pure |
 | `internal/nudge/` | Picks the one nudge to ask and writes the daily digest; pure |
 | `internal/daytime/` | Times of day and quiet hours, shared by config and nudges |
