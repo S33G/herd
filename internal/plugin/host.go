@@ -32,7 +32,7 @@ type Plugin struct {
 const describeTimeout = 10 * time.Second
 
 // Connect speaks to a plugin already being served on conn, checks it is a
-// want plugin, and agrees a contract version.
+// want plugin (any kind when want is empty), and agrees a contract version.
 func Connect(ctx context.Context, conn io.ReadWriteCloser, want contract.Kind) (*Plugin, error) {
 	p := &Plugin{client: rpc.NewClientWithCodec(jsonrpc.NewClientCodec(conn))}
 	p.stop = p.client.Close
@@ -46,11 +46,11 @@ func Connect(ctx context.Context, conn io.ReadWriteCloser, want contract.Kind) (
 		_ = p.client.Close()
 		return nil, err
 	}
-	if p.info.Kind != want {
+	if want != "" && p.info.Kind != want {
 		_ = p.client.Close()
 		return nil, fmt.Errorf("plugin %s is a %s, not a %s", p.info.Name, p.info.Kind, want)
 	}
-	v, err := contract.Negotiate(contract.CoreVersions[want], p.info.Versions)
+	v, err := contract.Negotiate(contract.CoreVersions[p.info.Kind], p.info.Versions)
 	if err != nil {
 		_ = p.client.Close()
 		return nil, fmt.Errorf("plugin %s: %w", p.info.Name, err)
@@ -59,11 +59,12 @@ func Connect(ctx context.Context, conn io.ReadWriteCloser, want contract.Kind) (
 	return p, nil
 }
 
-// Load starts the plugin binary at path and connects to it. The plugin's
-// standard error goes to stderr.
-func Load(ctx context.Context, path string, want contract.Kind, stderr io.Writer) (*Plugin, error) {
+// Load starts the plugin binary at path and connects to it, as Connect
+// does. The plugin's standard error goes to stderr, and env ("KEY=value")
+// is added to its environment.
+func Load(ctx context.Context, path string, want contract.Kind, stderr io.Writer, env ...string) (*Plugin, error) {
 	cmd := exec.Command(path) //nolint:gosec // only enabled, checksum-pinned binaries are loaded
-	cmd.Env = append(os.Environ(), cookieEnv+"="+cookieValue)
+	cmd.Env = append(append(os.Environ(), env...), cookieEnv+"="+cookieValue)
 	cmd.Stderr = stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {

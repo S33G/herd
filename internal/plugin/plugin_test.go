@@ -218,3 +218,19 @@ func TestEmptyListsCrossTheWire(t *testing.T) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
+
+func TestLoadPassesEnvAndCanTakeAnyKind(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the env given to Load makes this binary act as a plugin.
+	p, err := plugin.Load(t.Context(), exe, "", io.Discard, "HERD_TEST_PLUGIN="+string(contract.KindSink))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close() //nolint:errcheck // test
+	if p.Info().Kind != contract.KindSink {
+		t.Fatalf("kind = %s", p.Info().Kind)
+	}
+}
