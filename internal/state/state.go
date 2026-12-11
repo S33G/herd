@@ -40,6 +40,12 @@ var migrations = []string{
 	 CREATE INDEX state_log_at ON state_log (at);`,
 	`CREATE TABLE tool_reports (tool TEXT NOT NULL, key TEXT NOT NULL, item TEXT NOT NULL, sum TEXT NOT NULL,
 	   at TEXT NOT NULL, PRIMARY KEY (tool, key));`,
+	`CREATE TABLE mesh_items (id TEXT PRIMARY KEY, stamp TEXT NOT NULL, base TEXT NOT NULL, sum TEXT NOT NULL,
+	   gone INTEGER NOT NULL, other TEXT NOT NULL, other_from TEXT NOT NULL, seq INTEGER NOT NULL);
+	 CREATE INDEX mesh_items_seq ON mesh_items (seq);
+	 CREATE TABLE mesh_peers (name TEXT PRIMARY KEY, cursor INTEGER NOT NULL, ok_at TEXT NOT NULL,
+	   err TEXT NOT NULL, err_at TEXT NOT NULL);
+	 CREATE TABLE mesh_reports (node TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);`,
 }
 
 // DB is the open state database.
