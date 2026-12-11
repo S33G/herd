@@ -47,6 +47,7 @@ func init() {
 		{"mcp", "[--tool name]", "the MCP server a tool starts to report its plans to Herd", cmdMCP},
 		{"nudge", "[--space s] [keep|park|later <ref> | drop <ref> <why> | snooze <ref> <1d|1w|date>]", "show or answer the one gentle question Herd has", cmdNudge},
 		{"recap", "[--by project|day|tool] [--space s] [--back weeks]", "the Friday recap of a week, as Markdown to paste", cmdRecap},
+		{"graph", "[--by people|tools] [--space s]", "each open plan once, by repo, with who made it and its notes", cmdGraph},
 		{"resume", "<ref>", "pick up where you left off on a task", cmdResume},
 		{"send", "<ref> [clipboard|editor|file [dir]|<plugin>]", "hand a plan to another tool", cmdSend},
 		{"timebox", "[start <ref> [25m] | pause|resume|cancel <ref> | extend <ref> <10m>]", "put a time box on a task, or list them", cmdTimebox},
