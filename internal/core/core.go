@@ -78,6 +78,10 @@ type Options struct {
 	// Location is the time zone for quiet hours and the digest. Nil
 	// means UTC.
 	Location *time.Location
+	// Mesh is the sync engine when the mesh is on, with this machine's
+	// name and the transport it runs over. Nil means the mesh is off.
+	Mesh                    Mesh
+	MeshName, MeshTransport string
 }
 
 // Core is the running state.
@@ -106,6 +110,9 @@ type Core struct {
 	mcp           bool
 	churn         bool
 	tokenSpend    bool
+	mesh          Mesh
+	meshName      string
+	meshTransport string
 	handoffDir    string
 	handoffs      map[string]contract.HandoffTarget
 	watched       func() []string
@@ -151,7 +158,8 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		mcp:        o.MCP,
 		churn:      o.Churn,
 		tokenSpend: o.TokenSpend,
-		handoff:    o.Handoff, handoffDir: o.HandoffDir, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
+		mesh:       o.Mesh, meshName: o.MeshName, meshTransport: o.MeshTransport,
+		handoff: o.Handoff, handoffDir: o.HandoffDir, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
 		states: map[ulid.ULID]lifecycle.State{},
 	}
 	changes, err := c.store.Watch(ctx)

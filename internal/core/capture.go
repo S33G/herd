@@ -18,7 +18,11 @@ type ModuleOffError struct {
 }
 
 func (e *ModuleOffError) Error() string {
-	return fmt.Sprintf("%s is off: set modules.%s: true in config.yaml", e.Module, e.Key)
+	key := e.Key
+	if !strings.Contains(key, ".") {
+		key = "modules." + key
+	}
+	return fmt.Sprintf("%s is off: set %s: true in config.yaml", e.Module, key)
 }
 
 func (c *Core) needCapture() error {
