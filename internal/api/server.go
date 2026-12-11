@@ -25,6 +25,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
+	"herd/internal/mesh"
 	"herd/internal/recap"
 	"herd/internal/state"
 )
@@ -75,6 +76,9 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/items/{ref}/send", s.send)
 	s.mux.HandleFunc("GET /v1/handoff-targets", s.handoffTargets)
 	s.mux.HandleFunc("POST /v1/report", s.report)
+	s.mux.HandleFunc("GET /v1/mesh", s.meshStatus)
+	s.mux.HandleFunc("GET /v1/conflicts", s.conflicts)
+	s.mux.HandleFunc("POST /v1/items/{ref}/resolve", s.resolve)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -332,7 +336,7 @@ func fail(w http.ResponseWriter, err error) {
 		code = http.StatusForbidden
 	case errors.Is(err, core.ErrRunsWhereYouAre):
 		code = http.StatusBadRequest
-	case errors.Is(err, contract.ErrNotFound), errors.Is(err, core.ErrNoLooseEnd), errors.Is(err, core.ErrNoTimebox), errors.Is(err, core.ErrNoTarget):
+	case errors.Is(err, contract.ErrNotFound), errors.Is(err, mesh.ErrNoConflict), errors.Is(err, core.ErrNoLooseEnd), errors.Is(err, core.ErrNoTimebox), errors.Is(err, core.ErrNoTarget):
 		code = http.StatusNotFound
 	case errors.Is(err, core.ErrNotAuto):
 		code = http.StatusConflict
@@ -721,4 +725,34 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, ReportReply{Item: FromItem(got.Item), Created: got.Created, Kept: got.Kept})
+}
+
+func (s *Server) meshStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.core.MeshStatus(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, st)
+}
+
+func (s *Server) conflicts(w http.ResponseWriter, r *http.Request) {
+	cs, err := s.core.Conflicts(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, cs)
+}
+
+func (s *Server) resolve(w http.ResponseWriter, r *http.Request) {
+	var req ResolveRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := s.core.ResolveConflict(r.Context(), r.PathValue("ref"), req.Body); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

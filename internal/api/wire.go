@@ -8,6 +8,7 @@ import (
 	"herd/internal/core"
 	"herd/internal/graph"
 	"herd/internal/item"
+	"herd/internal/mesh"
 	"herd/internal/nudge"
 	"herd/internal/recap"
 	"herd/internal/state"
@@ -303,4 +304,15 @@ type RecapOptions struct {
 	Space string
 	By    string // project, day or tool; empty means project
 	Back  int    // weeks back; 0 is this week
+}
+
+// MeshStatus is how syncing with your other machines is going.
+type MeshStatus = core.MeshStatus
+
+// Conflict is an item edited on two machines while they were apart.
+type Conflict = mesh.Conflict
+
+// ResolveRequest settles a conflict with the body you picked or merged.
+type ResolveRequest struct {
+	Body string `json:"body"`
 }

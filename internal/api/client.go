@@ -383,3 +383,20 @@ func (c *Client) Report(ctx context.Context, r ReportRequest) (ReportReply, erro
 	var out ReportReply
 	return out, c.do(ctx, http.MethodPost, "/v1/report", r, &out)
 }
+
+// Mesh returns how syncing with your other machines is going.
+func (c *Client) Mesh(ctx context.Context) (MeshStatus, error) {
+	var st MeshStatus
+	return st, c.do(ctx, http.MethodGet, "/v1/mesh", nil, &st)
+}
+
+// Conflicts lists items edited on two machines while they were apart.
+func (c *Client) Conflicts(ctx context.Context) ([]Conflict, error) {
+	var cs []Conflict
+	return cs, c.do(ctx, http.MethodGet, "/v1/conflicts", nil, &cs)
+}
+
+// Resolve settles an item's conflict with the body you picked or merged.
+func (c *Client) Resolve(ctx context.Context, ref, body string) error {
+	return c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/resolve", ResolveRequest{Body: body}, nil)
+}
