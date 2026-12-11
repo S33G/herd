@@ -6,6 +6,7 @@ import (
 
 	"herd/internal/churn"
 	"herd/internal/core"
+	"herd/internal/graph"
 	"herd/internal/item"
 	"herd/internal/nudge"
 	"herd/internal/recap"
@@ -283,6 +284,16 @@ func NewAutoCard(its []item.Item) AutoCard {
 // Churn is a week's tracking strip: lines added and removed, and token
 // spend when that part is on.
 type Churn = churn.Week
+
+// Graph is the plan graph: one node per open task, grouped by repo.
+type Graph = graph.Graph
+
+// GraphOptions pick the space and the creator filter (people, tools, or
+// empty for both).
+type GraphOptions struct {
+	Space string
+	By    string
+}
 
 // Recap is the Friday recap; Markdown writes it for pasting.
 type Recap = recap.Report

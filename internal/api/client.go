@@ -282,6 +282,15 @@ func (c *Client) Churn(ctx context.Context, back int) (Churn, error) {
 	return w, c.do(ctx, http.MethodGet, "/v1/churn?back="+strconv.Itoa(back), nil, &w)
 }
 
+// Graph returns the plan graph.
+func (c *Client) Graph(ctx context.Context, o GraphOptions) (Graph, error) {
+	q := url.Values{}
+	q.Set("space", o.Space)
+	q.Set("by", o.By)
+	var g Graph
+	return g, c.do(ctx, http.MethodGet, "/v1/graph?"+q.Encode(), nil, &g)
+}
+
 // Auto returns the "Herd noticed" card of auto-recorded tasks.
 func (c *Client) Auto(ctx context.Context) (AutoCard, error) {
 	var card AutoCard
