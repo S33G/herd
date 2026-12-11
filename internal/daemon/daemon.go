@@ -31,6 +31,7 @@ import (
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/leftover"
+	"herd/internal/mesh"
 	"herd/internal/metrics"
 	"herd/internal/nudge"
 	"herd/internal/plugin"
@@ -114,9 +115,18 @@ func Run(ctx context.Context, o Options) error {
 		}
 		return watchedRepos(ctx, cfg, c)
 	}
+	var meshEngine *mesh.Engine
+	var meshName, meshTransport string
+	if cfg.Mesh.Enabled {
+		meshEngine, meshName, meshTransport, err = newMesh(o.Clock, o.Home, cfg.Mesh, home, sdb, nil, logf)
+		if err != nil {
+			_ = l.Close()
+			return fmt.Errorf("mesh: %w", err)
+		}
+	}
 	plugins := loadPlugins(ctx, cfg, logf)
 	targets := plugins.handoffs
-	c, err = core.New(ctx, core.Options{
+	opts := core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
 		SpacesFor:      func(p string) []string { return spacesFor(cfg, p) },
@@ -143,12 +153,24 @@ func Run(ctx context.Context, o Options) error {
 			SpaceQuietHours: cfg.Nudges.SpaceQuietHours,
 		},
 		Location: loc,
-	})
+	}
+	if meshEngine != nil {
+		opts.Mesh, opts.MeshName, opts.MeshTransport = meshEngine, meshName, meshTransport
+	}
+	c, err = core.New(ctx, opts)
 	if err != nil {
 		_ = l.Close()
 		return err
 	}
 	go sweepLoop(ctx, o.Clock, c, logf)
+	if meshEngine != nil {
+		go func() {
+			if err := meshEngine.Run(ctx); err != nil {
+				logf("mesh: %v", err)
+			}
+		}()
+		logf("mesh on as %s over %s, %d peers", meshName, meshTransport, len(cfg.Mesh.Peers))
+	}
 	if cfg.Modules.Discovery {
 		go discoveryLoop(ctx, o.Clock, time.Duration(cfg.Scan.Interval), c, logf)
 	}
