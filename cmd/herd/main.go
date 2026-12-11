@@ -71,6 +71,7 @@ func init() {
 		{"search", "[--space s] [--state s] <words>", "search everything", cmdSearch},
 		{"rescan", "", "re-read item files edited outside Herd", cmdRescan},
 		{"service", "print|install", "start the daemon at login", cmdService},
+		{"mesh", "[init <name> | invite <name> [dir] | join <dir>]", "sync with your other machines: status, or set up certs", cmdMesh},
 		{"plugins", "[describe <name>]", "list plugins, or ask one what it is", cmdPlugins},
 		{"states", "", "list lifecycle states and their board column", cmdStates},
 		{"version", "", "print the version", cmdVersion},

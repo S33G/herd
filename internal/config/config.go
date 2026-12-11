@@ -201,6 +201,10 @@ func Default() Config {
 	}
 }
 
+// MeshDir is the folder under home holding this machine's mesh cert and,
+// on the machine that started the mesh, its CA.
+func MeshDir(home string) string { return filepath.Join(home, "mesh") }
+
 // Home returns Herd's home folder: $HERD_HOME, or ~/.herd.
 func Home() (string, error) {
 	if h := os.Getenv("HERD_HOME"); h != "" {
