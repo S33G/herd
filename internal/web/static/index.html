@@ -15,6 +15,7 @@
       <button type="button" data-col="doing" aria-current="true">Doing</button>
       <button type="button" data-col="done">Done</button>
     </nav>
+    <button type="button" id="view" class="view" aria-pressed="false">Graph</button>
     <label class="space">space
       <select id="space"><option value="">All</option></select>
     </label>
@@ -57,6 +58,20 @@
         </div>
       </form>
     </aside>
+  </main>
+
+  <main class="graph" id="graph" hidden>
+    <div class="graph-head">
+      <h2>Plans by repo</h2>
+      <label>made by
+        <select id="graph-by">
+          <option value="">people and tools</option>
+          <option value="people">people</option>
+          <option value="tools">tools</option>
+        </select>
+      </label>
+    </div>
+    <div id="graph-rows" class="graph-rows"></div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

@@ -11,7 +11,12 @@ const right = { todo: "moving", doing: "done" };
 const left = { doing: "going_cold", done: "captured" };
 
 const $ = (sel) => document.querySelector(sel);
-const state = { space: localStorage.getItem("herd.space") || "", col: "doing" };
+const state = {
+  space: localStorage.getItem("herd.space") || "",
+  col: "doing",
+  view: localStorage.getItem("herd.view") || "board",
+  by: localStorage.getItem("herd.by") || "",
+};
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -203,6 +208,69 @@ function drawChurn(w) {
     el("span", { class: "age", text: [t.added || t.removed ? `+${t.added} −${t.removed}` : "", t.tokens ? `${tokens(t.tokens)} tokens` : ""].filter(Boolean).join(" · ") }))));
 }
 
+// drawGraph shows each open plan once, grouped by repo, with who made it,
+// who else worked on it, and its notes beside it.
+function drawGraph(g, targets) {
+  const usable = targets.filter((t) => t !== "editor");
+  const plans = new Map(g.plans.map((n) => [n.id, n]));
+  const notes = new Map();
+  for (const n of g.notes) {
+    if (!notes.has(n.parent)) notes.set(n.parent, []);
+    notes.get(n.parent).push(n);
+  }
+  const rows = $("#graph-rows");
+  rows.replaceChildren(...g.repos.map((r) => {
+    const ids = r.plans.filter((id) => plans.has(id));
+    const nodes = ids.map((id) => {
+      const n = plans.get(id);
+      const folded = [
+        n.commits && `${n.commits} commit${n.commits === 1 ? "" : "s"}`,
+        n.sessions && `${n.sessions} session${n.sessions === 1 ? "" : "s"}`,
+        n.handoffs && `sent ${n.handoffs}×`,
+        n.tokens && `${tokens(n.tokens)} tokens`,
+      ].filter(Boolean).join(" · ");
+      const node = el("li", { class: `node ${n.state}`, id: `node-${n.id}` },
+        el("div", { class: "line" },
+          el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[n.state] || "·" }),
+          el("span", { class: "title", text: n.title })),
+        el("div", { class: "who" },
+          el("span", { class: `by ${n.created_by === "you" ? "person" : "tool"}`, text: `Created by ${n.created_by}` }),
+          n.worked_on && n.worked_on.length ? el("span", { text: ` · also ${n.worked_on.join(", ")}` }) : ""),
+        folded ? el("div", { class: "age", text: folded }) : "");
+      if (n.plan && usable.length) {
+        const pick = el("select", { "aria-label": `Send ${n.title} to a tool` },
+          el("option", { value: "", text: "Send to…" }), ...usable.map((t) => el("option", { value: t, text: t })));
+        pick.addEventListener("change", () => {
+          const target = pick.value;
+          pick.value = "";
+          if (target) sendPlan(n, target).catch((err) => toast(err.message));
+        });
+        node.append(pick);
+      }
+      return node;
+    });
+    const side = ids.flatMap((id) => (notes.get(id) || []).map((nt) => el("li", { title: `on ${plans.get(id).title}` },
+      el("span", { class: "title", text: nt.title }), el("span", { class: "age", text: nt.by }))));
+    return el("section", { class: "graph-row" },
+      el("h3", { class: "repo", title: r.path || "", text: r.name }),
+      el("ul", { class: "nodes" }, ...nodes),
+      el("ul", { class: "notes" }, ...(side.length ? side : [el("li", { class: "quiet", text: "No notes." })])));
+  }));
+  if (!g.repos.length) rows.append(el("p", { class: "quiet", text: "No open plans here." }));
+}
+
+function showView(view) {
+  state.view = view;
+  localStorage.setItem("herd.view", view);
+  const graph = view === "graph";
+  $("#graph").hidden = !graph;
+  $(".layout").hidden = graph;
+  $(".today").hidden = graph;
+  $(".tabs").hidden = graph;
+  $("#view").setAttribute("aria-pressed", String(graph));
+  $("#view").textContent = graph ? "Board" : "Graph";
+}
+
 function drawSpaces(items) {
   const names = new Set();
   for (const it of items) for (const s of it.spaces || []) names.add(s);
@@ -224,6 +292,9 @@ async function load() {
     Promise.all([api("GET", "/v1/items"), api("GET", "/v1/handoff-targets")]).then(([items, targets]) => {
       drawSpaces(items || []);
       drawPlans(items || [], targets || []);
+      if (state.view !== "graph") return null;
+      const gq = `${q}&by=${encodeURIComponent(state.by)}`;
+      return api("GET", `/v1/graph${gq}`).then((g) => drawGraph(g, targets || []));
     }),
   ]).catch((err) => toast(err.message)).finally(() => { loading = null; });
   return loading;
@@ -275,6 +346,12 @@ $("#space").addEventListener("change", (e) => {
   load();
 });
 for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => showCol(b.dataset.col));
+$("#view").addEventListener("click", () => { showView(state.view === "graph" ? "board" : "graph"); load(); });
+$("#graph-by").addEventListener("change", (e) => {
+  state.by = e.target.value;
+  localStorage.setItem("herd.by", state.by);
+  load();
+});
 
 // Swipe between columns on a phone.
 let startX = null;
@@ -290,5 +367,7 @@ $("#board").addEventListener("touchend", (e) => {
 });
 
 showCol(state.col);
+showView(state.view);
+$("#graph-by").value = state.by;
 load();
 follow();
