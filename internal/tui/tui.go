@@ -55,17 +55,21 @@ type Model struct {
 	spaces []string
 	parked bool
 
-	board   api.Board
-	items   []api.Item // everything, for notes, parents and spaces
-	loose   []api.LooseEnd
-	nudge   *api.Nudge
-	boxes   []api.Timebox
-	churn   *api.Churn // nil while the module is off
-	ticking bool       // a one-second tick is on its way, for the countdown
-	resume  *api.Resume
-	recap   *api.Recap
-	results []api.Item
-	query   string
+	board api.Board
+	items []api.Item // everything, for notes, parents and spaces
+	loose []api.LooseEnd
+	nudge *api.Nudge
+	boxes []api.Timebox
+	churn *api.Churn // nil while the module is off
+	// conflicts are items edited on two machines while apart; settling
+	// is the one on screen.
+	conflicts []api.Conflict
+	settling  *api.Conflict
+	ticking   bool // a one-second tick is on its way, for the countdown
+	resume    *api.Resume
+	recap     *api.Recap
+	results   []api.Item
+	query     string
 
 	col, row int // board cursor: column 0-2, row within it
 	sel      int // cursor on the notes, loose ends and search screens
@@ -105,6 +109,7 @@ type loadedMsg struct {
 	nudge *api.Nudge
 	boxes []api.Timebox
 	churn *api.Churn
+	confl []api.Conflict
 	err   error
 }
 
@@ -155,6 +160,7 @@ func (m *Model) load() tea.Cmd {
 		if w, err := m.b.Churn(m.ctx, 0); err == nil {
 			msg.churn = &w // otherwise the module is off, and there's no strip
 		}
+		msg.confl, _ = m.b.Conflicts(m.ctx) // an error means the mesh is off
 		return msg
 	}
 }
@@ -190,6 +196,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.board, m.items, m.loose, m.nudge, m.boxes, m.churn = msg.board, msg.items, msg.loose, msg.nudge, msg.boxes, msg.churn
+		m.conflicts = msg.confl
 		m.spaces = spacesOf(msg.items)
 		m.clamp()
 		return m, m.tick()
@@ -209,6 +216,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.resume = &msg.res
+	case mergedMsg:
+		return m, m.merged(msg)
 	case exportedMsg:
 		if msg.err != nil {
 			m.status = msg.err.Error()
@@ -302,6 +311,9 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 	s := k.String()
+	if m.settling != nil {
+		return m.settleKey(s)
+	}
 	if m.answering {
 		if s == "esc" || s == "q" || s == "ctrl+c" {
 			m.answering = false
@@ -333,6 +345,11 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.sendKey()
 	case "n":
 		m.answering = m.nudge != nil
+	case "m":
+		if len(m.conflicts) > 0 {
+			c := m.conflicts[0]
+			m.settling = &c
+		}
 	case "1":
 		m.screen = boardScreen
 	case "2":

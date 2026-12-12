@@ -38,6 +38,8 @@ type fake struct {
 	boxes  []api.Timebox
 	churn  *api.Churn
 	events chan api.Event
+
+	conflicts []api.Conflict
 }
 
 func (f *fake) Churn(context.Context, int) (api.Churn, error) {
@@ -832,5 +834,62 @@ func TestChurnStripOnTheBoard(t *testing.T) {
 	}
 	if plain := screen(start(t, seeded(), tui.Options{})); strings.Contains(plain, "This week") {
 		t.Error("the strip shows with churn off")
+	}
+}
+
+func (f *fake) Conflicts(context.Context) ([]api.Conflict, error) {
+	if f.conflicts == nil {
+		return nil, &api.StatusError{Code: http.StatusForbidden, Message: "The mesh is off"}
+	}
+	return f.conflicts, nil
+}
+
+func (f *fake) Resolve(_ context.Context, ref, body string) error {
+	f.call("resolve", ref+" "+body)
+	f.conflicts = []api.Conflict{}
+	return nil
+}
+
+func TestSettlingAConflict(t *testing.T) {
+	f := seeded()
+	f.conflicts = []api.Conflict{{ShortID: "C0N1", Title: "Plan the migration", Body: "on devbox\n", Other: "on laptop\n", From: "laptop"}}
+	m := start(t, f, tui.Options{})
+	if s := screen(m); !strings.Contains(s, "Plan the migration was edited on two machines") || !strings.Contains(s, "m to settle") {
+		t.Fatalf("no conflict line:\n%s", s)
+	}
+	m = run(t, m, key("m"))
+	s := screen(m)
+	for _, want := range []string{"Kept, the later edit", "on devbox", "Set aside, from laptop", "on laptop", "o use the other"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("conflict view lacks %q:\n%s", want, s)
+		}
+	}
+	m = run(t, m, key("o"))
+	if f.calls["resolve"] != "C0N1 on laptop\n" {
+		t.Fatalf("resolve = %q", f.calls["resolve"])
+	}
+	if s := screen(m); strings.Contains(s, "edited on two machines") {
+		t.Fatalf("still showing the conflict:\n%s", s)
+	}
+}
+
+func TestMergingAConflictInTheEditor(t *testing.T) {
+	f := seeded()
+	f.conflicts = []api.Conflict{{ShortID: "C0N1", Title: "Plan", Body: "theirs\n", Other: "mine\n", From: "laptop"}}
+	t.Setenv("VISUAL", "myedit")
+	m := start(t, f, tui.Options{Exec: func(argv []string, _ string, done func(error) tea.Msg) tea.Cmd {
+		if argv[0] != "myedit" {
+			t.Errorf("ran %v", argv)
+		}
+		b, _ := os.ReadFile(argv[1])
+		if !strings.Contains(string(b), "theirs") || !strings.Contains(string(b), "mine") {
+			t.Errorf("the editor got %q", b)
+		}
+		_ = os.WriteFile(argv[1], []byte("both\n"), 0o600)
+		return func() tea.Msg { return done(nil) }
+	}})
+	m = run(t, m, key("m"), key("e"))
+	if f.calls["resolve"] != "C0N1 both\n" {
+		t.Fatalf("resolve = %q\n%s", f.calls["resolve"], screen(m))
 	}
 }

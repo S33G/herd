@@ -34,6 +34,8 @@ type Backend interface {
 	Export(ctx context.Context, ref string) (api.Export, error)
 	Send(ctx context.Context, ref string, r api.SendRequest) (api.SendReply, error)
 	Events(ctx context.Context) (<-chan api.Event, error)
+	Conflicts(ctx context.Context) ([]api.Conflict, error)
+	Resolve(ctx context.Context, ref, body string) error
 }
 
 var _ Backend = (*api.Client)(nil)

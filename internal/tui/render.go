@@ -78,6 +78,8 @@ func (m *Model) render() string {
 	switch {
 	case m.help:
 		content = helpLines()
+	case m.settling != nil:
+		content = conflictLines(*m.settling)
 	case m.resume != nil:
 		content = resumeLines(*m.resume)
 	case m.recap != nil:
@@ -145,6 +147,9 @@ func (m *Model) statusLine() string {
 	if m.prompt != nil {
 		return m.prompt.view()
 	}
+	if m.status == "" && len(m.conflicts) > 0 {
+		return nudgeStyle.Render("⚠ "+m.conflicts[0].Title+" was edited on two machines") + faint.Render("  m to settle")
+	}
 	if m.status == "" && m.nudge != nil {
 		return nudgeStyle.Render("? "+m.nudge.Question) + faint.Render("  n to answer")
 	}
@@ -155,6 +160,8 @@ func (m *Model) keys() string {
 	switch {
 	case m.prompt != nil:
 		return "enter to confirm · esc to cancel"
+	case m.settling != nil:
+		return "k keep the later · o use the other · e merge in your editor · esc later"
 	case m.answering:
 		return m.answerHints()
 	case m.recap != nil:
@@ -187,6 +194,7 @@ func helpLines() []string {
 		{"S", "send the plan to another tool"},
 		{"b / B", "time box the task; pause or resume the box"},
 		{"n", "answer the nudge: keep, park, drop, snooze or later"},
+		{"m", "settle an item edited on two machines while they were apart"},
 		{"!", "needs you"},
 		{"z", "park it"},
 		{"D", "drop it, saying why"},
@@ -519,6 +527,20 @@ func resumeLines(r api.Resume) []string {
 	}
 	if r.RepoError != "" {
 		out = append(out, "", faint.Render("Couldn't read the repo: "+r.RepoError))
+	}
+	return out
+}
+
+// conflictLines shows both versions of a body edited on two machines.
+func conflictLines(c api.Conflict) []string {
+	out := []string{bold.Render(c.Title) + faint.Render("  edited on two machines while they were apart"), ""}
+	out = append(out, bold.Render("Kept, the later edit:"))
+	for _, l := range strings.Split(strings.TrimRight(c.Body, "\n"), "\n") {
+		out = append(out, "  "+l)
+	}
+	out = append(out, "", bold.Render("Set aside, from "+c.From+":"))
+	for _, l := range strings.Split(strings.TrimRight(c.Other, "\n"), "\n") {
+		out = append(out, "  "+l)
 	}
 	return out
 }
