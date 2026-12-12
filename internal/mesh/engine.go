@@ -493,11 +493,12 @@ func (e *Engine) write(ctx context.Context, it item.Item, rec state.MeshRecord) 
 // Conflict is an item whose body was edited on two machines while they
 // were apart. The item holds the later edit; Other is the one set aside.
 type Conflict struct {
-	ID    ulid.ULID `json:"id"`
-	Title string    `json:"title"`
-	Body  string    `json:"body"`
-	Other string    `json:"other"`
-	From  string    `json:"from"` // the machine Other came from
+	ID      ulid.ULID `json:"id"`
+	ShortID string    `json:"short_id"`
+	Title   string    `json:"title"`
+	Body    string    `json:"body"`
+	Other   string    `json:"other"`
+	From    string    `json:"from"` // the machine Other came from
 }
 
 // Conflicts lists items waiting for you to pick a body or merge them.
@@ -519,7 +520,7 @@ func (e *Engine) Conflicts(ctx context.Context) ([]Conflict, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, Conflict{ID: uid, Title: it.Title, Body: it.Body, Other: r.Other, From: r.OtherFrom})
+		out = append(out, Conflict{ID: uid, ShortID: it.ShortID(), Title: it.Title, Body: it.Body, Other: r.Other, From: r.OtherFrom})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID.Compare(out[j].ID) < 0 })
 	return out, nil
