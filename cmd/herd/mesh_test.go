@@ -75,3 +75,34 @@ func TestMeshJoinWontSwapMachines(t *testing.T) {
 		t.Fatalf("renewing the same machine: %d %q", code, errOut)
 	}
 }
+
+func TestMeshConflictsAndStatusFromTheDaemon(t *testing.T) {
+	home := shortHome(t)
+	cfg := "mesh:\n  enabled: true\n  name: laptop\n  transport: plain\n  listen: 127.0.0.1:0\n  peers:\n    - {name: devbox, addr: \"127.0.0.1:1\"}\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withDaemonAt(t, home)
+
+	out, errOut, code := herd(t, home, "mesh")
+	if code != 0 || !strings.Contains(out, "laptop") || !strings.Contains(out, "devbox") || !strings.Contains(out, "Conflicts: none") {
+		t.Fatalf("status: %d %q\n%s", code, errOut, out)
+	}
+	if out, _, code := herd(t, home, "mesh", "conflicts"); code != 0 || !strings.Contains(out, "No conflicts") {
+		t.Fatalf("conflicts: %d\n%s", code, out)
+	}
+	ref, _, _ := herd(t, home, "add", "Calm task")
+	if _, errOut, code := herd(t, home, "mesh", "resolve", strings.Fields(ref)[0], "keep"); code != 1 || !strings.Contains(errOut, "no conflict") {
+		t.Fatalf("resolve a calm task: %d %q", code, errOut)
+	}
+	if _, _, code := herd(t, home, "mesh", "resolve", "x", "sideways"); code != 2 {
+		t.Fatalf("bad choice: %d", code)
+	}
+}
+
+func TestMeshConflictsWhileOffSaysHowToTurnItOn(t *testing.T) {
+	home := withDaemonAt(t, shortHome(t))
+	if _, errOut, code := herd(t, home, "mesh", "conflicts"); code != 1 || !strings.Contains(errOut, "mesh.enabled") {
+		t.Fatalf("%d %q", code, errOut)
+	}
+}

@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"herd/internal/api"
 	"herd/internal/clock"
 	"herd/internal/config"
 	"herd/internal/transport"
@@ -28,6 +32,10 @@ func cmdMesh(e env, args []string) error {
 		return meshInvite(e, clk, dir, args[1], out)
 	case args[0] == "join" && len(args) == 2:
 		return meshJoin(e, dir, args[1])
+	case args[0] == "conflicts" && len(args) == 1:
+		return meshConflicts(e)
+	case args[0] == "resolve" && len(args) >= 3:
+		return meshResolve(e, args[1], args[2:])
 	}
 	return errUsage
 }
@@ -110,10 +118,17 @@ func meshStatus(e env, dir string) error {
 		tr = transport.NameMTLS
 	}
 	fmt.Fprintf(e.stdout, "Mesh: %s, over %s\n", on, tr)
-	if id, err := transport.LoadIdentity(dir); err == nil {
+	id, idErr := transport.LoadIdentity(dir)
+	if idErr == nil {
 		fmt.Fprintf(e.stdout, "This machine: %s (cert expires %s)\n", id.Name(), id.Expires().Format("2 Jan 2006"))
 	} else if tr == transport.NameMTLS {
 		fmt.Fprintln(e.stdout, "This machine has no mesh cert yet: run herd mesh init, or herd mesh join.")
+	}
+	if st, err := client(e).Mesh(context.Background()); err == nil {
+		if idErr != nil {
+			fmt.Fprintf(e.stdout, "This machine: %s\n", st.Name)
+		}
+		return meshLive(e, st)
 	}
 	if len(cfg.Mesh.Peers) == 0 {
 		fmt.Fprintln(e.stdout, "Peers: none listed")
@@ -125,4 +140,98 @@ func meshStatus(e env, dir string) error {
 	}
 	fmt.Fprintf(e.stdout, "Peers: %s\n", strings.Join(names, ", "))
 	return nil
+}
+
+// meshLive shows what the running daemon says about each peer.
+func meshLive(e env, st api.MeshStatus) error {
+	if len(st.Peers) == 0 {
+		fmt.Fprintln(e.stdout, "Peers: none listed")
+	}
+	for _, p := range st.Peers {
+		line := "never synced"
+		if !p.OKAt.IsZero() {
+			line = "synced " + p.OKAt.Local().Format("2 Jan 15:04")
+		}
+		if p.Err != "" {
+			line += "; last try failed: " + p.Err
+		}
+		fmt.Fprintf(e.stdout, "Peer %s (%s): %s\n", p.Name, p.Addr, line)
+	}
+	if st.Conflicts == 0 {
+		fmt.Fprintln(e.stdout, "Conflicts: none")
+	} else {
+		fmt.Fprintf(e.stdout, "Conflicts: %d, see herd mesh conflicts\n", st.Conflicts)
+	}
+	return nil
+}
+
+func meshConflicts(e env) error {
+	cs, err := client(e).Conflicts(context.Background())
+	if err != nil {
+		return err
+	}
+	if len(cs) == 0 {
+		fmt.Fprintln(e.stdout, "No conflicts.")
+		return nil
+	}
+	for _, c := range cs {
+		fmt.Fprintf(e.stdout, "%s  %s\n  kept (the later edit):\n%s  set aside (from %s):\n%s\n",
+			c.ShortID, c.Title, indent(c.Body), c.From, indent(c.Other))
+	}
+	fmt.Fprintln(e.stdout, "Settle one with: herd mesh resolve <ref> keep|other|--body-file <merged.md>")
+	return nil
+}
+
+func meshResolve(e env, ref string, args []string) error {
+	ctx := context.Background()
+	c := client(e)
+	var body string
+	switch {
+	case len(args) == 1 && (args[0] == "keep" || args[0] == "other"):
+		cs, err := c.Conflicts(ctx)
+		if err != nil {
+			return err
+		}
+		it, err := c.Get(ctx, ref)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, cf := range cs {
+			if cf.ID.String() == it.ID {
+				body, found = cf.Body, true
+				if args[0] == "other" {
+					body = cf.Other
+				}
+			}
+		}
+		if !found {
+			return errors.New("no conflict on that item")
+		}
+	default:
+		fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		file := fs.String("body-file", "", "the merged body")
+		if err := fs.Parse(args); err != nil || *file == "" || fs.NArg() != 0 {
+			return errUsage
+		}
+		data, err := os.ReadFile(*file) //nolint:gosec // a file the person named
+		if err != nil {
+			return err
+		}
+		body = string(data)
+	}
+	if err := c.Resolve(ctx, ref, body); err != nil {
+		return err
+	}
+	fmt.Fprintln(e.stdout, "Settled. Your other machines take it on their next sync.")
+	return nil
+}
+
+func indent(s string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		b.WriteString("    " + line + "\n")
+	}
+	return b.String()
 }
