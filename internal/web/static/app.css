@@ -88,6 +88,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem; }
 .nudge { border-color: var(--amber); }
 .nudge p { margin: 0 0 0.6rem; }
+.conflicts { border-color: var(--amber); }
+.conflicts .conflict + .conflict { border-top: 1px solid var(--line); margin-top: 0.6rem; padding-top: 0.6rem; }
+.conflicts pre { white-space: pre-wrap; margin: 0.2rem 0 0.5rem; padding: 0.4rem; border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85rem; max-height: 10rem; overflow: auto; }
+.conflicts textarea { width: 100%; min-height: 8rem; font: inherit; font-size: 0.85rem; box-sizing: border-box; }
 .row { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .loose li, .plans li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0; }
 .loose .title, .plans .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

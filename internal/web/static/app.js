@@ -130,6 +130,35 @@ function drawNudge(reply) {
   box.hidden = false;
 }
 
+// Items edited on two machines while they were apart: keep the later
+// edit, take the one set aside, or merge them by hand.
+function drawConflicts(cs) {
+  const box = $("#conflicts");
+  if (!cs || !cs.length) { box.hidden = true; return; }
+  const resolve = (c, body) => act("Settled", () => api("POST", `/v1/items/${c.short_id}/resolve`, { body }));
+  box.replaceChildren(el("h2", { text: cs.length === 1 ? "Edited on two machines" : `${cs.length} items edited on two machines` }),
+    ...cs.map((c) => {
+      const merge = el("button", { type: "button", text: "Merge…" });
+      const div = el("div", { class: "conflict" },
+        el("p", { class: "title", text: c.title }),
+        el("p", { class: "quiet", text: "Kept, the later edit:" }), el("pre", { text: c.body }),
+        el("p", { class: "quiet", text: `Set aside, from ${c.from}:` }), el("pre", { text: c.other }),
+        el("div", { class: "row" },
+          el("button", { type: "button", text: "Keep the later", onclick: () => resolve(c, c.body) }),
+          el("button", { type: "button", text: "Use the other", onclick: () => resolve(c, c.other) }),
+          merge));
+      merge.onclick = () => {
+        const text = el("textarea", { "aria-label": `Merged text for ${c.title}` });
+        text.value = `${c.body.trimEnd()}\n\n${c.other.trimEnd()}\n`;
+        merge.replaceWith(el("button", { type: "button", text: "Save the merge", onclick: () => resolve(c, text.value) }));
+        div.append(text);
+        text.focus();
+      };
+      return div;
+    }));
+  box.hidden = false;
+}
+
 function drawLoose(les) {
   $("#loose-count").textContent = les.length || "";
   const ul = $("#loose");
@@ -289,6 +318,7 @@ async function load() {
     api("GET", `/v1/nudge${q}`).then(drawNudge),
     api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
     api("GET", "/v1/churn").then(drawChurn, () => drawChurn(null)),
+    api("GET", "/v1/conflicts").then(drawConflicts, () => drawConflicts(null)),
     Promise.all([api("GET", "/v1/items"), api("GET", "/v1/handoff-targets")]).then(([items, targets]) => {
       drawSpaces(items || []);
       drawPlans(items || [], targets || []);
