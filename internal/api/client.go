@@ -400,3 +400,9 @@ func (c *Client) Conflicts(ctx context.Context) ([]Conflict, error) {
 func (c *Client) Resolve(ctx context.Context, ref, body string) error {
 	return c.do(ctx, http.MethodPost, "/v1/items/"+url.PathEscape(ref)+"/resolve", ResolveRequest{Body: body}, nil)
 }
+
+// Drift lists repos found on more than one of your machines.
+func (c *Client) Drift(ctx context.Context) ([]DriftWarning, error) {
+	var ws []DriftWarning
+	return ws, c.do(ctx, http.MethodGet, "/v1/drift", nil, &ws)
+}

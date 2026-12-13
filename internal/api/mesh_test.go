@@ -13,6 +13,7 @@ import (
 	"herd/internal/api"
 	"herd/internal/clock"
 	"herd/internal/core"
+	"herd/internal/drift"
 	"herd/internal/mesh"
 )
 
@@ -69,5 +70,24 @@ func TestMeshOverTheAPI(t *testing.T) {
 	}
 	if err := c.Resolve(t.Context(), it.ShortID, "again"); !errors.As(err, &se) || se.Code != http.StatusNotFound {
 		t.Fatalf("resolving with nothing to resolve = %v", err)
+	}
+}
+
+func TestDriftOverTheAPI(t *testing.T) {
+	var se *api.StatusError
+	if _, err := newClient(t).Drift(t.Context()); !errors.As(err, &se) || se.Code != http.StatusForbidden {
+		t.Fatalf("drift while off = %v", err)
+	}
+	co := newCoreWith(t, func(o *core.Options) {
+		o.Mesh, o.MeshName, o.Duplicates = &stubMesh{}, "laptop", true
+		o.RepoReport = func(context.Context) (drift.Report, error) {
+			return drift.Report{Repos: []drift.Repo{{Path: "/notes"}}}, nil
+		}
+	})
+	srv := httptest.NewServer(api.NewServer(co, clock.NewFake(time.Time{}), "test"))
+	t.Cleanup(srv.Close)
+	ws, err := api.NewClient(srv.URL, srv.Client()).Drift(t.Context())
+	if err != nil || len(ws) != 0 {
+		t.Fatalf("drift = %+v, %v", ws, err)
 	}
 }

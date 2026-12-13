@@ -78,6 +78,7 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/report", s.report)
 	s.mux.HandleFunc("GET /v1/mesh", s.meshStatus)
 	s.mux.HandleFunc("GET /v1/conflicts", s.conflicts)
+	s.mux.HandleFunc("GET /v1/drift", s.drift)
 	s.mux.HandleFunc("POST /v1/items/{ref}/resolve", s.resolve)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
@@ -755,4 +756,13 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) drift(w http.ResponseWriter, r *http.Request) {
+	ws, err := s.core.Drift(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, ws)
 }

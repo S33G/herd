@@ -6,6 +6,7 @@ import (
 
 	"herd/internal/churn"
 	"herd/internal/core"
+	"herd/internal/drift"
 	"herd/internal/graph"
 	"herd/internal/item"
 	"herd/internal/mesh"
@@ -316,3 +317,6 @@ type Conflict = mesh.Conflict
 type ResolveRequest struct {
 	Body string `json:"body"`
 }
+
+// DriftWarning is a repo found on more than one of your machines.
+type DriftWarning = drift.Warning
