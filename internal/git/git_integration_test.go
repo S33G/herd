@@ -233,3 +233,30 @@ func TestChangesListsUncommittedFiles(t *testing.T) {
 		t.Fatalf("changes = %v", got)
 	}
 }
+
+func TestRecentAndUnpushed(t *testing.T) {
+	ctx := context.Background()
+	remote := real(t, t.TempDir())
+	sh(t, remote, "init", "-q", "--bare", "-b", "main")
+	dir := newRepo(t)
+	first := commit(t, dir, "a.txt", "1\n", "one")
+	sh(t, dir, "remote", "add", "origin", remote)
+	sh(t, dir, "push", "-q", "-u", "origin", "main")
+	second := commit(t, dir, "a.txt", "2\n", "two")
+	third := commit(t, dir, "a.txt", "3\n", "three")
+
+	r, err := git.Open(ctx, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Recent(ctx, "main", 2)
+	if err != nil || len(got) != 2 || got[0] != third || got[1] != second {
+		t.Fatalf("Recent = %v, %v", got, err)
+	}
+	if all, _ := r.Recent(ctx, "main", 10); len(all) != 3 || all[2] != first {
+		t.Fatalf("all = %v", all)
+	}
+	if n, err := r.Unpushed(ctx, "main"); err != nil || n != 2 {
+		t.Fatalf("Unpushed = %d, %v", n, err)
+	}
+}

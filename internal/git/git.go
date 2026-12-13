@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -172,6 +173,26 @@ func (r *Repo) Merged(ctx context.Context, into string) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// Recent lists the hashes of up to limit commits reachable from tip,
+// newest first.
+func (r *Repo) Recent(ctx context.Context, tip string, limit int) ([]string, error) {
+	out, err := r.run(ctx, "rev-list", fmt.Sprintf("--max-count=%d", limit), tip, "--")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
+// Unpushed counts the commits reachable from tip that are on no remote,
+// as last fetched or pushed.
+func (r *Repo) Unpushed(ctx context.Context, tip string) (int, error) {
+	out, err := r.run(ctx, "rev-list", "--count", tip, "--not", "--remotes", "--")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(out))
+}
+
 // readOnlyCommands is every subcommand this package may run, with the
 // argument that must follow it, if any. Anything else is refused before
 // git starts.
@@ -184,6 +205,7 @@ var readOnlyCommands = map[string]string{
 	"worktree":     "list",
 	"stash":        "list",
 	"config":       "--get",
+	"rev-list":     "",
 }
 
 func readOnly(args []string) error {
