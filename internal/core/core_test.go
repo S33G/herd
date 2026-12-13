@@ -21,6 +21,7 @@ type rig struct {
 	core  *core.Core
 	clock *clock.Fake
 	store *fsstore.Dir
+	state *state.DB
 }
 
 func newRig(t *testing.T) rig { t.Helper(); return newRigWith(t, nil) }
@@ -51,7 +52,7 @@ func newRigWith(t *testing.T, tweak func(*core.Options)) rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rig{core: c, clock: clk, store: st}
+	return rig{core: c, clock: clk, store: st, state: sdb}
 }
 
 func TestAddCreatesACapturedTaskOnDisk(t *testing.T) {

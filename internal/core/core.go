@@ -19,6 +19,7 @@ import (
 
 	"herd/internal/clock"
 	"herd/internal/contract"
+	"herd/internal/drift"
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
@@ -82,6 +83,10 @@ type Options struct {
 	// name and the transport it runs over. Nil means the mesh is off.
 	Mesh                    Mesh
 	MeshName, MeshTransport string
+	// Divergence and Duplicates switch on the cross-machine repo
+	// warnings; RepoReport describes this machine's repos for them.
+	Divergence, Duplicates bool
+	RepoReport             func(context.Context) (drift.Report, error)
 }
 
 // Core is the running state.
@@ -113,6 +118,8 @@ type Core struct {
 	mesh          Mesh
 	meshName      string
 	meshTransport string
+	driftOpts     drift.Options
+	repoReport    func(context.Context) (drift.Report, error)
 	handoffDir    string
 	handoffs      map[string]contract.HandoffTarget
 	watched       func() []string
@@ -159,6 +166,7 @@ func New(ctx context.Context, o Options) (*Core, error) {
 		churn:      o.Churn,
 		tokenSpend: o.TokenSpend,
 		mesh:       o.Mesh, meshName: o.MeshName, meshTransport: o.MeshTransport,
+		driftOpts: drift.Options{Divergence: o.Divergence, Duplicates: o.Duplicates}, repoReport: o.RepoReport,
 		handoff: o.Handoff, handoffDir: o.HandoffDir, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
 		states: map[ulid.ULID]lifecycle.State{},
 	}
