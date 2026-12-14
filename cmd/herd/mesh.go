@@ -235,3 +235,39 @@ func indent(s string) string {
 	}
 	return b.String()
 }
+
+func cmdDrift(e env, args []string) error {
+	if len(args) != 0 {
+		return errUsage
+	}
+	ws, err := client(e).Drift(context.Background())
+	if err != nil {
+		return err
+	}
+	if len(ws) == 0 {
+		_, err := fmt.Fprintln(e.stdout, "No repo is on more than one machine.")
+		return err
+	}
+	_, err = io.WriteString(e.stdout, driftLines(ws))
+	return err
+}
+
+// driftLines shows each repo found on several machines, and its copies.
+func driftLines(ws []api.DriftWarning) string {
+	var b strings.Builder
+	for _, w := range ws {
+		fmt.Fprintf(&b, "%s  %s\n", w.Name, w.Summary)
+		width := 0
+		for _, c := range w.Copies {
+			width = max(width, len(c.Machine))
+		}
+		for _, c := range w.Copies {
+			line := fmt.Sprintf("  %-*s  %s", width+1, c.Machine, c.Path)
+			if c.Unpushed > 0 {
+				line += fmt.Sprintf("  (%d unpushed)", c.Unpushed)
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	return b.String()
+}

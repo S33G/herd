@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"herd/internal/api"
+	"herd/internal/drift"
 	"herd/internal/transport"
 )
 
@@ -104,5 +106,32 @@ func TestMeshConflictsWhileOffSaysHowToTurnItOn(t *testing.T) {
 	home := withDaemonAt(t, shortHome(t))
 	if _, errOut, code := herd(t, home, "mesh", "conflicts"); code != 1 || !strings.Contains(errOut, "mesh.enabled") {
 		t.Fatalf("%d %q", code, errOut)
+	}
+}
+
+func TestDriftCommand(t *testing.T) {
+	home := shortHome(t)
+	cfg := "modules:\n  duplicate_repos: true\nmesh:\n  enabled: true\n  name: laptop\n  transport: plain\n  listen: 127.0.0.1:0\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withDaemonAt(t, home)
+	if out, errOut, code := herd(t, home, "drift"); code != 0 || !strings.Contains(out, "No repo is on more than one machine") {
+		t.Fatalf("%d %q\n%s", code, errOut, out)
+	}
+	off := withDaemonAt(t, shortHome(t))
+	if _, errOut, code := herd(t, off, "drift"); code != 1 || !strings.Contains(errOut, "mesh.enabled") {
+		t.Fatalf("off: %d %q", code, errOut)
+	}
+}
+
+func TestDriftLines(t *testing.T) {
+	got := driftLines([]api.DriftWarning{{
+		Name: "herd-core", State: "ahead", Summary: "laptop ahead by 3 commits on main, devbox behind",
+		Copies: []drift.Copy{{Machine: "devbox", Path: "/srv/herd-core"}, {Machine: "laptop", Path: "/code/herd-core", Unpushed: 2}},
+	}})
+	want := "herd-core  laptop ahead by 3 commits on main, devbox behind\n  devbox   /srv/herd-core\n  laptop   /code/herd-core  (2 unpushed)\n"
+	if got != want {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
 	}
 }

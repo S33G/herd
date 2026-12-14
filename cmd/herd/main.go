@@ -72,6 +72,7 @@ func init() {
 		{"rescan", "", "re-read item files edited outside Herd", cmdRescan},
 		{"service", "print|install", "start the daemon at login", cmdService},
 		{"mesh", "[init <name> | invite <name> [dir] | join <dir> | conflicts | resolve <ref> keep|other|--body-file f]", "sync with your other machines: status, certs and conflicts", cmdMesh},
+		{"drift", "", "repos on more than one of your machines, and whether they drifted apart", cmdDrift},
 		{"plugins", "[describe <name>]", "list plugins, or ask one what it is", cmdPlugins},
 		{"states", "", "list lifecycle states and their board column", cmdStates},
 		{"version", "", "print the version", cmdVersion},
