@@ -159,6 +159,17 @@ function drawConflicts(cs) {
   box.hidden = false;
 }
 
+// Repos on more than one machine, and whether their copies drifted apart.
+function drawDrift(ws) {
+  const box = $("#drift");
+  if (!ws || !ws.length) { box.hidden = true; return; }
+  $("#drift-list").replaceChildren(...ws.map((w) => el("li", { class: w.state },
+    el("span", { class: "title", text: w.name }), " ",
+    el("span", { text: w.summary }),
+    el("div", { class: "copies", text: w.copies.map((c) => `${c.machine}: ${c.path}${c.unpushed ? ` (${c.unpushed} unpushed)` : ""}`).join(" · ") }))));
+  box.hidden = false;
+}
+
 function drawLoose(les) {
   $("#loose-count").textContent = les.length || "";
   const ul = $("#loose");
@@ -319,6 +330,7 @@ async function load() {
     api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
     api("GET", "/v1/churn").then(drawChurn, () => drawChurn(null)),
     api("GET", "/v1/conflicts").then(drawConflicts, () => drawConflicts(null)),
+    api("GET", "/v1/drift").then(drawDrift, () => drawDrift(null)),
     Promise.all([api("GET", "/v1/items"), api("GET", "/v1/handoff-targets")]).then(([items, targets]) => {
       drawSpaces(items || []);
       drawPlans(items || [], targets || []);

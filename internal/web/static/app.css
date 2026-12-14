@@ -89,6 +89,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .nudge { border-color: var(--amber); }
 .nudge p { margin: 0 0 0.6rem; }
 .conflicts { border-color: var(--amber); }
+.drift-list { list-style: none; margin: 0; padding: 0; }
+.drift-list li + li { margin-top: 0.5rem; }
+.drift-list .copies { color: var(--faint); font-size: 0.85rem; }
+.drift-list .diverged .title, .drift-list .ahead .title { color: var(--amber); }
 .conflicts .conflict + .conflict { border-top: 1px solid var(--line); margin-top: 0.6rem; padding-top: 0.6rem; }
 .conflicts pre { white-space: pre-wrap; margin: 0.2rem 0 0.5rem; padding: 0.4rem; border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85rem; max-height: 10rem; overflow: auto; }
 .conflicts textarea { width: 100%; min-height: 8rem; font: inherit; font-size: 0.85rem; box-sizing: border-box; }
