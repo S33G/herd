@@ -7,7 +7,8 @@ vars:
   VERSION:
     sh: git describe --tags --always --dirty 2>/dev/null || echo dev
   LINT: go tool -modfile=tools/go.mod golangci-lint
-  COMPOSE: docker compose -f test/mesh/compose.yaml
+  # With WG=1 in the environment the test mesh runs over WireGuard instead of mTLS.
+  COMPOSE: docker compose -f test/mesh/compose.yaml{{if .WG}} -f test/mesh/compose.wireguard.yaml{{end}}
 
 env:
   # Use the Go version pinned in go.mod, never download a different one.
@@ -132,11 +133,19 @@ tasks:
       - go test ./internal/item -run '^$' -fuzz FuzzParse -fuzztime {{.FUZZTIME}}
 
   test:e2e:
-    desc: Bring up the Docker test mesh, run end-to-end tests, tear it down
+    desc: Bring up the Docker test mesh, run end-to-end tests, tear it down (WG=1 in the environment for WireGuard)
+    env:
+      HERD_E2E_COMPOSE: '{{if .WG}}../mesh/compose.yaml,../mesh/compose.wireguard.yaml{{end}}'
+      HERD_E2E_NET_SUFFIX: '{{if .WG}}-wg{{end}}'
     cmds:
       - defer: {task: mesh:down}
       - task: mesh:up
       - go test -count=1 -tags e2e ./test/e2e/...
+
+  test:e2e:wireguard:
+    desc: The end-to-end tests with the mesh over WireGuard instead of mTLS
+    cmds:
+      - WG=1 {{.TASK_EXE}} test:e2e
 
   cover:
     desc: Coverage report (coverage.html)
@@ -152,7 +161,7 @@ tasks:
       - task: test:unit
 
   mesh:up:
-    desc: Start the three-node Docker test mesh and leave it running
+    desc: Start the three-node Docker test mesh and leave it running (WG=1 in the environment for WireGuard)
     cmds:
       - "{{.COMPOSE}} up -d --build --wait"
 
@@ -169,16 +178,16 @@ tasks:
   mesh:partition:
     desc: Cut a node off the mesh network (NODE=devbox by default)
     vars:
-      NODE: '{{.NODE | default "devbox"}}'
+      MESH_NET: herd-mesh-{{.NODE | default "devbox"}}{{if .WG}}-wg{{end}}-1
     cmds:
-      - docker network disconnect herd-mesh_mesh herd-mesh-{{.NODE}}-1
+      - docker network disconnect herd-mesh_mesh {{.MESH_NET}}
 
   mesh:heal:
     desc: Reconnect a partitioned node (NODE=devbox by default)
     vars:
-      NODE: '{{.NODE | default "devbox"}}'
+      MESH_NET: herd-mesh-{{.NODE | default "devbox"}}{{if .WG}}-wg{{end}}-1
     cmds:
-      - docker network connect herd-mesh_mesh herd-mesh-{{.NODE}}-1
+      - docker network connect herd-mesh_mesh {{.MESH_NET}}
 
   release:snapshot:
     desc: Build every release archive locally into dist/ (publishes nothing)

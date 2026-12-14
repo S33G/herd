@@ -1,0 +1,81 @@
+# The WireGuard profile for the test mesh. Layer it over compose.yaml:
+#   docker compose -f compose.yaml -f compose.wireguard.yaml up
+# or run task test:e2e:wireguard.
+#
+# Each node shares the network of a sidecar that runs WireGuard, and Herd
+# talks plain TCP to its peers' tunnel addresses, as it would over a tailnet.
+# Partitioning a node means cutting its sidecar off the Docker network.
+
+x-wg: &wg
+  build:
+    context: wireguard
+  image: herd-mesh-wireguard
+  cap_add: [NET_ADMIN]
+  entrypoint: ["/bin/sh", "/mesh/up.sh"]
+  depends_on:
+    wg-keys:
+      condition: service_completed_successfully
+  volumes:
+    - wg:/wg:ro
+    - ./wireguard/up.sh:/mesh/up.sh:ro
+  healthcheck:
+    test: ["CMD", "test", "-f", "/tmp/ready"]
+    interval: 1s
+    timeout: 2s
+    retries: 60
+  networks: [mesh]
+
+services:
+  certs:
+    environment:
+      HERD_MESH_TRANSPORT: plain
+      HERD_MESH_ADDRS: laptop=10.13.0.1:7071 devbox=10.13.0.2:7071 homelab=10.13.0.3:7071
+
+  wg-keys:
+    build:
+      context: wireguard
+    image: herd-mesh-wireguard
+    entrypoint: ["/bin/sh", "/mesh/keys.sh"]
+    volumes:
+      - wg:/wg
+      - ./wireguard/keys.sh:/mesh/keys.sh:ro
+    network_mode: none
+
+  laptop-wg:
+    <<: *wg
+    hostname: laptop
+    environment: {WG_NAME: laptop}
+
+  devbox-wg:
+    <<: *wg
+    hostname: devbox
+    environment: {WG_NAME: devbox}
+
+  homelab-wg:
+    <<: *wg
+    hostname: homelab
+    environment: {WG_NAME: homelab}
+
+  laptop:
+    hostname: !reset null
+    networks: !reset []
+    network_mode: service:laptop-wg
+    depends_on:
+      laptop-wg: {condition: service_healthy}
+
+  devbox:
+    hostname: !reset null
+    networks: !reset []
+    network_mode: service:devbox-wg
+    depends_on:
+      devbox-wg: {condition: service_healthy}
+
+  homelab:
+    hostname: !reset null
+    networks: !reset []
+    network_mode: service:homelab-wg
+    depends_on:
+      homelab-wg: {condition: service_healthy}
+
+volumes:
+  wg: {}
