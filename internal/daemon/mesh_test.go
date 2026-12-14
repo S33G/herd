@@ -22,7 +22,7 @@ type meshNode struct {
 	api  *api.Client
 }
 
-func startMeshNode(t *testing.T, name, listen string, peers map[string]string, ca *transport.CA) *meshNode {
+func startMeshNode(t *testing.T, name, listen string, peers map[string]string, ca *transport.CA, extra ...string) *meshNode {
 	t.Helper()
 	home := shortHome(t)
 	id, err := ca.Issue(name)
@@ -35,6 +35,9 @@ func startMeshNode(t *testing.T, name, listen string, peers map[string]string, c
 	cfg := fmt.Sprintf("mesh:\n  enabled: true\n  name: %s\n  listen: %s\n  interval: 1m\n  peers:\n", name, listen)
 	for n, addr := range peers {
 		cfg += fmt.Sprintf("    - {name: %s, addr: %q}\n", n, addr)
+	}
+	for _, e := range extra {
+		cfg += e
 	}
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)

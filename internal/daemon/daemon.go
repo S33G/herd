@@ -117,12 +117,18 @@ func Run(ctx context.Context, o Options) error {
 	}
 	var meshEngine *mesh.Engine
 	var meshName, meshTransport string
+	var reporter *repoReporter
 	if cfg.Mesh.Enabled {
-		meshEngine, meshName, meshTransport, err = newMesh(o.Clock, o.Home, cfg.Mesh, home, sdb, nil, logf)
+		reporter = &repoReporter{
+			clk: o.Clock, fresh: max(time.Duration(cfg.Mesh.Interval), time.Minute), logf: logf,
+			repos: func(ctx context.Context) []string { return watched() },
+		}
+		meshEngine, meshName, meshTransport, err = newMesh(o.Clock, o.Home, cfg.Mesh, home, sdb, reporter.JSON, logf)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("mesh: %w", err)
 		}
+		reporter.machine = meshName
 	}
 	plugins := loadPlugins(ctx, cfg, logf)
 	targets := plugins.handoffs
@@ -156,6 +162,8 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if meshEngine != nil {
 		opts.Mesh, opts.MeshName, opts.MeshTransport = meshEngine, meshName, meshTransport
+		opts.Divergence, opts.Duplicates = cfg.Modules.Divergence, cfg.Modules.DuplicateRepos
+		opts.RepoReport = reporter.Report
 	}
 	c, err = core.New(ctx, opts)
 	if err != nil {
