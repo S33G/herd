@@ -1,31 +1,56 @@
 # A small fake fleet for testing the mesh on one machine.
 # Use it through Task: task mesh:up, task test:e2e, task mesh:partition, task mesh:down.
 #
-# Each node runs `herd daemon`. The end-to-end tests check that every node is healthy,
-# answers on its local API, can reach the shared Git remote, and partitions and heals
-# as expected. The tests grow as the mesh lands.
+# certs makes a private CA and a cert for every node with Herd's own
+# `herd mesh init`, `invite` and `join`, and writes each node's config.
+# git-remote is a bare "origin" with one commit; seeder clones it onto every
+# node so the drift tests have the same repo on three machines. Each node
+# runs `herd daemon` with the mesh on over mTLS, in its own slice of one
+# volume. compose.wireguard.yaml swaps mTLS for plain TCP inside WireGuard.
 
 name: herd-mesh
 
-x-node: &node
+x-image: &image
   build:
     context: ../..
+  image: herd-mesh-node
+
+x-node: &node
+  <<: *image
   depends_on:
-    git-remote:
-      condition: service_healthy
+    seeder:
+      condition: service_completed_successfully
   networks: [mesh]
 
 services:
+  certs:
+    <<: *image
+    user: "0"
+    entrypoint: ["/bin/sh", "/mesh/certs.sh"]
+    environment:
+      HERD_MESH_TRANSPORT: ${HERD_MESH_TRANSPORT:-mtls}
+    volumes:
+      - homes:/homes
+      - ./certs.sh:/mesh/certs.sh:ro
+    healthcheck: {disable: true}
+    network_mode: none
+
   git-remote:
-    # A bare "origin" every node clones from, served over the git protocol.
+    # The shared "origin", served over the git protocol, seeded with one commit.
     image: alpine:3.22
     command:
       - sh
       - -c
       - |
-        apk add --no-cache git-daemon >/dev/null
+        set -e
+        apk add --no-cache git git-daemon >/dev/null
         mkdir -p /srv/git && cd /srv/git
-        git init --bare -q gantry-ops.git
+        if [ ! -d gantry-ops.git ]; then
+          git init --bare -q -b main gantry-ops.git
+          git clone -q gantry-ops.git /tmp/seed 2>/dev/null
+          git -C /tmp/seed -c user.name=seed -c user.email=seed@example.com commit -q --allow-empty -m "first"
+          git -C /tmp/seed push -q origin HEAD:main
+        fi
         exec git daemon --reuseaddr --base-path=/srv/git --export-all --enable=receive-pack /srv/git
     healthcheck:
       test: ["CMD", "sh", "-c", "nc -z localhost 9418"]
@@ -34,17 +59,40 @@ services:
       retries: 30
     networks: [mesh]
 
+  seeder:
+    <<: *image
+    entrypoint: ["/bin/sh", "/mesh/seed.sh"]
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+      git-remote:
+        condition: service_healthy
+    volumes:
+      - homes:/homes
+      - ./seed.sh:/mesh/seed.sh:ro
+    healthcheck: {disable: true}
+    networks: [mesh]
+
   laptop:
     <<: *node
     hostname: laptop
+    volumes:
+      - {type: volume, source: homes, target: /home/herd, volume: {subpath: laptop}}
 
   devbox:
     <<: *node
     hostname: devbox
+    volumes:
+      - {type: volume, source: homes, target: /home/herd, volume: {subpath: devbox}}
 
   homelab:
     <<: *node
     hostname: homelab
+    volumes:
+      - {type: volume, source: homes, target: /home/herd, volume: {subpath: homelab}}
 
 networks:
   mesh: {}
+
+volumes:
+  homes: {}
