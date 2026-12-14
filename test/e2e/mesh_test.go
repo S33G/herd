@@ -5,22 +5,35 @@
 package e2e
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
 )
 
 const (
-	composeFile = "../mesh/compose.yaml"
-	network     = "herd-mesh_mesh"
-	remoteURL   = "git://git-remote/gantry-ops.git"
+	network   = "herd-mesh_mesh"
+	remoteURL = "git://git-remote/gantry-ops.git"
 )
 
 var nodes = []string{"laptop", "devbox", "homelab"}
 
+// composeFiles are the Compose files the mesh was started with:
+// $HERD_E2E_COMPOSE, comma-separated, or the mTLS mesh.
+func composeFiles() []string {
+	if v := os.Getenv("HERD_E2E_COMPOSE"); v != "" {
+		return strings.Split(v, ",")
+	}
+	return []string{"../mesh/compose.yaml"}
+}
+
 func compose(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	out, err := exec.Command("docker", append([]string{"compose", "-f", composeFile}, args...)...).CombinedOutput()
+	var full []string
+	for _, f := range composeFiles() {
+		full = append(full, "-f", f)
+	}
+	out, err := exec.Command("docker", append(append([]string{"compose"}, full...), args...)...).CombinedOutput()
 	return string(out), err
 }
 
@@ -29,7 +42,33 @@ func onNode(t *testing.T, node string, args ...string) (string, error) {
 	return compose(t, append([]string{"exec", "-T", node}, args...)...)
 }
 
-func container(node string) string { return "herd-mesh-" + node + "-1" }
+// netContainer is the container holding a node's network: the node
+// itself, or with $HERD_E2E_NET_SUFFIX set, a sidecar such as its
+// WireGuard container.
+func netContainer(node string) string {
+	return "herd-mesh-" + node + os.Getenv("HERD_E2E_NET_SUFFIX") + "-1"
+}
+
+// partition cuts a node off the mesh network and returns a function that
+// reconnects it; the reconnect also runs at the end of the test.
+func partition(t *testing.T, node string) (heal func()) {
+	t.Helper()
+	if out, err := exec.Command("docker", "network", "disconnect", network, netContainer(node)).CombinedOutput(); err != nil {
+		t.Fatalf("partition %s: %v\n%s", node, err, out)
+	}
+	healed := false
+	heal = func() {
+		if healed {
+			return
+		}
+		healed = true
+		if out, err := exec.Command("docker", "network", "connect", network, netContainer(node)).CombinedOutput(); err != nil {
+			t.Fatalf("heal %s: %v\n%s", node, err, out)
+		}
+	}
+	t.Cleanup(heal)
+	return heal
+}
 
 func TestEveryNodeRunsHerd(t *testing.T) {
 	for _, n := range nodes {
@@ -66,21 +105,7 @@ func TestEveryNodeReachesTheGitRemote(t *testing.T) {
 
 func TestPartitionCutsANodeOffAndHealRestoresIt(t *testing.T) {
 	const n = "devbox"
-
-	if out, err := exec.Command("docker", "network", "disconnect", network, container(n)).CombinedOutput(); err != nil {
-		t.Fatalf("partition: %v\n%s", err, out)
-	}
-	healed := false
-	heal := func() {
-		if healed {
-			return
-		}
-		healed = true
-		if out, err := exec.Command("docker", "network", "connect", network, container(n)).CombinedOutput(); err != nil {
-			t.Fatalf("heal: %v\n%s", err, out)
-		}
-	}
-	t.Cleanup(heal)
+	heal := partition(t, n)
 
 	if _, err := onNode(t, n, "git", "ls-remote", remoteURL); err == nil {
 		t.Fatalf("%s reached the remote while partitioned", n)
