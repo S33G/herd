@@ -90,6 +90,12 @@ func Key(remote, p string) string {
 	if r == "" {
 		return "path:" + p
 	}
+	if local, ok := strings.CutPrefix(r, "file://"); ok || strings.HasPrefix(r, "/") {
+		if !ok {
+			local = r
+		}
+		return "file:" + strings.TrimSuffix(path.Clean(local), ".git")
+	}
 	if !strings.Contains(r, "://") {
 		// scp-like: git@host:owner/repo.git
 		if at := strings.Index(r, "@"); at >= 0 {
@@ -144,7 +150,11 @@ func Find(reports []Report, opts Options) []Warning {
 
 func compare(key string, g []seen) Warning {
 	sort.Slice(g, func(i, j int) bool { return g[i].machine < g[j].machine })
-	w := Warning{Key: key, Name: path.Base(strings.TrimPrefix(key, "path:")), State: Level}
+	_, name, _ := strings.Cut(key, ":")
+	if !strings.HasPrefix(key, "path:") && !strings.HasPrefix(key, "file:") {
+		name = key
+	}
+	w := Warning{Key: key, Name: path.Base(name), State: Level}
 	byName := map[string]map[string]Branch{}
 	for _, s := range g {
 		c := Copy{Machine: s.machine, Path: s.repo.Path, At: s.at}

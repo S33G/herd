@@ -23,6 +23,11 @@ func TestKeyMatchesTheSameRemoteWrittenDifferently(t *testing.T) {
 			t.Errorf("Key(%q) = %q", remote, got)
 		}
 	}
+	for _, remote := range []string{"/srv/git/herd-core.git", "file:///srv/git/herd-core.git", "/srv/git/herd-core/"} {
+		if got := drift.Key(remote, "/x"); got != "file:/srv/git/herd-core" {
+			t.Errorf("Key(%q) = %q", remote, got)
+		}
+	}
 	if got := drift.Key("", "/home/me/notes"); got != "path:/home/me/notes" {
 		t.Errorf("no remote: %q", got)
 	}
