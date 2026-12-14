@@ -90,6 +90,9 @@ func TestTwoDaemonsSyncOverMutualTLS(t *testing.T) {
 		got, err := b.api.Get(t.Context(), it.ID)
 		return err == nil && got.Title == it.Title
 	}, a, b)
+	if found, err := b.api.Search(t.Context(), api.SearchOptions{Text: "TLS certs"}); err != nil || len(found) != 1 {
+		t.Fatalf("search on devbox = %v, %v; want the synced item", found, err)
+	}
 
 	st, err := b.api.Mesh(t.Context())
 	if err != nil || st.Name != "devbox" || st.Transport != "mtls" || len(st.Peers) != 1 {
