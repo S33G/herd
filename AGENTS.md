@@ -90,6 +90,9 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/tui/` | The Bubble Tea terminal UI, a client of the API; golden files in `testdata/` |
 | `internal/web/` | The optional web UI: one embedded page over the API, with a host and same-origin guard |
 | `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
+| `internal/transport/` | Mesh transport: plain TCP for a tailnet, or mTLS with a small private CA |
+| `internal/mesh/` | Mesh sync: hybrid logical clocks, the merge rules, and the pull-based engine |
+| `internal/drift/` | Matches repos across machines by remote and finds which copy is ahead; pure |
 | `internal/daemon/` | Wires store, index, core and API into the running daemon |
 | `internal/plugin/` | Plugin discovery, checksum pins, and JSON-RPC over stdio (`Serve`, `Load`) |
 | `internal/service/` | launchd, systemd and Task Scheduler files for `herd service` |

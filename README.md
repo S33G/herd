@@ -113,7 +113,7 @@ herd tui
 
 Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off, `herd send <task> clipboard` to hand a plan to another tool, `herd graph` for each open plan by repo with who made it, and `herd recap` for the week as Markdown. The web UI's Graph button shows the same picture, with Send to tool on each plan.
 
-**On a home-lab box**, as a mesh node (the mesh and web UI come in later releases):
+**On a home-lab box**, as a mesh node:
 
 ```yaml
 services:
@@ -186,6 +186,12 @@ web:
 
 mesh:
   enabled: false
+  name: laptop           # this machine's name in the mesh
+  listen: 100.64.0.2:7071
+  transport: mtls        # or plain, only over WireGuard or Tailscale
+  peers:
+    - {name: devbox, addr: 100.64.0.3:7071}
+  interval: 30s
 ```
 
 ## Plans from your other tools
@@ -213,6 +219,32 @@ Switch on `github` or `gitlab` and pull requests and merge requests waiting on y
 Herd is one daemon on one machine. That's the whole install. Nothing listens on your network unless you turn on the web UI, the metrics exporter or the mesh.
 
 If you work across machines, switch on the mesh and list your peers. Herd syncs your tasks, notes and nudge state between them over WireGuard, Tailscale or mTLS, and warns you when the same repo has drifted apart. It never changes a repo to fix it.
+
+Without a tailnet, give the mesh its own certificates. On the first machine:
+
+```bash
+herd mesh init laptop
+```
+
+```bash
+herd mesh invite devbox ./devbox-invite
+```
+
+Copy that folder to the new machine however you like, then on it:
+
+```bash
+herd mesh join ./devbox-invite
+```
+
+The invite holds the new machine's certificate and key, never the CA's key. To renew a certificate, invite the machine again. On WireGuard or Tailscale, set `transport: plain` and skip the certificates. `herd mesh` shows who is reachable.
+
+Only `~/.herd/items` syncs, with nudge state and repo reports. Repo `.herd` folders travel with Git, and config stays on each machine. When the same body was edited on two machines, Herd keeps the later one and holds the other aside. Settle it with `herd mesh conflicts` and `herd mesh resolve`, the conflict card in the web UI, or `m` in the TUI.
+
+Turn on `modules.divergence` or `modules.duplicate_repos` and every machine reports its repos' branch heads and unpushed commits. `herd drift`, the web UI's Across machines card, the TUI and the Friday recap then show repos cloned on more than one machine, and which copy is ahead:
+
+```text
+herd-core: laptop ahead by 2 commits (2 unpushed) on main, devbox behind
+```
 
 ## Why not Jira, Linear, Taskwarrior or Obsidian?
 
