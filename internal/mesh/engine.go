@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -169,12 +170,12 @@ func (e *Engine) scan(ctx context.Context) error {
 		if ok && !r.Gone && r.Sum == Sum(f) {
 			continue
 		}
-		base := r.Base
+		base, seen := r.Base, lineage(r.Seen, nil, r.Base, Sum(it.Body))
 		if !ok || r.Gone {
-			base = Sum(it.Body)
+			base, seen = Sum(it.Body), lineage(r.Seen, nil, Sum(it.Body))
 		}
 		if err := e.cfg.Ledger.PutMeshItem(ctx, state.MeshRecord{
-			ID: id, Stamp: string(e.hlc.Now()), Base: base, Sum: Sum(f), Other: r.Other, OtherFrom: r.OtherFrom,
+			ID: id, Stamp: string(e.hlc.Now()), Base: base, Sum: Sum(f), Other: r.Other, OtherFrom: r.OtherFrom, Seen: seen,
 		}); err != nil {
 			return err
 		}
@@ -186,7 +187,7 @@ func (e *Engine) scan(ctx context.Context) error {
 	sort.Strings(ids)
 	for _, id := range ids {
 		if r := recs[id]; !r.Gone && !seen[id] {
-			if err := e.cfg.Ledger.PutMeshItem(ctx, state.MeshRecord{ID: id, Stamp: string(e.hlc.Now()), Base: r.Base, Gone: true}); err != nil {
+			if err := e.cfg.Ledger.PutMeshItem(ctx, state.MeshRecord{ID: id, Stamp: string(e.hlc.Now()), Base: r.Base, Gone: true, Seen: r.Seen}); err != nil {
 				return err
 			}
 		}
@@ -196,14 +197,15 @@ func (e *Engine) scan(ctx context.Context) error {
 
 // wireItem is one change as it travels between machines.
 type wireItem struct {
-	ID        string `json:"id"`
-	Stamp     Stamp  `json:"stamp"`
-	Base      string `json:"base"`
-	Gone      bool   `json:"gone,omitempty"`
-	File      string `json:"file,omitempty"`
-	Other     string `json:"other,omitempty"`
-	OtherFrom string `json:"other_from,omitempty"`
-	Seq       int64  `json:"seq"`
+	ID        string   `json:"id"`
+	Stamp     Stamp    `json:"stamp"`
+	Base      string   `json:"base"`
+	Gone      bool     `json:"gone,omitempty"`
+	File      string   `json:"file,omitempty"`
+	Other     string   `json:"other,omitempty"`
+	OtherFrom string   `json:"other_from,omitempty"`
+	Seen      []string `json:"seen,omitempty"`
+	Seq       int64    `json:"seq"`
 }
 
 type changesReply struct {
@@ -246,7 +248,7 @@ func (e *Engine) serveChanges(w http.ResponseWriter, r *http.Request) {
 			recs, reply.More = recs[:pageSize], true
 		}
 		for _, rec := range recs {
-			wi := wireItem{ID: rec.ID, Stamp: Stamp(rec.Stamp), Base: rec.Base, Gone: rec.Gone, Other: rec.Other, OtherFrom: rec.OtherFrom, Seq: rec.Seq}
+			wi := wireItem{ID: rec.ID, Stamp: Stamp(rec.Stamp), Base: rec.Base, Gone: rec.Gone, Other: rec.Other, OtherFrom: rec.OtherFrom, Seen: rec.Seen, Seq: rec.Seq}
 			if !rec.Gone {
 				if wi.File, err = e.localFile(r.Context(), rec.ID); err != nil {
 					break
@@ -396,7 +398,7 @@ func (e *Engine) apply(ctx context.Context, w wireItem) error {
 	if !has {
 		if w.Gone {
 			if !known || w.Stamp > Stamp(l.Stamp) {
-				return e.cfg.Ledger.PutMeshItem(ctx, state.MeshRecord{ID: w.ID, Stamp: string(w.Stamp), Base: w.Base, Gone: true})
+				return e.cfg.Ledger.PutMeshItem(ctx, state.MeshRecord{ID: w.ID, Stamp: string(w.Stamp), Base: w.Base, Gone: true, Seen: lineage(l.Seen, w.Seen)})
 			}
 			return nil
 		}
@@ -410,6 +412,7 @@ func (e *Engine) apply(ctx context.Context, w wireItem) error {
 		}
 		return e.write(ctx, remote, state.MeshRecord{
 			ID: w.ID, Stamp: string(w.Stamp), Base: Sum(remote.Body), Other: w.Other, OtherFrom: w.OtherFrom,
+			Seen: lineage(l.Seen, w.Seen, Sum(remote.Body)),
 		})
 	}
 
@@ -418,7 +421,7 @@ func (e *Engine) apply(ctx context.Context, w wireItem) error {
 		return err
 	}
 	if !known {
-		l = state.MeshRecord{ID: w.ID, Base: Sum(local.Body), Sum: Sum(lfile)}
+		l = state.MeshRecord{ID: w.ID, Base: Sum(local.Body), Sum: Sum(lfile), Seen: []string{Sum(local.Body)}}
 	}
 	if w.Gone {
 		if w.Stamp <= Stamp(l.Stamp) {
@@ -432,17 +435,28 @@ func (e *Engine) apply(ctx context.Context, w wireItem) error {
 		if err := e.cfg.Dir.Remove(ctx, uid); err != nil {
 			return err
 		}
-		return e.cfg.Ledger.PutMeshItem(ctx, state.MeshRecord{ID: w.ID, Stamp: string(w.Stamp), Base: l.Base, Gone: true})
+		return e.cfg.Ledger.PutMeshItem(ctx, state.MeshRecord{ID: w.ID, Stamp: string(w.Stamp), Base: l.Base, Gone: true, Seen: lineage(l.Seen, w.Seen)})
 	}
 
 	remote, err := item.Parse([]byte(w.File))
 	if err != nil {
 		return err
 	}
-	m := mergeBody(version{Stamp(l.Stamp), l.Base, local.Body}, version{w.Stamp, w.Base, remote.Body})
+	m := mergeBody(
+		version{Stamp: Stamp(l.Stamp), Base: l.Base, Seen: l.Seen, Body: local.Body},
+		version{Stamp: w.Stamp, Base: w.Base, Seen: w.Seen, Body: remote.Body},
+	)
 	front, other, otherFrom := local, l.Other, l.OtherFrom
 	if w.Stamp > Stamp(l.Stamp) {
 		front, other, otherFrom = remote, w.Other, w.OtherFrom
+	}
+	// A body comes with the conflict its machine set aside, or settled.
+	switch {
+	case m.Conflict:
+	case m.From == sideRemote:
+		other, otherFrom = w.Other, w.OtherFrom
+	case m.From == sideLocal:
+		other, otherFrom = l.Other, l.OtherFrom
 	}
 	if m.Conflict {
 		// Kept, and credited to the machine that made the version set aside.
@@ -459,12 +473,15 @@ func (e *Engine) apply(ctx context.Context, w wireItem) error {
 	}
 	sameLocal := rfile == lfile && other == l.Other
 	sameRemote := rfile == w.File && other == w.Other
-	next := state.MeshRecord{ID: w.ID, Stamp: l.Stamp, Base: m.Base, Sum: Sum(rfile), Other: other, OtherFrom: otherFrom}
+	next := state.MeshRecord{
+		ID: w.ID, Stamp: l.Stamp, Base: m.Base, Sum: Sum(rfile), Other: other, OtherFrom: otherFrom,
+		Seen: lineage(l.Seen, w.Seen, Sum(local.Body), Sum(remote.Body)),
+	}
 	switch {
 	case sameRemote && w.Stamp > Stamp(l.Stamp):
 		next.Stamp = string(w.Stamp)
 	case sameLocal:
-		if next.Base == l.Base && next.OtherFrom == l.OtherFrom {
+		if next.Base == l.Base && next.OtherFrom == l.OtherFrom && slices.Equal(next.Seen, l.Seen) {
 			return nil // nothing new
 		}
 	default:
@@ -545,6 +562,7 @@ func (e *Engine) Resolve(ctx context.Context, id ulid.ULID, body string) error {
 	if err != nil {
 		return err
 	}
+	r.Seen = lineage(r.Seen, nil, Sum(it.Body), Sum(r.Other), Sum(body))
 	it.Body = body
 	it.Updated = e.cfg.Clock.Now()
 	r.Stamp, r.Other, r.OtherFrom = string(e.hlc.Now()), "", ""

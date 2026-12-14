@@ -189,6 +189,40 @@ func TestBodiesEditedWhileApartAreBothKept(t *testing.T) {
 	}
 }
 
+// Whichever machine hears of the other edit first, both edits survive: the
+// later is kept and the earlier set aside, on every machine.
+func TestBodiesEditedWhileApartAreBothKeptWhoeverPullsFirst(t *testing.T) {
+	for _, order := range [][]int{{0, 1, 2}, {1, 0, 2}, {2, 1, 0}, {1, 2, 0}, {2, 0, 1}, {0, 2, 1}} {
+		net, ms := fleet(t, "laptop", "devbox", "homelab")
+		a, b := ms[0], ms[1]
+		it := a.add(t, "Plan the migration", "1. Back up\n")
+		settle(t, ms...)
+
+		net.Partition("devbox")
+		mine, _ := a.get(t, it.ID)
+		mine.Body = "1. Back up\n2. Migrate on laptop\n"
+		a.put(t, mine)
+		settle(t, a, ms[2])
+		for _, m := range ms {
+			m.clk.Advance(time.Hour)
+		}
+		theirs, _ := b.get(t, it.ID)
+		theirs.Body = "1. Back up\n2. Migrate on devbox\n"
+		b.put(t, theirs)
+		b.eng.Round(t.Context()) // devbox stamps its edit while still apart
+		net.Heal("devbox")
+		settle(t, ms[order[0]], ms[order[1]], ms[order[2]])
+
+		for _, m := range ms {
+			got, _ := m.get(t, it.ID)
+			cs, _ := m.eng.Conflicts(t.Context())
+			if got.Body != theirs.Body || len(cs) != 1 || cs[0].Other != mine.Body {
+				t.Fatalf("order %v: %s has body %q and conflicts %+v; want devbox's body with laptop's set aside", order, m.name, got.Body, cs)
+			}
+		}
+	}
+}
+
 func TestDeletesSpread(t *testing.T) {
 	_, ms := fleet(t, "laptop", "devbox")
 	it := ms[0].add(t, "Old note", "")
