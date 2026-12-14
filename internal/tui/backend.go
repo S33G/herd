@@ -36,6 +36,7 @@ type Backend interface {
 	Events(ctx context.Context) (<-chan api.Event, error)
 	Conflicts(ctx context.Context) ([]api.Conflict, error)
 	Resolve(ctx context.Context, ref, body string) error
+	Drift(ctx context.Context) ([]api.DriftWarning, error)
 }
 
 var _ Backend = (*api.Client)(nil)

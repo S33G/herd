@@ -65,7 +65,8 @@ type Model struct {
 	// is the one on screen.
 	conflicts []api.Conflict
 	settling  *api.Conflict
-	ticking   bool // a one-second tick is on its way, for the countdown
+	drift     []api.DriftWarning // repos on several machines; nil while off
+	ticking   bool               // a one-second tick is on its way, for the countdown
 	resume    *api.Resume
 	recap     *api.Recap
 	results   []api.Item
@@ -110,6 +111,7 @@ type loadedMsg struct {
 	boxes []api.Timebox
 	churn *api.Churn
 	confl []api.Conflict
+	drift []api.DriftWarning
 	err   error
 }
 
@@ -161,6 +163,7 @@ func (m *Model) load() tea.Cmd {
 			msg.churn = &w // otherwise the module is off, and there's no strip
 		}
 		msg.confl, _ = m.b.Conflicts(m.ctx) // an error means the mesh is off
+		msg.drift, _ = m.b.Drift(m.ctx)
 		return msg
 	}
 }
@@ -196,7 +199,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.board, m.items, m.loose, m.nudge, m.boxes, m.churn = msg.board, msg.items, msg.loose, msg.nudge, msg.boxes, msg.churn
-		m.conflicts = msg.confl
+		m.conflicts, m.drift = msg.confl, msg.drift
 		m.spaces = spacesOf(msg.items)
 		m.clamp()
 		return m, m.tick()

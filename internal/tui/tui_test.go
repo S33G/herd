@@ -40,6 +40,7 @@ type fake struct {
 	events chan api.Event
 
 	conflicts []api.Conflict
+	drift     []api.DriftWarning
 }
 
 func (f *fake) Churn(context.Context, int) (api.Churn, error) {
@@ -891,5 +892,27 @@ func TestMergingAConflictInTheEditor(t *testing.T) {
 	m = run(t, m, key("m"), key("e"))
 	if f.calls["resolve"] != "C0N1 both\n" {
 		t.Fatalf("resolve = %q\n%s", f.calls["resolve"], screen(m))
+	}
+}
+
+func (f *fake) Drift(context.Context) ([]api.DriftWarning, error) {
+	if f.drift == nil {
+		return nil, &api.StatusError{Code: http.StatusForbidden, Message: "The mesh is off"}
+	}
+	return f.drift, nil
+}
+
+func TestDriftLineOnTheBoard(t *testing.T) {
+	f := seeded()
+	f.drift = []api.DriftWarning{
+		{Name: "herd-core", State: "ahead", Summary: "laptop ahead by 3 commits on main, devbox behind"},
+		{Name: "gantry-ops", State: "level", Summary: "Duplicate, in sync"},
+	}
+	got := screen(start(t, f, tui.Options{}))
+	if !strings.Contains(got, "Across machines  herd-core: laptop ahead by 3 commits on main, devbox behind  +1 more") {
+		t.Fatalf("board lacks the drift line:\n%s", got)
+	}
+	if got := screen(start(t, seeded(), tui.Options{})); strings.Contains(got, "Across machines") {
+		t.Fatalf("drift line with the mesh off:\n%s", got)
 	}
 }

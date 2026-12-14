@@ -259,6 +259,9 @@ func (m *Model) boardLines(height int) []string {
 	if m.churn != nil {
 		out = append(out, churnLine(*m.churn))
 	}
+	if len(m.drift) > 0 {
+		out = append(out, driftLine(m.drift))
+	}
 	out = append(out, "")
 
 	const gap = 2
@@ -543,4 +546,21 @@ func conflictLines(c api.Conflict) []string {
 		out = append(out, "  "+l)
 	}
 	return out
+}
+
+// driftLine names the first repo found on several machines, drifted ones
+// first.
+func driftLine(ws []api.DriftWarning) string {
+	first := ws[0]
+	for _, w := range ws {
+		if w.State != "level" {
+			first = w
+			break
+		}
+	}
+	line := bold.Render("Across machines") + "  " + nudgeStyle.Render(first.Name+": "+first.Summary)
+	if len(ws) > 1 {
+		line += faint.Render(fmt.Sprintf("  +%d more", len(ws)-1))
+	}
+	return line
 }
