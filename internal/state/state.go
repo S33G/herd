@@ -46,6 +46,7 @@ var migrations = []string{
 	 CREATE TABLE mesh_peers (name TEXT PRIMARY KEY, cursor INTEGER NOT NULL, ok_at TEXT NOT NULL,
 	   err TEXT NOT NULL, err_at TEXT NOT NULL);
 	 CREATE TABLE mesh_reports (node TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);`,
+	`ALTER TABLE mesh_items ADD COLUMN seen TEXT NOT NULL DEFAULT '';`,
 }
 
 // DB is the open state database.

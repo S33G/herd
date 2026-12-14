@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -16,14 +17,14 @@ func TestMeshItemsKeepAChangeOrder(t *testing.T) {
 	for _, r := range []state.MeshRecord{
 		{ID: "a", Stamp: "1", Base: "b1", Sum: "s1"},
 		{ID: "b", Stamp: "2", Base: "b2", Sum: "s2"},
-		{ID: "a", Stamp: "3", Base: "b1", Sum: "s3", Other: "their body", OtherFrom: "devbox"},
+		{ID: "a", Stamp: "3", Base: "b1", Sum: "s3", Other: "their body", OtherFrom: "devbox", Seen: []string{"b0", "b1"}},
 	} {
 		if err := db.PutMeshItem(ctx, r); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, ok, _ := db.MeshItem(ctx, "a")
-	if !ok || got.Stamp != "3" || got.Other != "their body" || got.OtherFrom != "devbox" || got.Seq != 3 {
+	if !ok || got.Stamp != "3" || got.Other != "their body" || got.OtherFrom != "devbox" || got.Seq != 3 || strings.Join(got.Seen, " ") != "b0 b1" {
 		t.Fatalf("a = %+v", got)
 	}
 	changes, err := db.MeshChanges(ctx, 0, 10)

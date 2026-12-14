@@ -4,13 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
 // MeshRecord is what the mesh knows about one ~/.herd item: its clock
 // stamp, the body it was last agreed on, a checksum of the file as last
 // seen, whether it was deleted, and a body kept from a conflicting edit.
-// Seq orders changes on this machine, for peers pulling what's new.
+// Seen lists checksums of the bodies this copy descends from, oldest
+// first. Seq orders changes on this machine, for peers pulling what's new.
 type MeshRecord struct {
 	ID        string
 	Stamp     string
@@ -19,16 +21,19 @@ type MeshRecord struct {
 	Gone      bool
 	Other     string
 	OtherFrom string
+	Seen      []string
 	Seq       int64
 }
 
-const meshCols = "id, stamp, base, sum, gone, other, other_from, seq"
+const meshCols = "id, stamp, base, sum, gone, other, other_from, seen, seq"
 
 func scanMesh(s interface{ Scan(...any) error }) (MeshRecord, error) {
 	var r MeshRecord
 	var gone int
-	err := s.Scan(&r.ID, &r.Stamp, &r.Base, &r.Sum, &gone, &r.Other, &r.OtherFrom, &r.Seq)
+	var seen string
+	err := s.Scan(&r.ID, &r.Stamp, &r.Base, &r.Sum, &gone, &r.Other, &r.OtherFrom, &seen, &r.Seq)
 	r.Gone = gone != 0
+	r.Seen = strings.Fields(seen)
 	return r, err
 }
 
@@ -67,10 +72,11 @@ func (d *DB) PutMeshItem(ctx context.Context, r MeshRecord) error {
 	}
 	_, err := d.db.ExecContext(ctx, `
 		INSERT INTO mesh_items (`+meshCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM mesh_items))
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM mesh_items))
 		ON CONFLICT(id) DO UPDATE SET stamp = excluded.stamp, base = excluded.base, sum = excluded.sum,
-			gone = excluded.gone, other = excluded.other, other_from = excluded.other_from, seq = excluded.seq`,
-		r.ID, r.Stamp, r.Base, r.Sum, gone, r.Other, r.OtherFrom)
+			gone = excluded.gone, other = excluded.other, other_from = excluded.other_from, seen = excluded.seen,
+			seq = excluded.seq`,
+		r.ID, r.Stamp, r.Base, r.Sum, gone, r.Other, r.OtherFrom, strings.Join(r.Seen, " "))
 	return err
 }
 
