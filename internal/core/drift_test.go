@@ -55,3 +55,24 @@ func TestDriftComparesThisMachineWithItsPeers(t *testing.T) {
 		t.Fatalf("copies = %+v", ws[0].Copies)
 	}
 }
+
+func TestTheRecapListsReposThatDrifted(t *testing.T) {
+	r := newRigWith(t, func(o *core.Options) {
+		o.Mesh, o.MeshName, o.Divergence = &fakeMesh{resolved: map[ulid.ULID]string{}}, "laptop", true
+		o.RepoReport = func(context.Context) (drift.Report, error) {
+			return drift.Report{Repos: []drift.Repo{{Path: "/notes", Branches: []drift.Branch{{Name: "main", Head: "b", Recent: []string{"b", "a"}}}}}}, nil
+		}
+	})
+	theirs, _ := json.Marshal(drift.Report{Repos: []drift.Repo{{Path: "/notes", Branches: []drift.Branch{{Name: "main", Head: "a", Recent: []string{"a"}}}}}})
+	_ = r.state.SetMeshReport(t.Context(), "devbox", string(theirs), time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC))
+	rep, err := r.core.Recap(t.Context(), core.RecapRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.AcrossMachines) != 1 || rep.AcrossMachines[0] != "notes: laptop ahead by 1 commit on main, devbox behind" {
+		t.Fatalf("across machines = %q", rep.AcrossMachines)
+	}
+	if last, _ := r.core.Recap(t.Context(), core.RecapRequest{Back: 1}); len(last.AcrossMachines) != 0 {
+		t.Fatalf("last week's recap shows today's drift: %q", last.AcrossMachines)
+	}
+}

@@ -70,6 +70,9 @@ type Report struct {
 	Rows      []Row     `json:"rows"`
 	Total     Row       `json:"total"`
 	LooseEnds int       `json:"loose_ends"`
+	// AcrossMachines are repos on more than one machine that drifted
+	// apart, as the mesh last saw them. Filled in by the caller.
+	AcrossMachines []string `json:"across_machines,omitempty"`
 }
 
 type group struct {
@@ -233,6 +236,12 @@ func Markdown(r Report) string {
 	}
 	if r.LooseEnds > 0 {
 		p("Loose ends found: %d\n", r.LooseEnds)
+	}
+	if len(r.AcrossMachines) > 0 {
+		p("\n## Across machines\n\n")
+		for _, a := range r.AcrossMachines {
+			p("- %s\n", a)
+		}
 	}
 	return b.String()
 }

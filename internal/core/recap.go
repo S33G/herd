@@ -6,6 +6,7 @@ import (
 
 	"herd/internal/churn"
 	"herd/internal/contract"
+	"herd/internal/drift"
 	"herd/internal/recap"
 )
 
@@ -63,7 +64,17 @@ func (c *Core) Recap(ctx context.Context, r RecapRequest) (recap.Report, error) 
 			in.LooseEnds++
 		}
 	}
-	return recap.Build(in, by), nil
+	rep := recap.Build(in, by)
+	if r.Back == 0 && c.mesh != nil {
+		// Drift is how things stand now, so only this week's recap shows it.
+		ws, _ := c.Drift(ctx)
+		for _, w := range ws {
+			if w.State != drift.Level {
+				rep.AcrossMachines = append(rep.AcrossMachines, w.Name+": "+w.Summary)
+			}
+		}
+	}
+	return rep, nil
 }
 
 // inSpace says whether a repo belongs to a space; every repo is in All.

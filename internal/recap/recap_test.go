@@ -149,3 +149,12 @@ func TestParseBy(t *testing.T) {
 		t.Fatal("ParseBy accepted colour")
 	}
 }
+
+func TestAcrossMachinesInTheMarkdown(t *testing.T) {
+	r := recap.Build(recap.Input{From: from, To: to}, recap.ByProject)
+	r.AcrossMachines = []string{"herd-core: laptop ahead by 3 commits (2 unpushed) on main, devbox behind"}
+	got := recap.Markdown(r)
+	if !strings.HasSuffix(got, "\n## Across machines\n\n- herd-core: laptop ahead by 3 commits (2 unpushed) on main, devbox behind\n") {
+		t.Fatalf("got\n%s", got)
+	}
+}
