@@ -322,7 +322,7 @@ task check
 task test:e2e
 ```
 
-`task check` runs lint and the unit tests; `task test:e2e` spins up a three-node test mesh in Docker. Run `task --list` to see everything. Coding agents should start with [AGENTS.md](AGENTS.md). Humans might enjoy [CONTRIBUTING.md](CONTRIBUTING.md).
+`task check` runs lint and the unit tests; `task test:e2e` spins up a three-node test mesh in Docker over mTLS, and `task test:e2e:wireguard` runs the same tests over WireGuard. Run `task --list` to see everything. Coding agents should start with [AGENTS.md](AGENTS.md). Humans might enjoy [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## FAQ
 

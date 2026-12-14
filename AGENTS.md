@@ -24,7 +24,7 @@ Everything goes through Task. Don't invent other ways to build or test.
 | `task tui` | Opens the terminal UI on that home (with `task dev` running) |
 | `task test:golden` | When you changed how the TUI draws. `UPDATE=1` rewrites the files; check the diff |
 | `task test:integration` | When you touched Git or file-system code |
-| `task test:e2e` | When you touched the mesh. Needs Docker |
+| `task test:e2e` | When you touched the mesh. Needs Docker. `task test:e2e:wireguard` runs it over WireGuard |
 | `task --list` | Everything else |
 
 Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
