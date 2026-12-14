@@ -148,15 +148,18 @@ func TestEditsOnBothSidesOfAPartitionBecomeAConflict(t *testing.T) {
 	setBody(t, "devbox", ref, "Move the queue first. "+w)
 	heal()
 
-	eventually(t, syncWait, "laptop holds the conflict", shows(t, "laptop", []string{"mesh", "conflicts"}, "Move the database first."))
-	out := herd(t, "laptop", "mesh", "conflicts")
-	if !strings.Contains(out, "Move the queue first.") || !strings.Contains(out, "Plan the migration") {
-		t.Fatalf("the conflict doesn't show both edits:\n%s", out)
+	// Every machine ends up holding both edits: one kept, one set aside.
+	for _, n := range nodes {
+		eventually(t, syncWait, n+" holds the conflict", func() (bool, string) {
+			out, err := onNode(t, n, "herd", "mesh", "conflicts")
+			return err == nil && strings.Contains(out, "Plan the migration "+w) &&
+				strings.Contains(out, "Move the database first. "+w) && strings.Contains(out, "Move the queue first. "+w), out
+		})
 	}
 
 	herd(t, "laptop", "mesh", "resolve", ref, "keep")
 	for _, n := range nodes {
-		eventually(t, syncWait, n+" has no conflict", lacks(t, n, []string{"mesh", "conflicts"}, "Plan the migration"))
+		eventually(t, syncWait, n+" has no conflict", lacks(t, n, []string{"mesh", "conflicts"}, "Plan the migration "+w))
 	}
 	want := strings.TrimSpace(herd(t, "laptop", "show", ref))
 	for _, n := range []string{"devbox", "homelab"} {
