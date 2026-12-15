@@ -79,6 +79,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/recap/` | Builds the Friday recap from the work and move logs, and writes it as Markdown; pure |
 | `internal/nudge/` | Picks the one nudge to ask and writes the daily digest; pure |
 | `internal/daytime/` | Times of day and quiet hours, shared by config and nudges |
+| `internal/display/` | Shared project-path shortening, left-truncation and grouping for CLI and TUI |
 | `internal/filesave/` | Turns settled file writes into save events through fsnotify; never reads contents |
 | `internal/aisource/` | Reads Claude Code, Codex and Cursor files for plans, sessions and tokens; never transcripts |
 | `internal/hostsource/` | Asks GitHub and GitLab which reviews wait on you; read-only, token from the environment |

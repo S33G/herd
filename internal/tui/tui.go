@@ -313,10 +313,6 @@ func (m *Model) looseOrder() []api.LooseEnd {
 	return flattenGroups(display.GroupByProject(m.loose, func(le api.LooseEnd) string { return le.Repo }))
 }
 
-func (m *Model) searchOrder() []api.Item {
-	return flattenGroups(display.GroupByProject(m.results, m.itemRepo))
-}
-
 func (m *Model) clamp() {
 	m.col = max(0, min(m.col, 2))
 	n := len(m.columns()[m.col])
