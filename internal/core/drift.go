@@ -16,7 +16,7 @@ func (c *Core) Drift(ctx context.Context) ([]drift.Warning, error) {
 		return nil, err
 	}
 	if !c.driftOpts.Divergence && !c.driftOpts.Duplicates {
-		return nil, &ModuleOffError{Module: "Cross-machine repo warnings", Key: "divergence"}
+		return nil, &ModuleOffError{Module: "repo drift across machines", Key: "divergence"}
 	}
 	var reports []drift.Report
 	if c.repoReport != nil {

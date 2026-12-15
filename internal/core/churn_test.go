@@ -14,7 +14,8 @@ import (
 func TestChurnIsOffUntilSwitchedOn(t *testing.T) {
 	r := newRig(t)
 	var off *core.ModuleOffError
-	if _, err := r.core.Churn(t.Context(), 0); !errors.As(err, &off) || off.Key != "churn" {
+	if _, err := r.core.Churn(t.Context(), 0); !errors.As(err, &off) || off.Key != "churn" ||
+		err.Error() != "code churn is off: set modules.churn: true in config.yaml" {
 		t.Fatalf("Churn with the module off = %v", err)
 	}
 }

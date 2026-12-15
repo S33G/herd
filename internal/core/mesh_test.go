@@ -3,7 +3,6 @@ package core_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/oklog/ulid/v2"
@@ -37,7 +36,7 @@ func TestMeshIsOffUntilSwitchedOn(t *testing.T) {
 	r := newRig(t)
 	var off *core.ModuleOffError
 	_, err := r.core.MeshStatus(t.Context())
-	if !errors.As(err, &off) || off.Key != "mesh.enabled" || !strings.Contains(err.Error(), "set mesh.enabled: true") {
+	if !errors.As(err, &off) || off.Key != "mesh.enabled" || err.Error() != "the mesh is off: set mesh.enabled: true in config.yaml" {
 		t.Fatalf("MeshStatus with the mesh off = %v", err)
 	}
 	if _, err := r.core.Conflicts(t.Context()); !errors.As(err, &off) {

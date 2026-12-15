@@ -20,7 +20,8 @@ func TestDriftIsOffUntilSwitchedOn(t *testing.T) {
 		t.Fatalf("with the mesh off = %v", err)
 	}
 	r = newRigWith(t, func(o *core.Options) { o.Mesh = &fakeMesh{resolved: map[ulid.ULID]string{}} })
-	if _, err := r.core.Drift(t.Context()); !errors.As(err, &off) || off.Key != "divergence" {
+	if _, err := r.core.Drift(t.Context()); !errors.As(err, &off) || off.Key != "divergence" ||
+		err.Error() != "repo drift across machines is off: set modules.divergence: true in config.yaml" {
 		t.Fatalf("with both modules off = %v", err)
 	}
 }

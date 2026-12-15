@@ -25,7 +25,7 @@ type MeshStatus struct {
 
 func (c *Core) needMesh() error {
 	if c.mesh == nil {
-		return &ModuleOffError{Module: "The mesh", Key: "mesh.enabled"}
+		return &ModuleOffError{Module: "the mesh", Key: "mesh.enabled"}
 	}
 	return nil
 }

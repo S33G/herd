@@ -12,7 +12,7 @@ import (
 // it only when that part is switched on.
 func (c *Core) Churn(ctx context.Context, back int) (churn.Week, error) {
 	if !c.churn {
-		return churn.Week{}, &ModuleOffError{Module: "Code churn", Key: "churn"}
+		return churn.Week{}, &ModuleOffError{Module: "code churn", Key: "churn"}
 	}
 	from, to := c.week(back)
 	// Sessions just before Monday can still claim Monday's first commits.
