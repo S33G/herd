@@ -97,17 +97,21 @@ func TestThePageUsesOnlyEndpointsTheAPIHas(t *testing.T) {
 	h := web.Handler(fakeAPI, web.Options{Addr: "127.0.0.1:7070"})
 	js := do(t, h, http.MethodGet, "/app.js", "127.0.0.1:7070", nil).Body.String()
 	for _, path := range []string{
-		"/v1/board", "/v1/events", "/v1/nudge", "/v1/loose-ends", "/v1/items",
-		"/move", "/undo", "/answer", "/v1/handoff-targets", "/export", "/send",
+		"/v1/board", "/v1/events", "/v1/nudge", "/v1/loose-ends", "/v1/loose-ends/dismiss-repo",
+		"/v1/items", "/move", "/undo", "/answer", "/v1/handoff-targets", "/export", "/send",
 		"/v1/churn", "/v1/graph", "/v1/conflicts", "/resolve", "/v1/drift", "/v1/repos",
 		"/v1/search", "/v1/capture", "/promote", "/file", "/v1/auto", "/keep",
 		"/dismiss", "/link", "/v1/timeboxes", "/timebox", "/resume", "/v1/recap",
+		"/v1/config",
 	} {
 		if !strings.Contains(js, path) {
 			t.Errorf("app.js never calls %s", path)
 		}
 	}
-	for _, fn := range []string{"function shortPath", "function groupByProject"} {
+	for _, fn := range []string{
+		"function shortPath", "function groupByProject",
+		"function ageTier", "function applyConfig", "loose_end.removed", "config.changed",
+	} {
 		if !strings.Contains(js, fn) {
 			t.Errorf("app.js lacks %q", fn)
 		}
@@ -120,11 +124,17 @@ func TestThePageHasAllViewsAndControls(t *testing.T) {
 	for _, want := range []string{
 		`id="view-board"`, `id="view-graph"`, `id="view-notes"`,
 		`id="view-loose"`, `id="view-noticed"`, `id="view-recap"`,
-		`id="search"`, `id="parked"`, `id="drawer"`, `id="shortcuts"`,
-		`id="timebox-bar"`,
+		`id="view-settings"`, `id="search"`, `id="search-chips"`,
+		`id="parked"`, `id="drawer"`, `id="shortcuts"`, `id="timebox-bar"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %s", want)
+		}
+	}
+	css := do(t, h, http.MethodGet, "/app.css", "127.0.0.1:7070", nil).Body.String()
+	for _, want := range []string{`[data-age="fresh"]`, `[data-age="aging"]`, `[data-age="stale"]`, `.leaving`, `.settings-grid`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("app.css lacks %s", want)
 		}
 	}
 }

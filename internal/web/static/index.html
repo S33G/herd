@@ -21,12 +21,13 @@
       <button type="button" data-view="loose">Loose ends <span id="nav-loose-count" class="nav-badge" hidden></span></button>
       <button type="button" data-view="noticed">Noticed <span id="nav-noticed-count" class="nav-badge" hidden></span></button>
       <button type="button" data-view="recap">Recap</button>
+      <button type="button" data-view="settings">Settings</button>
     </nav>
 
     <div class="controls">
       <div id="timebox-bar" class="timebox-pill" hidden></div>
       <div class="search-wrap">
-        <input id="search" type="search" autocomplete="off" placeholder="Search… (/)" aria-label="Search tasks and notes">
+        <input id="search" type="search" autocomplete="off" placeholder="Search title, branch, project… (/)" aria-label="Search tasks and notes">
       </div>
       <label class="toggle" title="Show or hide parked tasks">
         <input id="parked" type="checkbox">
@@ -45,6 +46,7 @@
       <h2 id="search-title">Search</h2>
       <button type="button" id="search-close">Close</button>
     </div>
+    <div id="search-chips" class="search-chips" aria-label="Quick search filters"></div>
     <div id="search-results" class="grouped-list"></div>
   </section>
 
@@ -71,8 +73,8 @@
       <aside class="side">
         <form id="add" class="card add">
           <div class="add-head">
-            <span class="add-label">Quick capture</span>
-            <div class="seg" role="group" aria-label="Item type">
+            <span class="add-label" id="add-label">Quick capture</span>
+            <div class="seg" id="add-kind-seg" role="group" aria-label="Item type">
               <button type="button" data-kind="task" aria-pressed="true">Task</button>
               <button type="button" data-kind="note" aria-pressed="false">Note</button>
             </div>
@@ -195,6 +197,26 @@
     <div id="recap-body" class="recap-body"></div>
   </main>
 
+  <!-- Settings view -->
+  <main id="view-settings" class="view-pane page" hidden>
+    <div class="page-head">
+      <div>
+        <h2>Settings</h2>
+        <p class="quiet sub" id="settings-path">Machine configuration</p>
+      </div>
+      <div class="row">
+        <div class="seg" id="settings-mode-seg" role="group" aria-label="Editor mode">
+          <button type="button" data-mode="form" aria-pressed="true">Form</button>
+          <button type="button" data-mode="yaml" aria-pressed="false">Raw YAML</button>
+        </div>
+        <button type="button" id="settings-revert">Revert</button>
+        <button type="button" id="settings-save" class="primary">Save settings</button>
+      </div>
+    </div>
+    <div id="settings-banner" class="settings-banner" hidden></div>
+    <div id="settings-body" class="settings-body"></div>
+  </main>
+
   <!-- Task detail & resume slide-over drawer -->
   <div id="drawer-backdrop" class="backdrop" hidden></div>
   <aside id="drawer" class="drawer" aria-label="Task details" hidden>
@@ -219,8 +241,8 @@
       <button type="button" id="shortcuts-close" class="icon-btn" aria-label="Close">×</button>
     </div>
     <dl class="shortcut-list">
-      <div><dt>/</dt><dd>Focus search</dd></div>
-      <div><dt>1 – 6</dt><dd>Switch views (Board, Graph, Notes, Loose ends, Noticed, Recap)</dd></div>
+      <div><dt>/</dt><dd>Focus search (try <code>branch:</code>, <code>repo:</code>, <code>is:plan</code>, <code>#tag</code>)</dd></div>
+      <div><dt>1 – 7</dt><dd>Switch views (Board, Graph, Notes, Loose ends, Noticed, Recap, Settings)</dd></div>
       <div><dt>?</dt><dd>Toggle this help</dd></div>
       <div><dt>Esc</dt><dd>Close drawer, help, or search</dd></div>
     </dl>

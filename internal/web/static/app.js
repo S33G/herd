@@ -16,10 +16,13 @@ const leftoverLabels = {
   unpushed: "unpushed",
   orphaned_branch: "orphaned branch",
 };
-// Right and left moves, as in the TUI.
 const right = { todo: "moving", doing: "done" };
 const left = { doing: "going_cold", done: "captured" };
-const validViews = ["board", "graph", "notes", "loose", "noticed", "recap"];
+const validViews = ["board", "graph", "notes", "loose", "noticed", "recap", "settings"];
+const searchFilterChips = [
+  "is:open", "is:plan", "is:pinned", "is:auto",
+  "type:note", "state:doing", "state:cold", "branch:", "repo:",
+];
 
 const $ = (sel) => document.querySelector(sel);
 const state = {
@@ -35,15 +38,42 @@ const state = {
   repos: [],
   targets: [],
   boxes: [],
+  looseCount: 0,
   lastRecap: null,
   drawerRef: null,
+  drawerEditing: false,
+  cfgResp: null,
+  config: null,
+  settingsMode: "form",
+  settingsDirty: false,
+  settingsDraft: null,
+  settingsYamlDraft: "",
 };
+
+function cfgModules() {
+  return (state.config && state.config.modules) || {
+    auto_record: true, discovery: true, file_save: true, worktrees_and_stashes: true,
+    timebox: true, quick_capture: true, session_resume: true, churn: true,
+    token_spend: true, local_llm: false, handoff: true, mcp: true,
+    divergence: true, duplicate_repos: true,
+  };
+}
+
+function cfgNotes() {
+  return (state.config && state.config.notes) || {
+    show: true, nest: true, free_floating: true, from_tools: true,
+  };
+}
+
+function cfgMeshOn() {
+  return !!(state.config && state.config.mesh && state.config.mesh.enabled);
+}
 
 async function api(method, path, body) {
   const res = await fetch(path, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
     let msg = res.statusText;
@@ -59,6 +89,8 @@ function el(tag, props = {}, ...children) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") n.className = v;
     else if (k === "text") n.textContent = v;
+    else if (k === "value") n.value = v;
+    else if (k === "checked") n.checked = Boolean(v);
     else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
     else n.setAttribute(k, v === true ? "" : String(v));
   }
@@ -105,12 +137,14 @@ function groupByProject(items, repoOf) {
   return groups;
 }
 
-function projHead(g) {
+function projHead(g, actions) {
   const sp = shortPath(g.path);
   const showPath = sp && sp !== g.name;
   return el("div", { class: `proj-head${g.path ? "" : " general"}` },
-    el("span", { class: "proj-name", text: g.name }),
-    showPath ? el("span", { class: "proj-path", title: g.path, text: sp }) : null);
+    el("div", { class: "proj-head-main" },
+      el("span", { class: "proj-name", text: g.name }),
+      showPath ? el("span", { class: "proj-path", title: g.path, text: sp }) : null),
+    actions ? el("div", { class: "proj-actions" }, ...(Array.isArray(actions) ? actions : [actions])) : null);
 }
 
 function itemRepo(it) {
@@ -131,6 +165,24 @@ function ago(iso) {
   return `${Math.round(mins / 1440)}d`;
 }
 
+// Calm age tier for visual scanning across views (never red).
+function ageTier(iso, skip) {
+  if (skip || !iso || iso.startsWith("0001")) return "";
+  const hours = Math.max(0, (Date.now() - Date.parse(iso)) / 3600000);
+  if (hours < 6) return "fresh";
+  if (hours < 48) return "recent";
+  if (hours < 7 * 24) return "aging";
+  if (hours < 21 * 24) return "stale";
+  return "old";
+}
+
+function ageTitle(iso) {
+  if (!iso || iso.startsWith("0001")) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${ago(iso)} ago · ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+}
+
 function countdown(secs) {
   if (secs <= 0) return "time's up";
   const s = Math.round(secs);
@@ -149,6 +201,38 @@ function tokens(n) {
   return String(n);
 }
 
+// Two-click inline confirmation button (never uses window.confirm).
+function confirmBtn(label, confirmLabel, onConfirm, className = "subtle") {
+  let armed = false;
+  let timer = null;
+  const btn = el("button", {
+    type: "button",
+    class: className,
+    text: label,
+    onclick: (ev) => {
+      ev.stopPropagation();
+      if (!armed) {
+        armed = true;
+        btn.textContent = confirmLabel;
+        btn.classList.add("confirm-armed");
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          armed = false;
+          btn.textContent = label;
+          btn.classList.remove("confirm-armed");
+        }, 4000);
+        return;
+      }
+      clearTimeout(timer);
+      armed = false;
+      btn.textContent = label;
+      btn.classList.remove("confirm-armed");
+      onConfirm();
+    },
+  });
+  return btn;
+}
+
 let toastTimer;
 function toast(text, action) {
   const t = $("#toast");
@@ -159,12 +243,16 @@ function toast(text, action) {
   toastTimer = setTimeout(() => { t.hidden = true; }, action ? 10000 : 4000);
 }
 
-async function act(label, fn) {
+async function act(label, fn, opts = {}) {
+  if (opts.el) opts.el.classList.add("leaving");
   try {
     await fn();
+    if (opts.closeDrawer) closeDrawer();
     if (label) toast(label);
+    await load();
     return true;
   } catch (err) {
+    if (opts.el) opts.el.classList.remove("leaving");
     toast(err.message);
     return false;
   }
@@ -175,6 +263,7 @@ function openTasks() {
 }
 
 function sendSelect(it) {
+  if (!cfgModules().handoff) return null;
   const usable = state.targets.filter((t) => t !== "editor");
   if (!usable.length) return null;
   const pick = el("select", {
@@ -200,6 +289,49 @@ async function sendPlan(it, target) {
   toast(`Sent: ${r.result}`);
 }
 
+// Config-driven visibility: hide buttons, tabs, and sections for disabled features.
+function applyConfig(resp) {
+  if (resp && resp.config) {
+    state.cfgResp = resp;
+    state.config = resp.config;
+  }
+  const mods = cfgModules();
+  const notes = cfgNotes();
+
+  // Quick capture controls
+  const qc = !!mods.quick_capture;
+  $("#add-kind-seg").hidden = !qc;
+  $("#add-label").textContent = qc ? "Quick capture" : "Add task";
+  if (!qc && state.addKind === "note") {
+    state.addKind = "task";
+    $("#add-title").placeholder = "What are you going to do?";
+    $("#add-repo-wrap").hidden = false;
+  }
+  $("#note-capture").hidden = !qc;
+
+  // Nav tabs gated by config
+  const navNotes = document.querySelector('.views button[data-view="notes"]');
+  if (navNotes) navNotes.hidden = !notes.show;
+
+  const navNoticed = document.querySelector('.views button[data-view="noticed"]');
+  if (navNoticed) navNoticed.hidden = !mods.auto_record;
+
+  const navLoose = document.querySelector('.views button[data-view="loose"]');
+  if (navLoose) navLoose.hidden = !mods.worktrees_and_stashes && state.looseCount === 0;
+
+  // Header & sidebar sections gated by config
+  if (!mods.timebox) $("#timebox-bar").hidden = true;
+  if (!mods.churn) $("#churn").hidden = true;
+  if (!mods.divergence && !mods.duplicate_repos) $("#drift").hidden = true;
+  if (!cfgMeshOn()) $("#conflicts").hidden = true;
+
+  // If current view was hidden by config, gently return to board.
+  const activeBtn = document.querySelector(`.views button[data-view="${state.view}"]`);
+  if (activeBtn && activeBtn.hidden && state.view !== "settings") {
+    showView("board");
+  }
+}
+
 // Board
 function card(e, col) {
   const actions = el("span", { class: "actions" });
@@ -222,16 +354,19 @@ function card(e, col) {
     }));
   }
   const branch = e.links && e.links.branch;
+  const stamp = e.last_activity || e.updated;
+  const tier = ageTier(stamp, col === "done");
   const li = el("li", {
     class: `item ${e.state}`,
-    title: [stateLabels[e.state] || e.state, e.short_id, shortPath(e.links && e.links.repo)].filter(Boolean).join(" · "),
+    "data-age": tier || null,
+    title: [stateLabels[e.state] || e.state, e.short_id, shortPath(e.links && e.links.repo), ageTitle(stamp)].filter(Boolean).join(" · "),
     onclick: () => openDrawer(e.short_id),
   },
     el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[e.state] || "·" }),
     el("span", { class: "title", text: e.title }),
     e.origin === "auto" ? el("span", { class: "badge", text: "auto" }) : null,
     branch ? el("span", { class: "branch-chip", title: branch, text: branch }) : null,
-    el("span", { class: "age", text: ago(e.last_activity) }),
+    ago(stamp) ? el("span", { class: "age-pill", title: ageTitle(stamp), text: ago(stamp) }) : null,
     actions);
   return li;
 }
@@ -273,6 +408,7 @@ function drawBoard(b) {
 function drawTimeboxes(boxes) {
   state.boxes = boxes || [];
   const bar = $("#timebox-bar");
+  if (!cfgModules().timebox) { bar.hidden = true; return; }
   const active = state.boxes.find((b) => b.running) || state.boxes[0];
   if (!active) { bar.hidden = true; return; }
   const secs = active.running && active.ends_at
@@ -295,7 +431,7 @@ function drawTimeboxes(boxes) {
 }
 
 setInterval(() => {
-  if (state.boxes.some((b) => b.running)) drawTimeboxes(state.boxes);
+  if (cfgModules().timebox && state.boxes.some((b) => b.running)) drawTimeboxes(state.boxes);
 }, 1000);
 
 // Nudge (inline drop reason instead of window.prompt)
@@ -426,8 +562,8 @@ function drawPlans(items) {
 // Churn
 function drawChurn(w) {
   const cardEl = $("#churn");
-  cardEl.hidden = !w;
-  if (!w) return;
+  cardEl.hidden = !w || !cfgModules().churn;
+  if (cardEl.hidden) return;
   const top = Math.max(1, ...w.days.map((d) => d.added + d.removed));
   const names = ["M", "T", "W", "T", "F", "S", "S"];
   $("#churn-days").setAttribute("aria-label", `Lines per day: ${w.days.map((d, i) => `${names[i]} +${d.added} −${d.removed}`).join(", ")}`);
@@ -452,27 +588,35 @@ function drawGraph(g) {
     if (!notes.has(n.parent)) notes.set(n.parent, []);
     notes.get(n.parent).push(n);
   }
+  const byID = new Map(state.items.map((it) => [it.id, it]));
   const rows = $("#graph-rows");
   rows.replaceChildren(...g.repos.map((r) => {
     const ids = r.plans.filter((id) => plans.has(id));
     const nodes = ids.map((id) => {
       const n = plans.get(id);
+      const rawItem = byID.get(n.id);
+      const tier = rawItem ? ageTier(rawItem.updated, n.state === "done") : "";
       const folded = [
         n.commits && `${n.commits} commit${n.commits === 1 ? "" : "s"}`,
         n.sessions && `${n.sessions} session${n.sessions === 1 ? "" : "s"}`,
         n.handoffs && `sent ${n.handoffs}×`,
         n.tokens && `${tokens(n.tokens)} tokens`,
       ].filter(Boolean).join(" · ");
-      const node = el("li", { class: `node ${n.state}`, id: `node-${n.id}`, onclick: () => openDrawer(n.short_id) },
+      return el("li", {
+        class: `node ${n.state}`,
+        id: `node-${n.id}`,
+        "data-age": tier || null,
+        onclick: () => openDrawer(n.short_id),
+      },
         el("div", { class: "line" },
           el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[n.state] || "·" }),
-          el("span", { class: "title", text: n.title })),
+          el("span", { class: "title", text: n.title }),
+          rawItem ? el("span", { class: "age-pill", title: ageTitle(rawItem.updated), text: ago(rawItem.updated) }) : null),
         el("div", { class: "who" },
           el("span", { class: `by ${n.created_by === "you" ? "person" : "tool"}`, text: `Created by ${n.created_by}` }),
           n.worked_on && n.worked_on.length ? el("span", { text: ` · also ${n.worked_on.join(", ")}` }) : null),
         folded ? el("div", { class: "age", text: folded }) : null,
         n.plan ? sendSelect(n) : null);
-      return node;
     });
     const side = ids.flatMap((id) => (notes.get(id) || []).map((nt) => el("li", { title: `on ${plans.get(id).title}` },
       el("span", { class: "title", text: nt.title }), el("span", { class: "age quiet", text: nt.by }))));
@@ -490,44 +634,61 @@ function drawGraph(g) {
 // Notes view
 function drawNotes(items) {
   const container = $("#notes-body");
-  const notes = items.filter((it) => it.type === "note" && (!state.space || (it.spaces || []).includes(state.space)));
-  if (!notes.length) {
-    container.replaceChildren(el("p", { class: "quiet", text: "No notes yet. Capture one above." }));
+  const ncfg = cfgNotes();
+  const qc = !!cfgModules().quick_capture;
+  if (!ncfg.show) {
+    container.replaceChildren(el("p", { class: "quiet", text: "Notes are switched off in Settings." }));
     return;
   }
-  const free = notes.filter((n) => !n.parent);
+  const notes = items.filter((it) => {
+    if (it.type !== "note") return false;
+    if (state.space && !(it.spaces || []).includes(state.space)) return false;
+    if (!ncfg.from_tools && (it.author || "").startsWith("tool:")) return false;
+    return true;
+  });
+  if (!notes.length) {
+    container.replaceChildren(el("p", { class: "quiet", text: qc ? "No notes yet. Capture one above." : "No notes yet." }));
+    return;
+  }
+  const free = ncfg.free_floating ? notes.filter((n) => !n.parent) : [];
   const byParent = new Map();
-  for (const n of notes) {
-    if (!n.parent) continue;
-    if (!byParent.has(n.parent)) byParent.set(n.parent, []);
-    byParent.get(n.parent).push(n);
+  if (ncfg.nest) {
+    for (const n of notes) {
+      if (!n.parent) continue;
+      if (!byParent.has(n.parent)) byParent.set(n.parent, []);
+      byParent.get(n.parent).push(n);
+    }
   }
   const tasks = openTasks();
   const noteRow = (n) => {
-    const fileSelect = el("select", { "aria-label": `File ${n.title} under a task` },
+    const tier = ageTier(n.updated);
+    const fileSelect = qc && tasks.length ? el("select", { "aria-label": `File ${n.title} under a task` },
       el("option", { value: "", text: "File under…" }),
-      ...tasks.map((t) => el("option", { value: t.short_id, text: `${t.title}${t.links && t.links.repo ? ` (${projectName(t.links.repo)})` : ""}` })));
-    fileSelect.addEventListener("change", () => {
-      const parent = fileSelect.value;
-      fileSelect.value = "";
-      if (parent) act("Filed note", () => api("POST", `/v1/items/${n.short_id}/file`, { parent }));
-    });
+      ...tasks.map((t) => el("option", { value: t.short_id, text: `${t.title}${t.links && t.links.repo ? ` (${projectName(t.links.repo)})` : ""}` }))) : null;
+    if (fileSelect) {
+      fileSelect.addEventListener("change", () => {
+        const parent = fileSelect.value;
+        fileSelect.value = "";
+        if (parent) act("Filed note", () => api("POST", `/v1/items/${n.short_id}/file`, { parent }));
+      });
+    }
     const sp = !n.parent ? shortPath(n.links && n.links.repo) : "";
-    return el("li", { class: "row-item" },
+    const row = el("li", { class: "row-item", "data-age": tier || null },
       el("div", { class: "main" },
         el("span", { class: "title", text: n.title }),
         sp ? el("span", { class: "proj-path", title: n.links.repo, text: sp }) : null,
-        el("span", { class: "age", text: ago(n.updated) })),
-      el("div", { class: "row-actions" },
-        el("button", { type: "button", text: "Make task", onclick: () => act(`Now a task: ${n.title}`, () => api("POST", `/v1/items/${n.short_id}/promote`)) }),
-        tasks.length ? fileSelect : null,
-        el("button", { type: "button", text: "Clear", onclick: () => act(`Cleared ${n.title}`, () => api("DELETE", `/v1/items/${n.short_id}`)) })));
+        el("span", { class: "age-pill", title: ageTitle(n.updated), text: ago(n.updated) })),
+      qc ? el("div", { class: "row-actions" },
+        el("button", { type: "button", text: "Make task", onclick: () => act(`Now a task: ${n.title}`, () => api("POST", `/v1/items/${n.short_id}/promote`), { el: row }) }),
+        fileSelect,
+        el("button", { type: "button", text: "Clear", onclick: () => act(`Cleared ${n.title}`, () => api("DELETE", `/v1/items/${n.short_id}`), { el: row }) })) : null);
+    return row;
   };
 
   const sections = [];
   if (free.length) {
     sections.push(el("section", { class: "group-card" },
-      el("div", { class: "proj-head" }, el("span", { class: "proj-name", text: `Inbox (${free.length})` })),
+      el("div", { class: "proj-head" }, el("div", { class: "proj-head-main" }, el("span", { class: "proj-name", text: `Inbox (${free.length})` }))),
       el("ul", {}, ...free.map(noteRow))));
   }
   for (const [parentID, list] of byParent.entries()) {
@@ -535,23 +696,32 @@ function drawNotes(items) {
     const sp = p && p.links && p.links.repo ? shortPath(p.links.repo) : "";
     sections.push(el("section", { class: "group-card" },
       el("div", { class: "proj-head" },
-        p ? el("span", { class: `glyph ${p.state}`, "aria-hidden": "true", text: glyphs[p.state] || "·" }) : null,
-        el("span", {
-          class: "proj-name",
-          text: p ? p.title : parentID,
-          onclick: p ? () => openDrawer(p.short_id) : null,
-        }),
-        sp ? el("span", { class: "proj-path", title: p.links.repo, text: sp }) : null),
+        el("div", { class: "proj-head-main" },
+          p ? el("span", { class: `glyph ${p.state}`, "aria-hidden": "true", text: glyphs[p.state] || "·" }) : null,
+          el("span", {
+            class: "proj-name",
+            text: p ? p.title : parentID,
+            onclick: p ? () => openDrawer(p.short_id) : null,
+          }),
+          sp ? el("span", { class: "proj-path", title: p.links.repo, text: sp }) : null)),
       el("ul", {}, ...list.map(noteRow))));
+  }
+  if (!sections.length) {
+    container.replaceChildren(el("p", { class: "quiet", text: "No notes to show with current note display settings." }));
+    return;
   }
   container.replaceChildren(...sections);
 }
 
-// Loose ends view (full list, grouped by project)
+// Loose ends view (full list, grouped by project, with per-group Remove all + New task)
 function drawLoose(les) {
+  state.looseCount = les.length;
   const badge = $("#nav-loose-count");
   badge.textContent = les.length;
   badge.hidden = !les.length;
+
+  const navLoose = document.querySelector('.views button[data-view="loose"]');
+  if (navLoose) navLoose.hidden = !cfgModules().worktrees_and_stashes && les.length === 0;
 
   const container = $("#loose-body");
   if (!les.length) {
@@ -560,30 +730,71 @@ function drawLoose(les) {
   }
   const tasks = openTasks();
   const groups = groupByProject(les, (le) => le.repo || "");
-  container.replaceChildren(...groups.map((g) => el("section", { class: "group-card" },
-    projHead(g),
-    el("ul", {}, ...g.items.map((le) => {
-      const what = leftoverLabels[le.kind] || (le.count === 1 ? "1 event" : `${le.count} events`);
-      const linkSelect = el("select", { "aria-label": `Link ${le.subject || le.branch} to a task` },
-        el("option", { value: "", text: "Link to task…" }),
-        ...tasks.map((t) => el("option", { value: t.short_id, text: t.title })));
-      linkSelect.addEventListener("change", () => {
-        const task = linkSelect.value;
-        linkSelect.value = "";
-        if (task) act("Linked loose end", () => api("POST", `/v1/loose-ends/${le.id}/link`, { task }));
-      });
-      return el("li", { class: "row-item" },
-        el("div", { class: "main" },
-          le.branch ? el("span", { class: "badge", text: le.branch }) : null,
-          el("span", { class: "title", text: le.subject || "(no subject)" }),
-          el("span", { class: "age", text: `${what}, ${ago(le.at)}` })),
-        el("div", { class: "row-actions" },
-          tasks.length ? linkSelect : null,
-          el("button", { type: "button", text: "Dismiss", onclick: () => act("Dismissed", () => api("POST", `/v1/loose-ends/${le.id}/dismiss`)) })));
-    })))));
+  container.replaceChildren(...groups.map((g) => {
+    const cardEl = el("section", { class: "group-card" });
+    const removeAllBtn = confirmBtn(
+      `Remove all (${g.items.length})`,
+      `Confirm remove ${g.items.length}?`,
+      () => {
+        const fn = g.path
+          ? () => api("POST", "/v1/loose-ends/dismiss-repo", { repo: g.path })
+          : () => Promise.all(g.items.map((le) => api("POST", `/v1/loose-ends/${le.id}/dismiss`)));
+        act(`Removed ${g.items.length} loose end${g.items.length === 1 ? "" : "s"} in ${g.name}`, fn, { el: cardEl });
+      },
+    );
+    cardEl.append(
+      projHead(g, removeAllBtn),
+      el("ul", {}, ...g.items.map((le) => {
+        const what = leftoverLabels[le.kind] || (le.count === 1 ? "1 event" : `${le.count} events`);
+        const tier = ageTier(le.at);
+        const row = el("li", { class: "row-item", "data-age": tier || null });
+        const linkSelect = tasks.length ? el("select", { "aria-label": `Link ${le.subject || le.branch} to a task` },
+          el("option", { value: "", text: "Link to task…" }),
+          ...tasks.map((t) => el("option", { value: t.short_id, text: t.title }))) : null;
+        if (linkSelect) {
+          linkSelect.addEventListener("change", () => {
+            const task = linkSelect.value;
+            linkSelect.value = "";
+            if (task) act("Linked loose end", () => api("POST", `/v1/loose-ends/${le.id}/link`, { task }), { el: row });
+          });
+        }
+        const promoteBtn = el("button", {
+          type: "button",
+          title: "Create a new task and link this loose end to it",
+          text: "+ Task",
+          onclick: () => act("Created task from loose end", async () => {
+            const title = (le.subject || le.branch || `${what} in ${g.name}`).trim();
+            const links = {};
+            if (le.repo) links.repo = le.repo;
+            if (le.branch) links.branch = le.branch;
+            const created = await api("POST", "/v1/items", {
+              title,
+              spaces: state.space ? [state.space] : undefined,
+              links: Object.keys(links).length ? links : undefined,
+            });
+            await api("POST", `/v1/loose-ends/${le.id}/link`, { task: created.short_id });
+          }, { el: row }),
+        });
+        row.append(
+          el("div", { class: "main" },
+            le.branch ? el("span", { class: "branch-chip", title: le.branch, text: le.branch }) : null,
+            el("span", { class: "title", text: le.subject || "(no subject)" }),
+            el("span", { class: "badge", text: what }),
+            ago(le.at) ? el("span", { class: "age-pill", title: ageTitle(le.at), text: ago(le.at) }) : null),
+          el("div", { class: "row-actions" },
+            promoteBtn,
+            linkSelect,
+            el("button", {
+              type: "button", text: "Dismiss",
+              onclick: () => act("Dismissed", () => api("POST", `/v1/loose-ends/${le.id}/dismiss`), { el: row }),
+            })));
+        return row;
+      })));
+    return cardEl;
+  }));
 }
 
-// Noticed (auto-recorded) view
+// Noticed (auto-recorded) view with per-group Keep all / Dismiss all
 function drawNoticed(cardData) {
   const items = ((cardData && cardData.items) || []).filter((it) => !state.space || (it.spaces || []).includes(state.space));
   const badge = $("#nav-noticed-count");
@@ -597,39 +808,72 @@ function drawNoticed(cardData) {
     return;
   }
   const groups = groupByProject(items, (it) => (it.links && it.links.repo) || "");
-  container.replaceChildren(...groups.map((g) => el("section", { class: "group-card" },
-    projHead(g),
-    el("ul", {}, ...g.items.map((it) => {
-      const titleEl = el("span", { class: "title", text: it.title });
-      const renameBtn = el("button", {
-        type: "button", text: "Rename",
-        onclick: () => {
-          const input = el("input", { class: "rename-input", value: it.title, autocomplete: "off" });
-          const save = () => {
-            const title = input.value.trim();
-            if (!title || title === it.title) { load(); return; }
-            act("Renamed", () => api("PATCH", `/v1/items/${it.short_id}`, { title }));
-          };
-          input.addEventListener("keydown", (ev) => {
-            if (ev.key === "Enter") { ev.preventDefault(); save(); }
-            if (ev.key === "Escape") load();
-          });
-          titleEl.replaceWith(input);
-          renameBtn.replaceWith(el("button", { type: "button", class: "primary", text: "Save", onclick: save }));
-          input.focus();
-          input.select();
-        },
-      });
-      return el("li", { class: `row-item ${it.state}` },
-        el("div", { class: "main" },
-          el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[it.state] || "·" }),
-          titleEl,
-          it.links && it.links.branch ? el("span", { class: "badge", text: it.links.branch }) : null),
-        el("div", { class: "row-actions" },
-          el("button", { type: "button", class: "primary", text: "Keep", onclick: () => act(`Kept ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/keep`)) }),
-          renameBtn,
-          el("button", { type: "button", text: "Dismiss", onclick: () => act(`Dismissed ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/dismiss`)) })));
-    })))));
+  container.replaceChildren(...groups.map((g) => {
+    const cardEl = el("section", { class: "group-card" });
+    const groupActions = g.items.length > 1 ? [
+      el("button", {
+        type: "button", class: "subtle", text: `Keep all (${g.items.length})`,
+        onclick: () => act(
+          `Kept ${g.items.length} tasks in ${g.name}`,
+          () => Promise.all(g.items.map((it) => api("POST", `/v1/items/${it.short_id}/keep`))),
+          { el: cardEl },
+        ),
+      }),
+      confirmBtn(
+        `Dismiss all (${g.items.length})`,
+        `Confirm dismiss ${g.items.length}?`,
+        () => act(
+          `Dismissed ${g.items.length} tasks in ${g.name}`,
+          () => Promise.all(g.items.map((it) => api("POST", `/v1/items/${it.short_id}/dismiss`))),
+          { el: cardEl },
+        ),
+      ),
+    ] : null;
+    cardEl.append(
+      projHead(g, groupActions),
+      el("ul", {}, ...g.items.map((it) => {
+        const tier = ageTier(it.updated);
+        const row = el("li", { class: `row-item ${it.state}`, "data-age": tier || null });
+        const titleEl = el("span", { class: "title", text: it.title });
+        const renameBtn = el("button", {
+          type: "button", text: "Rename",
+          onclick: () => {
+            const input = el("input", { class: "rename-input", value: it.title, autocomplete: "off" });
+            const save = () => {
+              const title = input.value.trim();
+              if (!title || title === it.title) { load(); return; }
+              act("Renamed", () => api("PATCH", `/v1/items/${it.short_id}`, { title }));
+            };
+            input.addEventListener("keydown", (ev) => {
+              if (ev.key === "Enter") { ev.preventDefault(); save(); }
+              if (ev.key === "Escape") load();
+            });
+            titleEl.replaceWith(input);
+            renameBtn.replaceWith(el("button", { type: "button", class: "primary", text: "Save", onclick: save }));
+            input.focus();
+            input.select();
+          },
+        });
+        row.append(
+          el("div", { class: "main" },
+            el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[it.state] || "·" }),
+            titleEl,
+            it.links && it.links.branch ? el("span", { class: "branch-chip", title: it.links.branch, text: it.links.branch }) : null,
+            ago(it.updated) ? el("span", { class: "age-pill", title: ageTitle(it.updated), text: ago(it.updated) }) : null),
+          el("div", { class: "row-actions" },
+            el("button", {
+              type: "button", class: "primary", text: "Keep",
+              onclick: () => act(`Kept ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/keep`), { el: row }),
+            }),
+            renameBtn,
+            el("button", {
+              type: "button", text: "Dismiss",
+              onclick: () => act(`Dismissed ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/dismiss`), { el: row }),
+            })));
+        return row;
+      })));
+    return cardEl;
+  }));
 }
 
 // Recap view
@@ -716,15 +960,41 @@ function drawRecap(r) {
     footerBits.length ? el("p", { class: "quiet sub", text: footerBits.join(" · ") }) : null);
 }
 
-// Search panel
+// Search panel & smart filter chips
 let searchTimer;
 function closeSearch() {
   $("#search").value = "";
   $("#search-panel").hidden = true;
 }
 
+function drawSearchChips(currentQuery) {
+  const tokensSet = new Set((currentQuery || "").toLowerCase().split(/\s+/).filter(Boolean));
+  $("#search-chips").replaceChildren(...searchFilterChips.map((chip) => {
+    const active = chip.endsWith(":")
+      ? [...tokensSet].some((t) => t.startsWith(chip))
+      : tokensSet.has(chip);
+    return el("button", {
+      type: "button",
+      class: `search-chip${active ? " active" : ""}`,
+      text: chip,
+      onclick: () => {
+        const input = $("#search");
+        const parts = input.value.trim().split(/\s+/).filter(Boolean);
+        if (!chip.endsWith(":") && parts.some((p) => p.toLowerCase() === chip)) {
+          input.value = parts.filter((p) => p.toLowerCase() !== chip).join(" ");
+        } else {
+          input.value = (parts.length ? `${parts.join(" ")} ` : "") + chip;
+        }
+        input.focus();
+        runSearch(input.value);
+      },
+    });
+  }));
+}
+
 async function runSearch(query) {
   const q = query.trim();
+  drawSearchChips(q);
   if (!q) { $("#search-panel").hidden = true; return; }
   const params = new URLSearchParams({ q, limit: "50" });
   if (state.space) params.set("space", state.space);
@@ -733,22 +1003,31 @@ async function runSearch(query) {
     $("#search-title").textContent = `Search: ${q} (${items.length})`;
     const container = $("#search-results");
     if (!items.length) {
-      container.replaceChildren(el("p", { class: "quiet sub", text: "No matching tasks or notes." }));
+      container.replaceChildren(el("p", { class: "quiet sub", text: "No matching tasks or notes. Try branch:, repo:, is:plan, or a partial word." }));
     } else {
       const groups = groupByProject(items, itemRepo);
       container.replaceChildren(...groups.map((g) => el("div", { class: "proj-group" },
         projHead(g),
-        el("ul", {}, ...g.items.map((it) => el("li", {
-          class: `row-item clickable ${it.state || ""}`,
-          onclick: () => {
-            if (it.type === "note") { closeSearch(); showView("notes"); load(); }
-            else { closeSearch(); openDrawer(it.short_id); }
+        el("ul", {}, ...g.items.map((it) => {
+          const branch = it.links && it.links.branch;
+          const tier = ageTier(it.updated, it.state === "done");
+          return el("li", {
+            class: `row-item clickable ${it.state || ""}`,
+            "data-age": tier || null,
+            onclick: () => {
+              if (it.type === "note") { closeSearch(); showView("notes"); load(); }
+              else { closeSearch(); openDrawer(it.short_id); }
+            },
           },
-        },
-          el("div", { class: "main" },
-            el("span", { class: "glyph", "aria-hidden": "true", text: it.type === "note" ? "✎" : (glyphs[it.state] || "·") }),
-            el("span", { class: "title", text: it.title })),
-          el("span", { class: "age", text: it.short_id })))))));
+            el("div", { class: "main" },
+              el("span", { class: "glyph", "aria-hidden": "true", text: it.type === "note" ? "✎" : (glyphs[it.state] || "·") }),
+              el("span", { class: "title", text: it.title }),
+              branch ? el("span", { class: "branch-chip", title: branch, text: branch }) : null,
+              ...(it.tags || []).slice(0, 3).map((tg) => el("span", { class: "badge", text: `#${tg}` }))),
+            el("div", { class: "row-actions" },
+              ago(it.updated) ? el("span", { class: "age-pill", title: ageTitle(it.updated), text: ago(it.updated) }) : null,
+              el("span", { class: "age", text: it.short_id })));
+        })))));
     }
     $("#search-panel").hidden = false;
   } catch (err) {
@@ -756,15 +1035,210 @@ async function runSearch(query) {
   }
 }
 
+// Settings view (#view-settings)
+const moduleMeta = [
+  { key: "quick_capture", label: "Quick capture", desc: "Capture notes, promote to tasks, file under tasks, or clear." },
+  { key: "timebox", label: "Time-boxing", desc: "Run focus timers on tasks with gentle time's-up nudges." },
+  { key: "session_resume", label: "Session resume", desc: "Show recent commits and uncommitted files in task details." },
+  { key: "auto_record", label: "Auto-recording", desc: "Notice unrecorded work and offer a quick Keep or Dismiss." },
+  { key: "handoff", label: "Send to tool", desc: "Export or hand off plans to clipboard, file, or plugins." },
+  { key: "churn", label: "Code churn", desc: "Weekly lines added and removed chart on the board." },
+  { key: "token_spend", label: "Token spend", desc: "Include AI tool token counts in churn and Friday recap." },
+  { key: "mcp", label: "MCP server", desc: "Accept plans and notes from connected tools over MCP." },
+  { key: "discovery", label: "Repo discovery", desc: "Scan folders to discover Git repositories automatically.", restart: true },
+  { key: "worktrees_and_stashes", label: "Loose ends scanner", desc: "Flag stale worktrees, old stashes, and unpushed commits.", restart: true },
+  { key: "file_save", label: "File-save detection", desc: "Count settled file saves as activity on linked tasks.", restart: true },
+  { key: "local_llm", label: "Local LLM titles", desc: "Use a local model to tidy auto-recorded task titles.", restart: true },
+  { key: "divergence", label: "Repo divergence", desc: "Warn when repos diverge across mesh machines." },
+  { key: "duplicate_repos", label: "Duplicate repos", desc: "Warn when the same repository appears twice on one machine." },
+];
+
+function cloneConfig(c) {
+  return JSON.parse(JSON.stringify(c));
+}
+
+function showSettingsBanner(kind, text) {
+  const b = $("#settings-banner");
+  if (!text) { b.hidden = true; return; }
+  b.className = `settings-banner ${kind}`;
+  b.textContent = text;
+  b.hidden = false;
+}
+
+function linesToList(text) {
+  return (text || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+}
+
+function listToLines(arr) {
+  return (arr || []).join("\n");
+}
+
+function fieldInput(label, value, onChange, opts = {}) {
+  const input = opts.multiline
+    ? el("textarea", { value: value || "", placeholder: opts.placeholder || "", oninput: (e) => onChange(e.target.value) })
+    : el("input", {
+        type: opts.type || "text",
+        value: value ?? "",
+        placeholder: opts.placeholder || "",
+        min: opts.min,
+        oninput: (e) => onChange(opts.type === "number" ? Number(e.target.value) : e.target.value),
+      });
+  return el("div", { class: "settings-field" }, el("label", { text: label }), input);
+}
+
+function toggleCard(title, desc, checked, onChange, restart) {
+  const box = el("input", { type: "checkbox", checked: !!checked, onchange: (e) => onChange(e.target.checked) });
+  return el("label", { class: "settings-toggle" },
+    box,
+    el("span", { class: "st-text" },
+      el("span", { class: "st-title" },
+        title,
+        restart ? el("span", { class: "st-tag", text: "restart" }) : null),
+      desc ? el("span", { class: "st-desc", text: desc }) : null));
+}
+
+function drawSettings(forceReset = false) {
+  const resp = state.cfgResp;
+  const container = $("#settings-body");
+  if (!resp || !resp.config) {
+    container.replaceChildren(el("p", { class: "quiet", text: "Loading configuration…" }));
+    return;
+  }
+  const editable = !!resp.editable;
+  $("#settings-path").textContent = resp.path ? `${shortPath(resp.path)}${editable ? "" : " (read-only)"}` : "Machine configuration";
+  $("#settings-save").disabled = !editable;
+  $("#settings-revert").disabled = !editable;
+
+  if (forceReset || !state.settingsDraft) {
+    state.settingsDraft = cloneConfig(resp.config);
+    state.settingsYamlDraft = resp.yaml || "";
+    state.settingsDirty = false;
+  }
+
+  for (const b of document.querySelectorAll("#settings-mode-seg button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.mode === state.settingsMode));
+  }
+
+  if (state.settingsMode === "yaml") {
+    const area = el("textarea", {
+      class: "settings-yaml",
+      "aria-label": "Raw config.yaml",
+      value: state.settingsYamlDraft,
+      spellcheck: "false",
+      oninput: (e) => { state.settingsYamlDraft = e.target.value; state.settingsDirty = true; },
+    });
+    container.replaceChildren(area);
+    return;
+  }
+
+  const d = state.settingsDraft;
+  const markDirty = () => { state.settingsDirty = true; };
+
+  // 1. Modules
+  const modCard = el("section", { class: "settings-card" },
+    el("h3", { text: "Modules" }),
+    el("p", { class: "quiet sub", text: "Disabled modules hide their buttons and tabs immediately. Items tagged restart need a daemon restart to start or stop background watchers." }),
+    el("div", { class: "settings-grid" }, ...moduleMeta.map((m) => toggleCard(
+      m.label, m.desc, d.modules[m.key],
+      (val) => { d.modules[m.key] = val; markDirty(); },
+      m.restart,
+    ))));
+
+  // 2. Board & Notes
+  const boardNotesCard = el("section", { class: "settings-card" },
+    el("h3", { text: "Board & Notes" }),
+    el("div", { class: "settings-grid" },
+      fieldInput("Doing timeout (e.g. 72h, 3d)", d.board.doing_timeout, (v) => { d.board.doing_timeout = v; markDirty(); }, { placeholder: "72h" }),
+      fieldInput("Cold nudge after (e.g. 14d)", d.board.cold_nudge_after, (v) => { d.board.cold_nudge_after = v; markDirty(); }, { placeholder: "14d" })),
+    el("div", { class: "settings-grid" },
+      toggleCard("Show notes", "Show the Notes tab and notes on tasks.", d.notes.show, (v) => { d.notes.show = v; markDirty(); }),
+      toggleCard("Nest under tasks", "Group task notes beneath their parent task.", d.notes.nest, (v) => { d.notes.nest = v; markDirty(); }),
+      toggleCard("Free-floating inbox", "Show unfiled notes in the Inbox section.", d.notes.free_floating, (v) => { d.notes.free_floating = v; markDirty(); }),
+      toggleCard("Notes from tools", "Show notes written by connected AI tools.", d.notes.from_tools, (v) => { d.notes.from_tools = v; markDirty(); })));
+
+  // 3. Nudges
+  const nudgesCard = el("section", { class: "settings-card" },
+    el("h3", { text: "Nudges & quiet hours" }),
+    el("div", { class: "settings-grid" },
+      fieldInput("Daily digest time (24h, e.g. 09:00)", d.nudges.digest_time, (v) => { d.nudges.digest_time = v; markDirty(); }, { placeholder: "09:00" }),
+      fieldInput("Quiet hours (e.g. 18:00-08:30)", d.nudges.quiet_hours, (v) => { d.nudges.quiet_hours = v; markDirty(); }, { placeholder: "18:00-08:30" })));
+
+  // 4. Repositories & Discovery
+  const reposCard = el("section", { class: "settings-card" },
+    el("h3", { text: "Repositories & Discovery" }),
+    el("div", { class: "settings-grid" },
+      fieldInput("Scan paths (one per line)", listToLines(d.scan.paths), (v) => { d.scan.paths = linesToList(v); markDirty(); }, { multiline: true, placeholder: "~/code" }),
+      fieldInput("Explicit watched repos (one per line)", listToLines(d.git.repos), (v) => { d.git.repos = linesToList(v); markDirty(); }, { multiline: true, placeholder: "~/code/herd" })),
+    el("div", { class: "settings-grid" },
+      fieldInput("Scan depth", d.scan.depth, (v) => { d.scan.depth = v; markDirty(); }, { type: "number", min: 0 }),
+      fieldInput("Scan interval (e.g. 10m)", d.scan.interval, (v) => { d.scan.interval = v; markDirty(); }, { placeholder: "10m" }),
+      fieldInput("Stale worktree age (e.g. 14d)", d.git.loose_ends.worktree_after, (v) => { d.git.loose_ends.worktree_after = v; markDirty(); }, { placeholder: "14d" }),
+      fieldInput("Old stash age (e.g. 30d)", d.git.loose_ends.stash_after, (v) => { d.git.loose_ends.stash_after = v; markDirty(); }, { placeholder: "30d" }),
+      fieldInput("Unpushed commit age (e.g. 2d)", d.git.loose_ends.unpushed_after, (v) => { d.git.loose_ends.unpushed_after = v; markDirty(); }, { placeholder: "2d" }),
+      toggleCard("Background git fetch", "Opt-in periodic fetch on watched repos.", d.git.fetch, (v) => { d.git.fetch = v; markDirty(); }, true)));
+
+  // 5. AI tools & Git hosts
+  const sourcesCard = el("section", { class: "settings-card" },
+    el("h3", { text: "AI tools & Git hosts" }),
+    el("div", { class: "settings-grid" },
+      toggleCard("Claude Code", "Read local plans, sessions and token usage (never transcripts).", d.sources.claude_code.enabled, (v) => { d.sources.claude_code.enabled = v; markDirty(); }, true),
+      fieldInput("Claude Code dir (optional)", d.sources.claude_code.dir, (v) => { d.sources.claude_code.dir = v; markDirty(); }, { placeholder: "~/.claude" }),
+      toggleCard("Codex", "Read local plans, sessions and token usage.", d.sources.codex.enabled, (v) => { d.sources.codex.enabled = v; markDirty(); }, true),
+      fieldInput("Codex dir (optional)", d.sources.codex.dir, (v) => { d.sources.codex.dir = v; markDirty(); }, { placeholder: "~/.codex" }),
+      toggleCard("Cursor", "Read local plans, sessions and token usage.", d.sources.cursor.enabled, (v) => { d.sources.cursor.enabled = v; markDirty(); }, true),
+      fieldInput("Cursor dir (optional)", d.sources.cursor.dir, (v) => { d.sources.cursor.dir = v; markDirty(); }, { placeholder: "~/.cursor" }),
+      toggleCard("GitHub reviews", "Read-only poll for PRs waiting on you (token via env).", d.sources.github.enabled, (v) => { d.sources.github.enabled = v; markDirty(); }, true),
+      fieldInput("GitHub token env var", d.sources.github.token_env, (v) => { d.sources.github.token_env = v; markDirty(); }, { placeholder: "GITHUB_TOKEN" }),
+      toggleCard("GitLab reviews", "Read-only poll for MRs waiting on you (token via env).", d.sources.gitlab.enabled, (v) => { d.sources.gitlab.enabled = v; markDirty(); }, true),
+      fieldInput("GitLab URL", d.sources.gitlab.url, (v) => { d.sources.gitlab.url = v; markDirty(); }, { placeholder: "https://gitlab.com" })));
+
+  // 6. Web, Handoff & Local LLM
+  const netCard = el("section", { class: "settings-card" },
+    el("h3", { text: "Web UI, Handoff & Local LLM" }),
+    el("div", { class: "settings-grid" },
+      toggleCard("Web UI enabled", "Serve this local web UI from the daemon.", d.web.enabled, (v) => { d.web.enabled = v; markDirty(); }, true),
+      fieldInput("Web address", d.web.addr, (v) => { d.web.addr = v; markDirty(); }, { placeholder: "127.0.0.1:7070" }),
+      fieldInput("Handoff default folder", d.handoff.dir, (v) => { d.handoff.dir = v; markDirty(); }, { placeholder: "~/code" }),
+      fieldInput("Local LLM URL", d.llm.url, (v) => { d.llm.url = v; markDirty(); }, { placeholder: "http://127.0.0.1:11434" }),
+      fieldInput("Local LLM model", d.llm.model, (v) => { d.llm.model = v; markDirty(); }, { placeholder: "llama3.2" })));
+
+  container.replaceChildren(modCard, boardNotesCard, nudgesCard, reposCard, sourcesCard, netCard);
+}
+
+async function saveSettings() {
+  if (!state.cfgResp || !state.cfgResp.editable) return;
+  showSettingsBanner("", "");
+  const payload = state.settingsMode === "yaml"
+    ? { yaml: state.settingsYamlDraft }
+    : { config: state.settingsDraft };
+  try {
+    const res = await api("PUT", "/v1/config", payload);
+    applyConfig(res);
+    drawSettings(true);
+    if (res.restart_required) {
+      showSettingsBanner("warn", `Saved to ${shortPath(res.path)}. UI & live switches updated now; restart the Herd daemon for background watcher or listener changes.`);
+    } else {
+      showSettingsBanner("ok", `Saved to ${shortPath(res.path)} and applied live.`);
+    }
+    toast("Settings saved");
+    await load();
+  } catch (err) {
+    showSettingsBanner("warn", `Could not save settings: ${err.message}`);
+    toast(err.message);
+  }
+}
+
 // Slide-over Detail & Resume Drawer
 function closeDrawer() {
   state.drawerRef = null;
+  state.drawerEditing = false;
   $("#drawer").hidden = true;
   $("#drawer-backdrop").hidden = true;
 }
 
 async function openDrawer(ref) {
   state.drawerRef = ref;
+  state.drawerEditing = false;
   $("#drawer-backdrop").hidden = false;
   $("#drawer").hidden = false;
   $("#drawer-title").textContent = "Loading…";
@@ -772,10 +1246,10 @@ async function openDrawer(ref) {
   $("#drawer-content").replaceChildren();
 
   try {
-    const [it, res] = await Promise.all([
-      api("GET", `/v1/items/${ref}`),
-      api("GET", `/v1/items/${ref}/resume`).catch(() => null),
-    ]);
+    const fetchResume = cfgModules().session_resume
+      ? api("GET", `/v1/items/${ref}/resume`).catch(() => null)
+      : Promise.resolve(null);
+    const [it, res] = await Promise.all([api("GET", `/v1/items/${ref}`), fetchResume]);
     if (state.drawerRef !== ref) return;
     renderDrawer(it, res);
   } catch (err) {
@@ -792,6 +1266,7 @@ function renderDrawer(it, res) {
   $("#drawer-meta").textContent = [
     stateLabels[it.state] || it.state,
     it.short_id,
+    it.updated ? `updated ${ago(it.updated)} ago` : "",
     it.spaces && it.spaces.length ? it.spaces.join(", ") : "",
     it.tags && it.tags.length ? it.tags.map((t) => `#${t}`).join(" ") : "",
   ].filter(Boolean).join(" · ");
@@ -811,8 +1286,9 @@ function renderDrawer(it, res) {
     blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Project" }), dl));
   }
 
-  // Quick actions
+  // Quick actions + inline edit toggle
   const dropWrap = el("div", { hidden: true });
+  const editWrap = el("div", { hidden: !state.drawerEditing });
   const refreshDrawer = () => openDrawer(it.short_id);
   const actRow = el("div", { class: "row" });
   if (left[it.column]) {
@@ -831,6 +1307,20 @@ function renderDrawer(it, res) {
     type: "button", text: it.pinned ? "Unpin Today" : "Pin to Today",
     onclick: () => act(it.pinned ? "Unpinned" : "Pinned", () => api("PATCH", `/v1/items/${it.short_id}`, { pinned: !it.pinned })).then(refreshDrawer),
   }));
+  actRow.append(el("button", {
+    type: "button", text: state.drawerEditing ? "Cancel edit" : "Edit",
+    onclick: () => { state.drawerEditing = !state.drawerEditing; renderDrawer(it, res); },
+  }));
+  if (it.origin === "auto") {
+    actRow.append(el("button", {
+      type: "button", text: "Keep",
+      onclick: () => act(`Kept ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/keep`)).then(refreshDrawer),
+    }));
+    actRow.append(el("button", {
+      type: "button", text: "Dismiss",
+      onclick: () => act(`Dismissed ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/dismiss`), { closeDrawer: true }),
+    }));
+  }
   if (it.state !== "needs_you" && it.column !== "done") {
     actRow.append(el("button", {
       type: "button", text: "! Needs you",
@@ -873,43 +1363,86 @@ function renderDrawer(it, res) {
     const picker = sendSelect(it);
     if (picker) actRow.append(picker);
   }
-  blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Actions" }), actRow, dropWrap));
 
-  // Timebox controls for this task
-  const box = state.boxes.find((b) => b.item && b.item.id === it.id);
-  const tbRow = el("div", { class: "row" });
-  if (!box) {
-    tbRow.append(el("button", {
-      type: "button", text: "Start 25m time box",
-      onclick: () => act("Time box started", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "start", for: "25m" })).then(() => load().then(refreshDrawer)),
-    }));
-  } else {
-    tbRow.append(
-      el("button", {
-        type: "button", text: box.running ? "Pause box" : "Resume box",
-        onclick: () => act("Updated time box", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: box.running ? "pause" : "resume" })).then(() => load().then(refreshDrawer)),
-      }),
-      el("button", {
-        type: "button", text: "+10m",
-        onclick: () => act("Extended 10m", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "extend", for: "10m" })).then(() => load().then(refreshDrawer)),
-      }),
-      el("button", {
-        type: "button", text: "Cancel box",
-        onclick: () => act("Time box cancelled", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "cancel" })).then(() => load().then(refreshDrawer)),
-      }));
+  if (state.drawerEditing) {
+    const titleIn = el("input", { value: it.title || "", required: true });
+    const crumbIn = el("input", { value: it.breadcrumb || "", placeholder: "Short note on where you got to…" });
+    const branchIn = el("input", { value: branch, placeholder: "feat/branch-name" });
+    const tagsIn = el("input", { value: (it.tags || []).join(", "), placeholder: "tag1, tag2" });
+    const bodyIn = el("textarea", { value: it.body || "" });
+    const editForm = el("form", {
+      class: "edit-form",
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        const links = { ...(it.links || {}) };
+        if (branchIn.value.trim()) links.branch = branchIn.value.trim();
+        else delete links.branch;
+        const tags = tagsIn.value.split(",").map((s) => s.trim().replace(/^#/, "")).filter(Boolean);
+        const patch = {
+          title: titleIn.value.trim(),
+          breadcrumb: crumbIn.value.trim(),
+          body: bodyIn.value,
+          tags,
+          links,
+        };
+        act("Updated task", () => api("PATCH", `/v1/items/${it.short_id}`, patch)).then(() => {
+          state.drawerEditing = false;
+          refreshDrawer();
+        });
+      },
+    },
+      el("label", {}, "Title", titleIn),
+      el("label", {}, "Where you got to", crumbIn),
+      el("label", {}, "Branch", branchIn),
+      el("label", {}, "Tags (comma-separated)", tagsIn),
+      el("label", {}, "Body", bodyIn),
+      el("div", { class: "row" },
+        el("button", { type: "submit", class: "primary", text: "Save changes" }),
+        el("button", { type: "button", text: "Cancel", onclick: () => { state.drawerEditing = false; renderDrawer(it, res); } })));
+    editWrap.replaceChildren(editForm);
   }
-  blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Time box" }), tbRow));
+
+  blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Actions" }), actRow, dropWrap, editWrap));
+
+  // Timebox controls (hidden when timebox module is off)
+  if (cfgModules().timebox) {
+    const box = state.boxes.find((b) => b.item && b.item.id === it.id);
+    const tbRow = el("div", { class: "row" });
+    if (!box) {
+      tbRow.append(el("button", {
+        type: "button", text: "Start 25m time box",
+        onclick: () => act("Time box started", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "start", for: "25m" })).then(refreshDrawer),
+      }));
+    } else {
+      tbRow.append(
+        el("button", {
+          type: "button", text: box.running ? "Pause box" : "Resume box",
+          onclick: () => act("Updated time box", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: box.running ? "pause" : "resume" })).then(refreshDrawer),
+        }),
+        el("button", {
+          type: "button", text: "+10m",
+          onclick: () => act("Extended 10m", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "extend", for: "10m" })).then(refreshDrawer),
+        }),
+        el("button", {
+          type: "button", text: "Cancel box",
+          onclick: () => act("Time box cancelled", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "cancel" })).then(refreshDrawer),
+        }));
+    }
+    blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Time box" }), tbRow));
+  }
 
   // Breadcrumb & Body
-  if (it.breadcrumb || (res && res.breadcrumb)) {
-    blocks.push(el("section", { class: "detail-block" },
-      el("h2", { text: "Where you got to" }),
-      el("p", { text: it.breadcrumb || res.breadcrumb })));
-  }
-  if (it.body && it.body.trim()) {
-    blocks.push(el("section", { class: "detail-block" },
-      el("h2", { text: "Body" }),
-      el("pre", { class: "detail-body", text: it.body.trim() })));
+  if (!state.drawerEditing) {
+    if (it.breadcrumb || (res && res.breadcrumb)) {
+      blocks.push(el("section", { class: "detail-block" },
+        el("h2", { text: "Where you got to" }),
+        el("p", { text: it.breadcrumb || res.breadcrumb })));
+    }
+    if (it.body && it.body.trim()) {
+      blocks.push(el("section", { class: "detail-block" },
+        el("h2", { text: "Body" }),
+        el("pre", { class: "detail-body", text: it.body.trim() })));
+    }
   }
 
   // Resume info (commits & uncommitted changes)
@@ -929,30 +1462,33 @@ function renderDrawer(it, res) {
     blocks.push(resumeBlock);
   }
 
-  // Notes under this task + inline add note
-  const childNotes = state.items.filter((n) => n.type === "note" && n.parent === it.id);
-  const noteInput = el("input", { placeholder: "Add a note to this task…", autocomplete: "off", required: true });
-  const noteForm = el("form", {
-    class: "inline-form",
-    onsubmit: (ev) => {
-      ev.preventDefault();
-      const title = noteInput.value.trim();
-      if (!title) return;
-      act("Added note", () => api("POST", "/v1/items", { type: "note", title, parent: it.id, spaces: it.spaces })).then(() => {
-        noteInput.value = "";
-        load().then(refreshDrawer);
-      });
-    },
-  }, noteInput, el("button", { type: "submit", text: "Add" }));
+  // Notes under this task + inline add note (hidden if notes.show or notes.nest is off)
+  const ncfg = cfgNotes();
+  if (ncfg.show && ncfg.nest) {
+    const childNotes = state.items.filter((n) => n.type === "note" && n.parent === it.id);
+    const noteInput = el("input", { placeholder: "Add a note to this task…", autocomplete: "off", required: true });
+    const noteForm = el("form", {
+      class: "inline-form",
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        const title = noteInput.value.trim();
+        if (!title) return;
+        act("Added note", () => api("POST", "/v1/items", { type: "note", title, parent: it.id, spaces: it.spaces })).then(() => {
+          noteInput.value = "";
+          refreshDrawer();
+        });
+      },
+    }, noteInput, el("button", { type: "submit", text: "Add" }));
 
-  blocks.push(el("section", { class: "detail-block" },
-    el("h2", { text: `Notes (${childNotes.length})` }),
-    childNotes.length
-      ? el("ul", {}, ...childNotes.map((n) => el("li", { class: "row-item" },
-          el("span", { class: "title", text: n.title }),
-          el("span", { class: "age", text: ago(n.updated) }))))
-      : el("p", { class: "quiet sub", text: "No notes on this task yet." }),
-    noteForm));
+    blocks.push(el("section", { class: "detail-block" },
+      el("h2", { text: `Notes (${childNotes.length})` }),
+      childNotes.length
+        ? el("ul", {}, ...childNotes.map((n) => el("li", { class: "row-item" },
+            el("span", { class: "title", text: n.title }),
+            el("span", { class: "age", text: ago(n.updated) }))))
+        : el("p", { class: "quiet sub", text: "No notes on this task yet." }),
+      noteForm));
+  }
 
   content.replaceChildren(...blocks);
 }
@@ -968,6 +1504,7 @@ function showView(view) {
     if (b.dataset.view === state.view) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   }
+  if (state.view === "settings") drawSettings(false);
 }
 
 function toggleShortcuts(open) {
@@ -985,63 +1522,112 @@ function drawSpaces(items) {
   select.value = keep;
 }
 
-// Load all state from /v1/*
+// Load all state from /v1/* with queued reload so back-to-back mutations
+// never drop a refresh.
 let loading = null;
-async function load() {
-  if (loading) return loading;
+let reloadQueued = false;
+async function load(opts = {}) {
+  if (loading) {
+    reloadQueued = true;
+    return loading;
+  }
   const sp = encodeURIComponent(state.space);
   const bq = `?space=${sp}${state.parked ? "&parked=1" : ""}`;
   const q = `?space=${sp}`;
-  loading = Promise.all([
-    api("GET", "/v1/items"),
-    api("GET", "/v1/handoff-targets"),
-  ]).then(([items, targets]) => {
-    state.items = items || [];
-    state.targets = targets || [];
-    drawSpaces(state.items);
-    drawPlans(state.items);
-    drawNotes(state.items);
 
-    const tasks = [
-      api("GET", `/v1/board${bq}`).then(drawBoard),
-      api("GET", `/v1/nudge${q}`).then(drawNudge),
-      api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
-      api("GET", "/v1/auto").then(drawNoticed, () => drawNoticed(null)),
-      api("GET", "/v1/timeboxes").then(drawTimeboxes, () => drawTimeboxes([])),
-      api("GET", "/v1/churn").then(drawChurn, () => drawChurn(null)),
-      api("GET", "/v1/conflicts").then(drawConflicts, () => drawConflicts(null)),
-      api("GET", "/v1/drift").then(drawDrift, () => drawDrift(null)),
-      api("GET", "/v1/repos").then(drawRepos, () => drawRepos(null)),
-    ];
-    if (state.view === "graph") {
-      tasks.push(api("GET", `/v1/graph${q}&by=${encodeURIComponent(state.by)}`).then(drawGraph));
+  loading = (async () => {
+    try {
+      if (!state.config || opts.refreshConfig) {
+        const cfgResp = await api("GET", "/v1/config").catch(() => null);
+        if (cfgResp) {
+          applyConfig(cfgResp);
+          if (state.view === "settings" && !state.settingsDirty) drawSettings(true);
+        }
+      }
+      const mods = cfgModules();
+      const [items, targets] = await Promise.all([
+        api("GET", "/v1/items"),
+        mods.handoff ? api("GET", "/v1/handoff-targets").catch(() => []) : Promise.resolve([]),
+      ]);
+      state.items = items || [];
+      state.targets = targets || [];
+      drawSpaces(state.items);
+      drawPlans(state.items);
+      drawNotes(state.items);
+
+      const tasks = [
+        api("GET", `/v1/board${bq}`).then(drawBoard),
+        api("GET", `/v1/nudge${q}`).then(drawNudge),
+        api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
+        mods.auto_record
+          ? api("GET", "/v1/auto").then(drawNoticed, () => drawNoticed(null))
+          : Promise.resolve(drawNoticed(null)),
+        mods.timebox
+          ? api("GET", "/v1/timeboxes").then(drawTimeboxes, () => drawTimeboxes([]))
+          : Promise.resolve(drawTimeboxes([])),
+        mods.churn
+          ? api("GET", "/v1/churn").then(drawChurn, () => drawChurn(null))
+          : Promise.resolve(drawChurn(null)),
+        cfgMeshOn()
+          ? api("GET", "/v1/conflicts").then(drawConflicts, () => drawConflicts(null))
+          : Promise.resolve(drawConflicts(null)),
+        mods.divergence || mods.duplicate_repos
+          ? api("GET", "/v1/drift").then(drawDrift, () => drawDrift(null))
+          : Promise.resolve(drawDrift(null)),
+        api("GET", "/v1/repos").then(drawRepos, () => drawRepos(null)),
+      ];
+      if (state.view === "graph") {
+        tasks.push(api("GET", `/v1/graph${q}&by=${encodeURIComponent(state.by)}`).then(drawGraph));
+      }
+      if (state.view === "recap") {
+        tasks.push(api("GET", `/v1/recap${q}&by=${encodeURIComponent(state.recapBy)}&back=${state.recapBack}`).then(drawRecap));
+      }
+      await Promise.all(tasks);
+      if (state.view === "settings" && !state.settingsDirty) {
+        drawSettings(false);
+      }
+    } catch (err) {
+      toast(err.message);
     }
-    if (state.view === "recap") {
-      tasks.push(api("GET", `/v1/recap${q}&by=${encodeURIComponent(state.recapBy)}&back=${state.recapBack}`).then(drawRecap));
+  })().finally(() => {
+    loading = null;
+    if (reloadQueued) {
+      reloadQueued = false;
+      load();
     }
-    return Promise.all(tasks);
-  }).catch((err) => toast(err.message)).finally(() => { loading = null; });
+  });
   return loading;
 }
 
 // Redraw at most a few times a second, however busy the feed is.
 let pending = false;
-function soon() {
+let pendingConfig = false;
+function soon(refreshConfig = false) {
+  if (refreshConfig) pendingConfig = true;
   if (pending) return;
   pending = true;
-  setTimeout(() => { pending = false; load(); }, 250);
+  setTimeout(() => {
+    const rc = pendingConfig;
+    pending = false;
+    pendingConfig = false;
+    load({ refreshConfig: rc });
+  }, 180);
 }
 
 function follow() {
   const es = new EventSource("/v1/events");
   es.onopen = () => { $("#live").classList.add("on"); $("#live").title = "Live updates connected"; };
   es.onerror = () => { $("#live").classList.remove("on"); $("#live").title = "Reconnecting…"; };
-  es.onmessage = soon;
-  for (const kind of ["item.changed", "item.removed", "item.touched", "item.auto_recorded", "nudge.changed", "loose_end.added", "timebox.changed"]) {
-    es.addEventListener(kind, soon);
+  es.onmessage = () => soon(false);
+  for (const kind of [
+    "item.changed", "item.removed", "item.touched", "item.auto_recorded",
+    "nudge.changed", "loose_end.added", "loose_end.removed", "timebox.changed",
+  ]) {
+    es.addEventListener(kind, () => soon(false));
   }
+  es.addEventListener("config.changed", () => soon(true));
   es.addEventListener("item.swept", (m) => {
-    soon();
+    soon(false);
     const ev = JSON.parse(m.data);
     toast("A quiet task went cold.", { label: "Undo", run: () => act("Back in Doing", () => api("POST", `/v1/items/${ev.id}/undo`)) });
   });
@@ -1063,23 +1649,35 @@ for (const b of document.querySelectorAll(".views button")) {
 for (const b of document.querySelectorAll(".col-tabs button")) {
   b.addEventListener("click", () => showCol(b.dataset.col));
 }
-for (const b of document.querySelectorAll(".seg button")) {
+for (const b of document.querySelectorAll("#add-kind-seg button")) {
   b.addEventListener("click", () => {
     state.addKind = b.dataset.kind;
-    for (const x of document.querySelectorAll(".seg button")) {
+    for (const x of document.querySelectorAll("#add-kind-seg button")) {
       x.setAttribute("aria-pressed", String(x.dataset.kind === state.addKind));
     }
     $("#add-title").placeholder = state.addKind === "note" ? "Capture a half-thought…" : "What are you going to do?";
     $("#add-repo-wrap").hidden = state.addKind === "note";
   });
 }
+for (const b of document.querySelectorAll("#settings-mode-seg button")) {
+  b.addEventListener("click", () => {
+    state.settingsMode = b.dataset.mode;
+    drawSettings(false);
+  });
+}
+
+$("#settings-save").addEventListener("click", saveSettings);
+$("#settings-revert").addEventListener("click", () => {
+  showSettingsBanner("", "");
+  load({ refreshConfig: true }).then(() => drawSettings(true));
+});
 
 $("#add").addEventListener("submit", (e) => {
   e.preventDefault();
   const input = $("#add-title");
   const title = input.value.trim();
   if (!title) return;
-  if (state.addKind === "note") {
+  if (state.addKind === "note" && cfgModules().quick_capture) {
     act("Captured note", () => api("POST", "/v1/capture", { text: title })).then(() => { input.value = ""; });
     return;
   }
@@ -1097,11 +1695,23 @@ $("#note-capture").addEventListener("submit", (e) => {
   act("Captured note", () => api("POST", "/v1/capture", { text })).then(() => { input.value = ""; });
 });
 
+$("#search").addEventListener("focus", () => {
+  drawSearchChips($("#search").value);
+  if (!$("#search").value.trim()) {
+    $("#search-title").textContent = "Search — type a title, branch, project, or pick a filter";
+    $("#search-results").replaceChildren();
+  }
+  $("#search-panel").hidden = false;
+});
 $("#search").addEventListener("input", (e) => {
   clearTimeout(searchTimer);
   const val = e.target.value;
   if (!val.trim()) { $("#search-panel").hidden = true; return; }
   searchTimer = setTimeout(() => runSearch(val), 180);
+});
+$("#search").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { clearTimeout(searchTimer); runSearch(e.target.value); }
+  if (e.key === "Escape") { closeSearch(); e.target.blur(); }
 });
 $("#search-close").addEventListener("click", closeSearch);
 
@@ -1111,20 +1721,18 @@ $("#parked").addEventListener("change", (e) => {
   localStorage.setItem("herd.parked", state.parked ? "1" : "0");
   load();
 });
-
 $("#space").addEventListener("change", (e) => {
   state.space = e.target.value;
   localStorage.setItem("herd.space", state.space);
   load();
+  if (!$("#search-panel").hidden) runSearch($("#search").value);
 });
-
 $("#graph-by").value = state.by;
 $("#graph-by").addEventListener("change", (e) => {
   state.by = e.target.value;
   localStorage.setItem("herd.by", state.by);
   load();
 });
-
 $("#recap-by").value = state.recapBy;
 $("#recap-by").addEventListener("change", (e) => {
   state.recapBy = e.target.value;
@@ -1164,8 +1772,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "?") { e.preventDefault(); toggleShortcuts(); return; }
   const idx = Number(e.key) - 1;
   if (idx >= 0 && idx < validViews.length) {
-    showView(validViews[idx]);
-    load();
+    const btn = document.querySelector(`.views button[data-view="${validViews[idx]}"]`);
+    if (btn && !btn.hidden) {
+      showView(validViews[idx]);
+      load();
+    }
   }
 });
 
@@ -1182,6 +1793,7 @@ $("#board").addEventListener("touchend", (e) => {
   if (i >= 0 && i < order.length) showCol(order[i]);
 });
 
+drawSearchChips("");
 showCol(state.col);
 showView(state.view);
 load();
