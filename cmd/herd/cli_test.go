@@ -144,6 +144,24 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestStatusShowsWhereTheWebUIIs(t *testing.T) {
+	home := withDaemon(t)
+	out, _, _ := herd(t, home, "status")
+	if !strings.Contains(out, "web UI: off (set web.enabled: true in config.yaml)") {
+		t.Fatalf("status with the web UI off = %q", out)
+	}
+
+	home = shortHome(t)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("web: {enabled: true, addr: \"127.0.0.1:0\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withDaemonAt(t, home)
+	out, _, _ = herd(t, home, "status")
+	if !strings.Contains(out, "web UI: http://127.0.0.1:") {
+		t.Fatalf("status with the web UI on = %q", out)
+	}
+}
+
 func TestServicePrintShowsTheUnitWithoutWritingIt(t *testing.T) {
 	home := shortHome(t)
 	out, errOut, code := herd(t, home, "service", "print")

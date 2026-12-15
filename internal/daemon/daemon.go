@@ -210,13 +210,20 @@ func Run(ctx context.Context, o Options) error {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	errc := make(chan error, 2)
-	go func() { errc <- srv.Serve(l) }()
-	logf("herd %s listening on %s", o.Version, SocketPath(o.Home))
 	var webSrv *http.Server
+	webURL := ""
 	if cfg.Web.Enabled {
-		if webSrv, err = serveWeb(ctx, cfg.Web, apiHandler, errc, logf); err != nil {
+		if webSrv, webURL, err = serveWeb(ctx, cfg.Web, apiHandler, errc, logf); err != nil {
 			return err
 		}
+		apiHandler.SetWeb(webURL)
+	}
+	go func() { errc <- srv.Serve(l) }()
+	logf("herd %s listening on %s", o.Version, SocketPath(o.Home))
+	if webURL != "" {
+		logf("web UI on %s", webURL)
+	} else {
+		logf("web UI is off: set web.enabled: true in config.yaml")
 	}
 
 	select {
@@ -397,11 +404,11 @@ func prefixed(logf func(string, ...any), name string) func(string, ...any) {
 }
 
 // serveWeb starts the web UI on its own TCP address, in front of the same
-// API handler the socket serves.
-func serveWeb(ctx context.Context, cfg config.Web, h http.Handler, errc chan<- error, logf func(string, ...any)) (*http.Server, error) {
+// API handler the socket serves, and returns its address as a URL.
+func serveWeb(ctx context.Context, cfg config.Web, h http.Handler, errc chan<- error, logf func(string, ...any)) (*http.Server, string, error) {
 	l, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
-		return nil, fmt.Errorf("web UI: %w", err)
+		return nil, "", fmt.Errorf("web UI: %w", err)
 	}
 	addr := l.Addr().String()
 	if host, _, _ := net.SplitHostPort(addr); !net.ParseIP(host).IsLoopback() {
@@ -417,8 +424,7 @@ func serveWeb(ctx context.Context, cfg config.Web, h http.Handler, errc chan<- e
 			errc <- err
 		}
 	}()
-	logf("web UI on http://%s", addr)
-	return srv, nil
+	return srv, "http://" + addr, nil
 }
 
 // SweepEvery is how often the daemon looks for quiet Doing tasks.

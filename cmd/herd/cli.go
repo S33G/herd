@@ -64,6 +64,11 @@ func cmdStatus(e env, _ []string) error {
 	}
 	fmt.Fprintf(e.stdout, "herd %s running since %s, %d items, home %s\n",
 		h.Version, h.Started.Local().Format("2 Jan 15:04"), h.Items, e.home)
+	if h.Web != "" {
+		fmt.Fprintf(e.stdout, "web UI: %s\n", h.Web)
+	} else {
+		fmt.Fprintln(e.stdout, "web UI: off (set web.enabled: true in config.yaml)")
+	}
 	return nil
 }
 

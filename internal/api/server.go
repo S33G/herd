@@ -35,8 +35,13 @@ type Server struct {
 	core    *core.Core
 	version string
 	started time.Time
+	web     string
 	mux     *http.ServeMux
 }
+
+// SetWeb records the web UI's address for health checks to report. Call
+// it before serving.
+func (s *Server) SetWeb(url string) { s.web = url }
 
 // NewServer returns the API handler.
 func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
@@ -93,7 +98,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, Health{Version: s.version, Started: s.started, Items: len(all)})
+	reply(w, http.StatusOK, Health{Version: s.version, Started: s.started, Items: len(all), Web: s.web})
 }
 
 func parseStates(raw string) ([]lifecycle.State, error) {

@@ -90,6 +90,7 @@ type Health struct {
 	Version string    `json:"version"`
 	Started time.Time `json:"started"`
 	Items   int       `json:"items"`
+	Web     string    `json:"web,omitempty"` // the web UI's address, when it's on
 }
 
 // Error is the body of every failed request.

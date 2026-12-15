@@ -3,11 +3,14 @@ package daemon_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -249,6 +252,9 @@ func TestWebUIIsServedWhenSwitchedOn(t *testing.T) {
 		_ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clock.NewFake(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)), Version: "t"})
 	}()
 	waitUp(t, api.Dial(daemon.SocketPath(home)))
+	if h, err := api.Dial(daemon.SocketPath(home)).Health(t.Context()); err != nil || h.Web != "http://"+addr {
+		t.Fatalf("health = %+v, %v; want the web UI's address", h, err)
+	}
 
 	web := api.NewClient("http://"+addr, http.DefaultClient)
 	if _, err := web.Board(t.Context(), "", false); err != nil {
@@ -261,5 +267,28 @@ func TestWebUIIsServedWhenSwitchedOn(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/html; charset=utf-8" {
 		t.Fatalf("page: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+}
+
+func TestStartUpSaysHowToReachTheWebUI(t *testing.T) {
+	home := shortHome(t)
+	var mu sync.Mutex
+	var lines []string
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		_ = daemon.Run(ctx, daemon.Options{
+			Home: home, Clock: clock.NewFake(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)), Version: "t",
+			Logf: func(f string, a ...any) { mu.Lock(); lines = append(lines, fmt.Sprintf(f, a...)); mu.Unlock() },
+		})
+	}()
+	waitUp(t, api.Dial(daemon.SocketPath(home)))
+	if h, _ := api.Dial(daemon.SocketPath(home)).Health(t.Context()); h.Web != "" {
+		t.Fatalf("health says the web UI is at %q while it's off", h.Web)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(strings.Join(lines, "\n"), "web UI is off: set web.enabled: true in config.yaml") {
+		t.Fatalf("start-up said:\n%s", strings.Join(lines, "\n"))
 	}
 }
