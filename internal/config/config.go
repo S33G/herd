@@ -94,10 +94,13 @@ type Modules struct {
 }
 
 // LLM points at an optional local model runtime (Ollama or any
-// OpenAI-compatible server). Used only for nicer titles.
+// OpenAI-compatible server). Used only for nicer titles. The API key is
+// read from an environment variable or ~/.herd/secrets/llm_api_key (0600),
+// never stored in config.yaml.
 type LLM struct {
-	URL   string `yaml:"url"`
-	Model string `yaml:"model"`
+	URL       string `yaml:"url"`
+	Model     string `yaml:"model"`
+	APIKeyEnv string `yaml:"api_key_env"`
 }
 
 // Git configures how Herd reads repos.
@@ -106,6 +109,11 @@ type Git struct {
 	// Repos are watched whether or not discovery is on. Repos linked from a
 	// task are watched too.
 	Repos []string `yaml:"repos"`
+	// Pinned projects float to the top of project lists in the UI.
+	Pinned []string `yaml:"pinned"`
+	// Hidden projects are unwatched and excluded from discovery and UI lists
+	// until unhidden.
+	Hidden []string `yaml:"hidden"`
 	// LooseEnds set when left-over work counts as a loose end. Used only
 	// when modules.worktrees_and_stashes is on; zero means the default.
 	LooseEnds LooseEndAges `yaml:"loose_ends"`
@@ -443,9 +451,48 @@ func (c Config) DoingTimeoutFor(r Repo) time.Duration {
 
 // RepoPaths returns the configured repos with ~ expanded.
 func (g Git) RepoPaths() []string {
-	out := make([]string, 0, len(g.Repos))
-	for _, r := range g.Repos {
-		out = append(out, ExpandHome(r))
+	return expandPaths(g.Repos)
+}
+
+// PinnedPaths returns the pinned repo paths with ~ expanded.
+func (g Git) PinnedPaths() []string {
+	return expandPaths(g.Pinned)
+}
+
+// HiddenPaths returns the hidden/unwatched repo paths with ~ expanded.
+func (g Git) HiddenPaths() []string {
+	return expandPaths(g.Hidden)
+}
+
+// IsPinned reports whether path matches any pinned project.
+func (g Git) IsPinned(path string) bool {
+	return containsPath(g.Pinned, path)
+}
+
+// IsHidden reports whether path matches any hidden/unwatched project.
+func (g Git) IsHidden(path string) bool {
+	return containsPath(g.Hidden, path)
+}
+
+func expandPaths(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	for _, r := range raw {
+		if r = strings.TrimSpace(r); r != "" {
+			out = append(out, filepath.Clean(ExpandHome(r)))
+		}
 	}
 	return out
+}
+
+func containsPath(list []string, target string) bool {
+	clean := filepath.Clean(ExpandHome(strings.TrimSpace(target)))
+	if clean == "" || clean == "." {
+		return false
+	}
+	for _, item := range list {
+		if filepath.Clean(ExpandHome(strings.TrimSpace(item))) == clean {
+			return true
+		}
+	}
+	return false
 }

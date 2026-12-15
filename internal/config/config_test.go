@@ -234,3 +234,58 @@ func TestSaveRejectsInvalidConfig(t *testing.T) {
 		t.Fatal("expected ParseYAML to reject unknown field")
 	}
 }
+
+func TestLLMAPIKeyResolutionAndSafeStorage(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{
+		"MY_LLM_KEY":       "sk-from-custom-env",
+		"HERD_LLM_API_KEY": "sk-from-default-env",
+	}
+	getenv := func(k string) string { return env[k] }
+
+	// Falls back to HERD_LLM_API_KEY when no file and no api_key_env.
+	if val, src := config.ResolveLLMAPIKey(home, config.LLM{}, getenv); val != "sk-from-default-env" || src != "env:HERD_LLM_API_KEY" {
+		t.Fatalf("default env = (%q, %q)", val, src)
+	}
+	// Custom api_key_env takes precedence over default env.
+	if val, src := config.ResolveLLMAPIKey(home, config.LLM{APIKeyEnv: "MY_LLM_KEY"}, getenv); val != "sk-from-custom-env" || src != "env:MY_LLM_KEY" {
+		t.Fatalf("custom env = (%q, %q)", val, src)
+	}
+	// Saved secret file has 0600 permissions and takes precedence.
+	if err := config.SaveLLMAPIKey(home, "sk-stored-secret"); err != nil {
+		t.Fatalf("SaveLLMAPIKey: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(home, "secrets", "llm_api_key"))
+	if err != nil {
+		t.Fatalf("stat secret: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("secret perms = %o, want 0600", info.Mode().Perm())
+	}
+	if val, src := config.ResolveLLMAPIKey(home, config.LLM{APIKeyEnv: "MY_LLM_KEY"}, getenv); val != "sk-stored-secret" || src != "stored" {
+		t.Fatalf("stored = (%q, %q)", val, src)
+	}
+	// Clearing removes the file and falls back to env.
+	if err := config.SaveLLMAPIKey(home, ""); err != nil {
+		t.Fatalf("clear key: %v", err)
+	}
+	if val, src := config.ResolveLLMAPIKey(home, config.LLM{APIKeyEnv: "MY_LLM_KEY"}, getenv); val != "sk-from-custom-env" || src != "env:MY_LLM_KEY" {
+		t.Fatalf("after clear = (%q, %q)", val, src)
+	}
+}
+
+func TestGitPinnedAndHiddenMatchExpandedPaths(t *testing.T) {
+	g := config.Git{
+		Pinned: []string{"~/code/herd"},
+		Hidden: []string{"~/code/archive"},
+	}
+	if !g.IsPinned(config.ExpandHome("~/code/herd")) || !g.IsPinned("~/code/herd") {
+		t.Fatal("expected ~/code/herd to match IsPinned")
+	}
+	if g.IsPinned("~/code/other") {
+		t.Fatal("unexpected IsPinned match")
+	}
+	if !g.IsHidden(config.ExpandHome("~/code/archive")) || !g.IsHidden("~/code/archive") {
+		t.Fatal("expected ~/code/archive to match IsHidden")
+	}
+}
