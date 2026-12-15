@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"herd/internal/api"
+	"herd/internal/display"
 	"herd/internal/lifecycle"
 )
 
@@ -133,15 +134,47 @@ func cmdBoard(e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	home := userHome()
+	fmt.Fprintf(e.stdout, "TODAY (%d)\n", len(b.Today))
+	for _, be := range b.Today {
+		st := lifecycle.State(be.State)
+		var tail []string
+		if p := display.ShortPath(be.Links["repo"], home); p != "" {
+			tail = append(tail, p)
+		}
+		if be.Breadcrumb != "" {
+			tail = append(tail, be.Breadcrumb)
+		}
+		line := fmt.Sprintf("  %s %s  %-28s", st.Glyph(), be.ShortID, be.Title)
+		if len(tail) > 0 {
+			line += " " + strings.Join(tail, " · ")
+		}
+		fmt.Fprintln(e.stdout, strings.TrimRight(line, " "))
+	}
+	fmt.Fprintln(e.stdout)
+
 	section := func(name string, es []api.BoardEntry) {
 		fmt.Fprintf(e.stdout, "%s (%d)\n", strings.ToUpper(name), len(es))
-		for _, be := range es {
-			st := lifecycle.State(be.State)
-			fmt.Fprintf(e.stdout, "  %s %s  %-28s %s\n", st.Glyph(), be.ShortID, be.Title, be.Breadcrumb)
+		groups := display.GroupByProject(es, func(be api.BoardEntry) string { return be.Links["repo"] })
+		grouped := display.HasLinked(groups)
+		for _, g := range groups {
+			indent := "  "
+			if grouped {
+				if g.Path != "" {
+					fmt.Fprintf(e.stdout, "  %s  %s\n", g.Name, display.ShortPath(g.Path, home))
+				} else {
+					fmt.Fprintf(e.stdout, "  %s\n", g.Name)
+				}
+				indent = "    "
+			}
+			for _, be := range g.Items {
+				st := lifecycle.State(be.State)
+				line := fmt.Sprintf("%s%s %s  %-28s %s", indent, st.Glyph(), be.ShortID, be.Title, be.Breadcrumb)
+				fmt.Fprintln(e.stdout, strings.TrimRight(line, " "))
+			}
 		}
 		fmt.Fprintln(e.stdout)
 	}
-	section("today", b.Today)
 	section("todo", b.Todo)
 	section("doing", b.Doing)
 	section("done", b.Done)
@@ -161,9 +194,14 @@ func cmdToday(e env, args []string) error {
 		fmt.Fprintln(e.stdout, "Nothing for today. Enjoy it.")
 		return nil
 	}
+	home := userHome()
 	for _, be := range b.Today {
 		st := lifecycle.State(be.State)
-		fmt.Fprintf(e.stdout, "%s %s  %s  (%s)\n", st.Glyph(), be.ShortID, be.Title, st.Label())
+		line := fmt.Sprintf("%s %s  %s  (%s)", st.Glyph(), be.ShortID, be.Title, st.Label())
+		if p := display.ShortPath(be.Links["repo"], home); p != "" {
+			line += "  " + p
+		}
+		fmt.Fprintln(e.stdout, line)
 	}
 	return nil
 }
@@ -179,6 +217,6 @@ func cmdInbox(e env, _ []string) error {
 			free = append(free, n)
 		}
 	}
-	printRows(e.stdout, free)
+	printGroupedRows(e.stdout, free)
 	return nil
 }

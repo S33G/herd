@@ -233,3 +233,67 @@ func TestInboxListsFreeFloatingNotes(t *testing.T) {
 		t.Fatalf("inbox:\n%s", out)
 	}
 }
+
+func TestProjectPathsInCLIViews(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	t.Setenv("USERPROFILE", userHome)
+	repo := filepath.Join(userHome, "code", "gantry")
+
+	home := withDaemon(t)
+	out, _, _ := herd(t, home, "add", "--space", "work", "API skeleton")
+	gantryID := strings.Fields(out)[0]
+	_, _, _ = herd(t, home, "link", gantryID, "repo="+repo)
+	_, _, _ = herd(t, home, "edit", gantryID, "--pin")
+	_, _, _ = herd(t, home, "move", gantryID, "moving")
+
+	out, _, _ = herd(t, home, "add", "Standalone idea")
+	looseID := strings.Fields(out)[0]
+
+	// herd board groups linked tasks under project headers and shows path on Today.
+	out, _, code := herd(t, home, "board")
+	if code != 0 {
+		t.Fatalf("board code %d", code)
+	}
+	for _, want := range []string{"gantry  ~/code/gantry", "API skeleton", "~/code/gantry"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("board lacks %q:\n%s", want, out)
+		}
+	}
+
+	// herd today shows the shortened path beside the task.
+	out, _, code = herd(t, home, "today")
+	if code != 0 || !strings.Contains(out, "~/code/gantry") {
+		t.Fatalf("today (%d):\n%s", code, out)
+	}
+
+	// herd ls groups under project headers and General, keeping short_id first on item rows.
+	out, _, code = herd(t, home, "ls")
+	if code != 0 {
+		t.Fatalf("ls code %d", code)
+	}
+	for _, want := range []string{"gantry  ~/code/gantry", "General", gantryID, looseID} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ls lacks %q:\n%s", want, out)
+		}
+	}
+	var sawGantryRow bool
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "API skeleton") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 || fields[0] != gantryID {
+				t.Errorf("ls row should begin with short id %q, got %q", gantryID, line)
+			}
+			sawGantryRow = true
+		}
+	}
+	if !sawGantryRow {
+		t.Fatalf("ls missing API skeleton row:\n%s", out)
+	}
+
+	// herd search shows the project header with shortened path.
+	out, _, code = herd(t, home, "search", "skeleton")
+	if code != 0 || !strings.Contains(out, "gantry  ~/code/gantry") {
+		t.Fatalf("search (%d):\n%s", code, out)
+	}
+}

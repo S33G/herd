@@ -16,6 +16,7 @@ import (
 	"herd/internal/api"
 	"herd/internal/clock"
 	"herd/internal/daemon"
+	"herd/internal/display"
 	"herd/internal/lifecycle"
 	"herd/internal/service"
 )
@@ -122,7 +123,7 @@ func cmdList(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	printRows(e.stdout, items)
+	printGroupedRows(e.stdout, items)
 	return nil
 }
 
@@ -178,7 +179,7 @@ func cmdSearch(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	printRows(e.stdout, items)
+	printGroupedRows(e.stdout, items)
 	return nil
 }
 
@@ -230,6 +231,11 @@ func cmdVersion(e env, _ []string) error {
 	return nil
 }
 
+func userHome() string {
+	h, _ := os.UserHomeDir()
+	return h
+}
+
 func printRows(w io.Writer, items []api.Item) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, it := range items {
@@ -240,6 +246,34 @@ func printRows(w io.Writer, items []api.Item) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.ShortID, state, it.Title, strings.Join(it.Spaces, ","))
 	}
 	_ = tw.Flush()
+}
+
+func printGroupedRows(w io.Writer, items []api.Item) {
+	groups := display.GroupByProject(items, func(it api.Item) string { return it.Links["repo"] })
+	if !display.HasLinked(groups) {
+		printRows(w, items)
+		return
+	}
+	home := userHome()
+	for i, g := range groups {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		if g.Path != "" {
+			fmt.Fprintf(w, "%s  %s\n", g.Name, display.ShortPath(g.Path, home))
+		} else {
+			fmt.Fprintln(w, g.Name)
+		}
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		for _, it := range g.Items {
+			state := it.State
+			if state == "" {
+				state = it.Type
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", it.ShortID, state, it.Title, strings.Join(it.Spaces, ","))
+		}
+		_ = tw.Flush()
+	}
 }
 
 func printItem(w io.Writer, it api.Item) {
