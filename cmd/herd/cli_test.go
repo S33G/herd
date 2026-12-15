@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +149,23 @@ func TestServicePrintShowsTheUnitWithoutWritingIt(t *testing.T) {
 	out, errOut, code := herd(t, home, "service", "print")
 	if code != 0 || !strings.Contains(out, "daemon") {
 		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
+	}
+}
+
+// The unit logs into the Herd home, so on a fresh machine install must
+// make that folder: the service manager won't start a job whose log it
+// can't open.
+func TestServiceInstallMakesTheHerdHome(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("USERPROFILE", user)
+	home := filepath.Join(user, ".herd")
+	out, errOut, code := herd(t, home, "service", "install")
+	if code != 0 {
+		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
+	}
+	if fi, err := os.Stat(home); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 && runtime.GOOS != "windows" {
+		t.Fatalf("herd home after install: %v, %v", fi, err)
 	}
 }
 

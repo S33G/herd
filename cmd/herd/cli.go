@@ -199,8 +199,12 @@ func cmdService(e env, args []string) error {
 		fmt.Fprintf(e.stdout, "# %s\n%s", u.Path, u.Content)
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(u.Path), 0o700); err != nil {
-		return err
+	// The unit logs into the Herd home, and a service manager won't start
+	// a job whose log folder is missing.
+	for _, dir := range []string{e.home, filepath.Dir(u.Path)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(u.Path, u.Content, 0o600); err != nil {
 		return err
