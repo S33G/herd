@@ -3,6 +3,7 @@ package core_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"herd/internal/contract"
 	"herd/internal/core"
@@ -135,5 +136,23 @@ func TestKeepAndDismiss(t *testing.T) {
 	}
 	if _, err := r.core.KeepAuto(ctx, kept.ShortID()); !errors.Is(err, core.ErrNotAuto) {
 		t.Fatalf("keep twice = %v", err)
+	}
+}
+
+func TestDismissAutoPublishesRemovedEvent(t *testing.T) {
+	r := autoRig(t)
+	ctx := t.Context()
+	rec, _ := r.core.Record(ctx, branchOn("/code/r", "feat/dismiss-event"))
+	events := r.core.Subscribe(ctx)
+	if err := r.core.DismissAuto(ctx, rec.Item.ShortID()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if ev.Kind != core.ItemRemoved || ev.ID != rec.Item.ID {
+			t.Fatalf("got %+v, want item.removed for %s", ev, rec.Item.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no item.removed event after DismissAuto")
 	}
 }

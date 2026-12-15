@@ -175,12 +175,19 @@ func (c *Core) LinkLooseEnd(ctx context.Context, id, taskRef string) (item.Item,
 		// The leftover work is still there, so put its loose end away
 		// rather than forget it; it would only come back on the next look.
 		_, err := c.state.DismissLooseEnd(ctx, le.ID)
+		if err == nil {
+			c.subs.publish(Event{Kind: LooseEndRemoved, LooseEnd: le.ID})
+		}
 		return task, err
 	}
 	if err := c.Touch(ctx, task.ID, FromCommits, le.At); err != nil {
 		return item.Item{}, err
 	}
-	return task, c.state.ClearLooseEnd(ctx, le.Repo, le.Branch)
+	if err := c.state.ClearLooseEnd(ctx, le.Repo, le.Branch); err != nil {
+		return task, err
+	}
+	c.subs.publish(Event{Kind: LooseEndRemoved, LooseEnd: le.ID})
+	return task, nil
 }
 
 // DismissLooseEnd hides a loose end for good.
@@ -189,5 +196,17 @@ func (c *Core) DismissLooseEnd(ctx context.Context, id string) error {
 	if err == nil && !ok {
 		err = fmt.Errorf("%w: %s", ErrNoLooseEnd, id)
 	}
+	if err == nil {
+		c.subs.publish(Event{Kind: LooseEndRemoved, LooseEnd: id})
+	}
 	return err
+}
+
+// DismissLooseEndsByRepo hides every open loose end belonging to repo.
+func (c *Core) DismissLooseEndsByRepo(ctx context.Context, repo string) (int, error) {
+	n, err := c.state.DismissLooseEndsByRepo(ctx, repo)
+	if err == nil && n > 0 {
+		c.subs.publish(Event{Kind: LooseEndRemoved, Repo: repo})
+	}
+	return n, err
 }

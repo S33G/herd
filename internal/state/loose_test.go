@@ -119,3 +119,20 @@ func TestSyncLeftoversAddsKeepsAndDropsThem(t *testing.T) {
 		t.Fatal("dismissed stash row lingered after the stash went")
 	}
 }
+
+func TestDismissLooseEndsByRepo(t *testing.T) {
+	db := open(t)
+	ctx := t.Context()
+	_ = db.AddLooseEnd(ctx, state.LooseEnd{Kind: "commit", Repo: "/r1", Branch: "a", At: t0})
+	_ = db.AddLooseEnd(ctx, state.LooseEnd{Kind: "commit", Repo: "/r1", Branch: "b", At: t0})
+	_ = db.AddLooseEnd(ctx, state.LooseEnd{Kind: "commit", Repo: "/r2", Branch: "c", At: t0})
+
+	n, err := db.DismissLooseEndsByRepo(ctx, "/r1")
+	if err != nil || n != 2 {
+		t.Fatalf("dismissed = %d, err = %v; want 2", n, err)
+	}
+	got, err := db.LooseEnds(ctx)
+	if err != nil || len(got) != 1 || got[0].Repo != "/r2" {
+		t.Fatalf("remaining = %+v, %v", got, err)
+	}
+}

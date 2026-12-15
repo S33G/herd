@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -312,6 +313,21 @@ func (d *DB) DismissLooseEnd(ctx context.Context, id string) (bool, error) {
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// DismissLooseEndsByRepo hides every open loose end for repo (matching with
+// or without a trailing slash) and returns how many were dismissed.
+func (d *DB) DismissLooseEndsByRepo(ctx context.Context, repo string) (int, error) {
+	clean := strings.TrimRight(strings.TrimSpace(repo), "/\\")
+	res, err := d.db.ExecContext(ctx,
+		"UPDATE loose_ends SET dismissed = 1 WHERE dismissed = 0 AND rtrim(repo, '/\\') = ?",
+		clean,
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // ClearLooseEnd forgets the loose end for a repo and branch, once its work

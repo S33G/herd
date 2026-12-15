@@ -31,6 +31,8 @@ const (
 	AutoRecorded EventKind = "item.auto_recorded"
 	// LooseEndAdded is work that matched no task; LooseEnd holds its ID.
 	LooseEndAdded EventKind = "loose_end.added"
+	// LooseEndRemoved is one or more loose ends dismissed or linked.
+	LooseEndRemoved EventKind = "loose_end.removed"
 	// RepoAdded and RepoRemoved come from discovery; Repo holds the path.
 	RepoAdded   EventKind = "repo.added"
 	RepoRemoved EventKind = "repo.removed"

@@ -145,6 +145,16 @@ type LinkRequest struct {
 	Task string `json:"task"`
 }
 
+// DismissRepoRequest hides every open loose end belonging to Repo.
+type DismissRepoRequest struct {
+	Repo string `json:"repo"`
+}
+
+// DismissRepoReply reports how many loose ends were dismissed.
+type DismissRepoReply struct {
+	Dismissed int `json:"dismissed"`
+}
+
 // Repo is a repo found by discovery.
 type Repo = state.Repo
 

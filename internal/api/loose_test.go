@@ -68,4 +68,36 @@ func TestLooseEndsAndTouchesAreStreamed(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no event")
 	}
+	if err := c.DismissLooseEnd(ctx, rec.LooseEnd); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if ev.Kind != "loose_end.removed" || ev.ID != rec.LooseEnd {
+			t.Fatalf("after dismiss got %+v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no loose_end.removed event after dismiss")
+	}
+}
+
+func TestDismissLooseEndsByRepoEndpoint(t *testing.T) {
+	co := newCore(t)
+	srv := httptest.NewServer(api.NewServer(co, clock.NewFake(time.Time{}), "test"))
+	t.Cleanup(srv.Close)
+	c := api.NewClient(srv.URL, srv.Client())
+	ctx := t.Context()
+
+	_, _ = co.Record(ctx, contract.Event{Kind: contract.EventCommit, Repo: "/code/a", Branch: "b1"})
+	_, _ = co.Record(ctx, contract.Event{Kind: contract.EventCommit, Repo: "/code/a", Branch: "b2"})
+	_, _ = co.Record(ctx, contract.Event{Kind: contract.EventCommit, Repo: "/code/b", Branch: "b3"})
+
+	n, err := c.DismissLooseEndsByRepo(ctx, "/code/a")
+	if err != nil || n != 2 {
+		t.Fatalf("dismiss by repo = %d, %v; want 2", n, err)
+	}
+	les, err := c.LooseEnds(ctx)
+	if err != nil || len(les) != 1 || les[0].Repo != "/code/b" {
+		t.Fatalf("remaining = %+v, %v", les, err)
+	}
 }

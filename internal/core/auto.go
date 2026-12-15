@@ -153,11 +153,16 @@ func (c *Core) DismissAuto(ctx context.Context, ref string) error {
 		return err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.store.Remove(ctx, it.ID); err != nil {
+		c.mu.Unlock()
 		return err
 	}
-	return c.index.Delete(ctx, it.ID)
+	err = c.index.Delete(ctx, it.ID)
+	c.mu.Unlock()
+	if err == nil {
+		c.subs.publish(Event{Kind: ItemRemoved, ID: it.ID})
+	}
+	return err
 }
 
 func (c *Core) autoTask(ctx context.Context, ref string) (item.Item, error) {

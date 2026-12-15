@@ -243,6 +243,13 @@ func (c *Client) DismissLooseEnd(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/v1/loose-ends/"+url.PathEscape(id)+"/dismiss", nil, nil)
 }
 
+// DismissLooseEndsByRepo hides every open loose end for repo and returns
+// how many were dismissed.
+func (c *Client) DismissLooseEndsByRepo(ctx context.Context, repo string) (int, error) {
+	var r DismissRepoReply
+	return r.Dismissed, c.do(ctx, http.MethodPost, "/v1/loose-ends/dismiss-repo", DismissRepoRequest{Repo: repo}, &r)
+}
+
 // Repos lists the repos discovery found.
 func (c *Client) Repos(ctx context.Context) ([]Repo, error) {
 	var rs []Repo

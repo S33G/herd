@@ -65,6 +65,7 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/repos/review", s.reviewRepos)
 	s.mux.HandleFunc("POST /v1/loose-ends/{id}/link", s.linkLooseEnd)
 	s.mux.HandleFunc("POST /v1/loose-ends/{id}/dismiss", s.dismissLooseEnd)
+	s.mux.HandleFunc("POST /v1/loose-ends/dismiss-repo", s.dismissLooseEndsByRepo)
 	s.mux.HandleFunc("GET /v1/nudge", s.nudge)
 	s.mux.HandleFunc("POST /v1/items/{ref}/answer", s.answer)
 	s.mux.HandleFunc("GET /v1/digest", s.digest)
@@ -290,6 +291,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			}
 		case core.LooseEndAdded:
 			out.ID = ev.LooseEnd
+		case core.LooseEndRemoved:
+			out.ID = ev.LooseEnd
+			if out.ID == "" {
+				out.ID = ev.Repo
+			}
 		case core.RepoAdded, core.RepoRemoved:
 			out.ID = ev.Repo
 		case core.DigestReady:
@@ -385,6 +391,19 @@ func (s *Server) dismissLooseEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) dismissLooseEndsByRepo(w http.ResponseWriter, r *http.Request) {
+	var req DismissRepoRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	n, err := s.core.DismissLooseEndsByRepo(r.Context(), req.Repo)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, DismissRepoReply{Dismissed: n})
 }
 
 func (s *Server) repos(w http.ResponseWriter, r *http.Request) {

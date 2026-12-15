@@ -95,10 +95,14 @@ func (c *Core) Clear(ctx context.Context, ref string) error {
 		return fmt.Errorf("%s is a task: drop it instead, saying why", it.ShortID())
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.store.Remove(ctx, it.ID); err != nil {
+		c.mu.Unlock()
 		return err
 	}
-	// Drop it from search now; the store's change feed tells subscribers.
-	return c.index.Delete(ctx, it.ID)
+	err = c.index.Delete(ctx, it.ID)
+	c.mu.Unlock()
+	if err == nil {
+		c.subs.publish(Event{Kind: ItemRemoved, ID: it.ID})
+	}
+	return err
 }
