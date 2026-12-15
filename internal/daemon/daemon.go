@@ -202,6 +202,11 @@ func Run(ctx context.Context, o Options) error {
 	}
 
 	apiHandler := api.NewServer(c, o.Clock, o.Version)
+	if rawCfg, err := config.LoadUnexpanded(o.Home); err == nil {
+		apiHandler.SetConfig(o.Home, rawCfg)
+	} else {
+		apiHandler.SetConfig(o.Home, cfg)
+	}
 	srv := &http.Server{
 		Handler:           apiHandler,
 		ReadHeaderTimeout: 5 * time.Second,

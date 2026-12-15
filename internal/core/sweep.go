@@ -77,7 +77,7 @@ func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 		if it.Type != item.Task || it.State.Column() != lifecycle.Doing {
 			continue
 		}
-		timeout := c.timeout
+		timeout := c.RuntimeConfig().DoingTimeout
 		if repo := c.repoOf(it); repo != "" {
 			if t := c.timeoutFor(repo); t > 0 {
 				timeout = t

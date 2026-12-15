@@ -38,7 +38,7 @@ type draft struct {
 }
 
 func (c *Core) needMCP() error {
-	if !c.mcp {
+	if !c.RuntimeConfig().MCP {
 		return &ModuleOffError{Module: "MCP server", Key: "mcp"}
 	}
 	return nil

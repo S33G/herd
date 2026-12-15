@@ -25,7 +25,7 @@ const autoAuthor = "tool:herd"
 // detection is dealt with by doing nothing, so it doesn't come back as a
 // loose end either.
 func (c *Core) recordAuto(ctx context.Context, ev contract.Event, tasks []item.Item) (Recorded, bool, error) {
-	if !c.autoRecord {
+	if !c.RuntimeConfig().AutoRecord {
 		return Recorded{}, false, nil
 	}
 	if ev.Kind == contract.EventPush && ev.Subject == "" {

@@ -11,7 +11,8 @@ import (
 // time zone: back is 0 for this week, 1 for last week. Token spend is in
 // it only when that part is switched on.
 func (c *Core) Churn(ctx context.Context, back int) (churn.Week, error) {
-	if !c.churn {
+	rc := c.RuntimeConfig()
+	if !rc.Churn {
 		return churn.Week{}, &ModuleOffError{Module: "code churn", Key: "churn"}
 	}
 	from, to := c.week(back)
@@ -20,7 +21,7 @@ func (c *Core) Churn(ctx context.Context, back int) (churn.Week, error) {
 	if err != nil {
 		return churn.Week{}, err
 	}
-	return churn.Build(from, c.loc, work, c.tokenSpend), nil
+	return churn.Build(from, c.loc, work, rc.TokenSpend), nil
 }
 
 // week returns the bounds of a week back weeks ago, Monday to Monday.

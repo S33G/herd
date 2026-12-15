@@ -191,3 +191,46 @@ sources:
 		t.Fatalf("sources = %+v", cfg.Sources)
 	}
 }
+
+func TestSaveAndLoadUnexpandedRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	cfg := config.Default()
+	cfg.Modules.QuickCapture = true
+	cfg.Modules.Timebox = true
+	cfg.Scan.Paths = []string{"~/code"}
+	cfg.Nudges.DigestTime = "09:00"
+	cfg.Notes.FromTools = false
+
+	if err := config.Save(home, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	raw, err := config.LoadUnexpanded(home)
+	if err != nil {
+		t.Fatalf("LoadUnexpanded: %v", err)
+	}
+	if !raw.Modules.QuickCapture || !raw.Modules.Timebox || raw.Notes.FromTools {
+		t.Fatalf("round-trip flags wrong: %+v %+v", raw.Modules, raw.Notes)
+	}
+	if len(raw.Scan.Paths) != 1 || raw.Scan.Paths[0] != "~/code" {
+		t.Fatalf("unexpanded path clobbered: %v", raw.Scan.Paths)
+	}
+	expanded, err := config.Load(home)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(expanded.Scan.Paths) != 1 || expanded.Scan.Paths[0] != config.ExpandHome("~/code") {
+		t.Fatalf("expanded path wrong: %v", expanded.Scan.Paths)
+	}
+}
+
+func TestSaveRejectsInvalidConfig(t *testing.T) {
+	home := t.TempDir()
+	cfg := config.Default()
+	cfg.Nudges.DigestTime = "not-a-time"
+	if err := config.Save(home, cfg); err == nil {
+		t.Fatal("expected Save to reject invalid digest_time")
+	}
+	if _, err := config.ParseYAML("board:\n  unknown_field: 1\n"); err == nil {
+		t.Fatal("expected ParseYAML to reject unknown field")
+	}
+}

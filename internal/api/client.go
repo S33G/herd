@@ -413,3 +413,15 @@ func (c *Client) Drift(ctx context.Context) ([]DriftWarning, error) {
 	var ws []DriftWarning
 	return ws, c.do(ctx, http.MethodGet, "/v1/drift", nil, &ws)
 }
+
+// Config reads the current machine configuration.
+func (c *Client) Config(ctx context.Context) (ConfigResponse, error) {
+	var out ConfigResponse
+	return out, c.do(ctx, http.MethodGet, "/v1/config", nil, &out)
+}
+
+// UpdateConfig saves new machine configuration and hot-applies live settings.
+func (c *Client) UpdateConfig(ctx context.Context, r UpdateConfigRequest) (ConfigResponse, error) {
+	var out ConfigResponse
+	return out, c.do(ctx, http.MethodPut, "/v1/config", r, &out)
+}

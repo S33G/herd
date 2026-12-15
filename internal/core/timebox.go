@@ -16,7 +16,7 @@ import (
 var ErrNoTimebox = errors.New("no time box on that task")
 
 func (c *Core) needTimebox() error {
-	if !c.timebox {
+	if !c.RuntimeConfig().Timebox {
 		return &ModuleOffError{Module: "time-boxing", Key: "timebox"}
 	}
 	return nil
@@ -149,7 +149,7 @@ func (c *Core) Timeboxes(ctx context.Context) ([]state.Timebox, error) {
 
 // live gathers time boxes and saves for the nudge engine.
 func (c *Core) live(ctx context.Context) (nudge.Live, error) {
-	live := nudge.Live{SavesOn: c.fileSave}
+	live := nudge.Live{SavesOn: c.RuntimeConfig().FileSave}
 	if at := c.lastSave.Load(); at != 0 {
 		live.LastSave = time.Unix(0, at)
 	}

@@ -26,7 +26,7 @@ func (e *ModuleOffError) Error() string {
 }
 
 func (c *Core) needCapture() error {
-	if !c.quickCapture {
+	if !c.RuntimeConfig().QuickCapture {
 		return &ModuleOffError{Module: "quick capture", Key: "quick_capture"}
 	}
 	return nil

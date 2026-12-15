@@ -13,12 +13,14 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"herd/internal/handoff"
 
 	"herd/internal/board"
 	"herd/internal/clock"
+	"herd/internal/config"
 	"herd/internal/contract"
 	"herd/internal/core"
 	"herd/internal/graph"
@@ -37,6 +39,11 @@ type Server struct {
 	started time.Time
 	web     string
 	mux     *http.ServeMux
+
+	cfgMu  sync.RWMutex
+	home   string
+	cfg    config.Config
+	hasCfg bool
 }
 
 // SetWeb records the web UI's address for health checks to report. Call
@@ -86,6 +93,8 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("GET /v1/conflicts", s.conflicts)
 	s.mux.HandleFunc("GET /v1/drift", s.drift)
 	s.mux.HandleFunc("POST /v1/items/{ref}/resolve", s.resolve)
+	s.mux.HandleFunc("GET /v1/config", s.getConfig)
+	s.mux.HandleFunc("PUT /v1/config", s.updateConfig)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -298,6 +307,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			}
 		case core.RepoAdded, core.RepoRemoved:
 			out.ID = ev.Repo
+		case core.ConfigChanged:
+			out.ID = ""
 		case core.DigestReady:
 			out.ID, out.Digest = "", ev.Digest
 		}

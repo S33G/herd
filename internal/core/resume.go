@@ -34,7 +34,7 @@ type Resume struct {
 }
 
 func (c *Core) needResume() error {
-	if !c.sessionResume {
+	if !c.RuntimeConfig().SessionResume {
 		return &ModuleOffError{Module: "pick up where you left off", Key: "session_resume"}
 	}
 	return nil

@@ -36,10 +36,11 @@ func (c *Core) Metrics(ctx context.Context) (metrics.Snapshot, error) {
 	if err != nil {
 		return s, err
 	}
-	if c.churn {
+	rc := c.RuntimeConfig()
+	if rc.Churn {
 		s.Lines = &metrics.Lines{}
 	}
-	if c.tokenSpend {
+	if rc.TokenSpend {
 		s.Tokens, s.Sessions = map[string]int64{}, map[string]int{}
 	}
 	for _, t := range totals {

@@ -15,7 +15,9 @@ func (c *Core) Drift(ctx context.Context) ([]drift.Warning, error) {
 	if err := c.needMesh(); err != nil {
 		return nil, err
 	}
-	if !c.driftOpts.Divergence && !c.driftOpts.Duplicates {
+	rc := c.RuntimeConfig()
+	driftOpts := drift.Options{Divergence: rc.Divergence, Duplicates: rc.Duplicates}
+	if !driftOpts.Divergence && !driftOpts.Duplicates {
 		return nil, &ModuleOffError{Module: "repo drift across machines", Key: "divergence"}
 	}
 	var reports []drift.Report
@@ -44,7 +46,7 @@ func (c *Core) Drift(ctx context.Context) ([]drift.Warning, error) {
 		}
 		reports = append(reports, r)
 	}
-	ws := drift.Find(reports, c.driftOpts)
+	ws := drift.Find(reports, driftOpts)
 	if ws == nil {
 		ws = []drift.Warning{}
 	}

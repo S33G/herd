@@ -54,7 +54,7 @@ func (c *Core) Nudge(ctx context.Context, space string) (nudge.Nudge, bool, erro
 	if err != nil {
 		return nudge.Nudge{}, false, err
 	}
-	n, ok := nudge.NextWith(entries, space, c.now(), c.nudges, nm, live)
+	n, ok := nudge.NextWith(entries, space, c.now(), c.RuntimeConfig().Nudges, nm, live)
 	return n, ok, nil
 }
 
@@ -66,7 +66,7 @@ func (c *Core) AnswerNudge(ctx context.Context, ref string, a Answer) (item.Item
 	if err != nil {
 		return item.Item{}, err
 	}
-	if c.timebox {
+	if c.RuntimeConfig().Timebox {
 		if _, b, err := c.box(ctx, it.ID.String()); err == nil && b.Running() && b.Remaining(c.clock.Now()) <= 0 {
 			return c.answerTimesUp(ctx, it, b, a.Answer)
 		}

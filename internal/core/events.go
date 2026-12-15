@@ -36,6 +36,8 @@ const (
 	// RepoAdded and RepoRemoved come from discovery; Repo holds the path.
 	RepoAdded   EventKind = "repo.added"
 	RepoRemoved EventKind = "repo.removed"
+	// ConfigChanged is a live configuration update applied to Core.
+	ConfigChanged EventKind = "config.changed"
 )
 
 // Event is one change, sent to subscribers such as the web UI's live feed.

@@ -220,6 +220,19 @@ func Home() (string, error) {
 // Load reads the machine config from home/config.yaml. A missing file
 // gives the defaults. Unknown fields are an error, to catch typos.
 func Load(home string) (Config, error) {
+	cfg, err := LoadUnexpanded(home)
+	if err != nil {
+		return cfg, err
+	}
+	if cfg.Plugins.Dir == "" {
+		cfg.Plugins.Dir = filepath.Join(home, "plugins")
+	}
+	return cfg.expand(), nil
+}
+
+// LoadUnexpanded reads home/config.yaml without expanding leading ~ paths,
+// so editors can show and save the paths the user wrote.
+func LoadUnexpanded(home string) (Config, error) {
 	cfg := Default()
 	data, err := os.ReadFile(filepath.Join(home, "config.yaml")) //nolint:gosec // the user's own config
 	switch {
@@ -231,13 +244,84 @@ func Load(home string) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", filepath.Join(home, "config.yaml"), err)
 		}
 	}
-	if err := cfg.Nudges.check(); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return cfg, fmt.Errorf("%s: %w", filepath.Join(home, "config.yaml"), err)
 	}
-	if cfg.Plugins.Dir == "" {
-		cfg.Plugins.Dir = filepath.Join(home, "plugins")
+	return cfg, nil
+}
+
+// ParseYAML decodes raw YAML onto Default() and validates it.
+func ParseYAML(raw string) (Config, error) {
+	cfg := Default()
+	if err := decodeStrict([]byte(raw), &cfg); err != nil {
+		return cfg, err
 	}
-	return cfg.expand(), nil
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+// MarshalYAML encodes cfg as YAML.
+func MarshalYAML(cfg Config) (string, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(cfg); err != nil {
+		_ = enc.Close()
+		return "", err
+	}
+	if err := enc.Close(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+// Validate checks fields that have format or range rules.
+func (c Config) Validate() error {
+	if err := c.Nudges.check(); err != nil {
+		return err
+	}
+	if c.Scan.Depth < 0 {
+		return fmt.Errorf("scan.depth: must be 0 or greater")
+	}
+	if c.Mesh.Transport != "" && c.Mesh.Transport != "mtls" && c.Mesh.Transport != "plain" {
+		return fmt.Errorf("mesh.transport: want mtls or plain, got %q", c.Mesh.Transport)
+	}
+	return nil
+}
+
+// Save validates cfg and writes it atomically to home/config.yaml.
+func Save(home string, cfg Config) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	body, err := MarshalYAML(cfg)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(home, "config-*.yaml.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(body); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, filepath.Join(home, "config.yaml")); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func (n Nudges) check() error {

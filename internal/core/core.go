@@ -89,6 +89,25 @@ type Options struct {
 	RepoReport             func(context.Context) (drift.Report, error)
 }
 
+// RuntimeConfig holds the module switches and settings that can be updated
+// live without restarting the daemon.
+type RuntimeConfig struct {
+	QuickCapture  bool
+	Timebox       bool
+	FileSave      bool
+	SessionResume bool
+	AutoRecord    bool
+	Handoff       bool
+	MCP           bool
+	Churn         bool
+	TokenSpend    bool
+	Divergence    bool
+	Duplicates    bool
+	DoingTimeout  time.Duration
+	Nudges        nudge.Rules
+	HandoffDir    string
+}
+
 // Core is the running state.
 type Core struct {
 	clock   clock.Clock
@@ -96,31 +115,22 @@ type Core struct {
 	index   *index.Index
 	state   *state.DB
 	entropy io.Reader
-	timeout time.Duration
 	counts  func(string) bool
 	spaces  func(string) []string
 
-	findRepos     func() ([]string, error)
-	timeoutFor    func(string) time.Duration
-	quickCapture  bool
-	nudges        nudge.Rules
-	loc           *time.Location
-	editing       atomic.Bool  // file writes still settling into a save
-	lastSave      atomic.Int64 // when the last save finished, in Unix nanoseconds
-	timebox       bool
-	fileSave      bool
-	sessionResume bool
-	autoRecord    bool
-	handoff       bool
-	mcp           bool
-	churn         bool
-	tokenSpend    bool
+	findRepos  func() ([]string, error)
+	timeoutFor func(string) time.Duration
+	loc        *time.Location
+	editing    atomic.Bool  // file writes still settling into a save
+	lastSave   atomic.Int64 // when the last save finished, in Unix nanoseconds
+
+	cfgMu sync.RWMutex
+	cfg   RuntimeConfig
+
 	mesh          Mesh
 	meshName      string
 	meshTransport string
-	driftOpts     drift.Options
 	repoReport    func(context.Context) (drift.Report, error)
-	handoffDir    string
 	handoffs      map[string]contract.HandoffTarget
 	watched       func() []string
 	openRepo      func(context.Context, string) (RepoReader, error)
@@ -130,6 +140,26 @@ type Core struct {
 
 	statesMu sync.Mutex
 	states   map[ulid.ULID]lifecycle.State // each task's last known state, to log moves
+}
+
+// RuntimeConfig returns a snapshot of the current live module switches and
+// settings.
+func (c *Core) RuntimeConfig() RuntimeConfig {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.cfg
+}
+
+// ApplyConfig updates the live module switches and settings and publishes a
+// ConfigChanged event.
+func (c *Core) ApplyConfig(rc RuntimeConfig) {
+	if rc.DoingTimeout <= 0 {
+		rc.DoingTimeout = 72 * time.Hour
+	}
+	c.cfgMu.Lock()
+	c.cfg = rc
+	c.cfgMu.Unlock()
+	c.subs.publish(Event{Kind: ConfigChanged})
 }
 
 // New starts a Core: it rebuilds the index from the store and follows the
@@ -158,16 +188,26 @@ func New(ctx context.Context, o Options) (*Core, error) {
 	}
 	c := &Core{
 		clock: o.Clock, store: o.Store, index: o.Index, state: o.State, entropy: o.Entropy,
-		timeout: o.DoingTimeout, counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
-		quickCapture: o.QuickCapture, nudges: o.Nudges, loc: o.Location,
-		timebox: o.Timebox, fileSave: o.FileSave, sessionResume: o.SessionResume, openRepo: o.OpenRepo,
-		autoRecord: o.AutoRecord,
-		mcp:        o.MCP,
-		churn:      o.Churn,
-		tokenSpend: o.TokenSpend,
-		mesh:       o.Mesh, meshName: o.MeshName, meshTransport: o.MeshTransport,
-		driftOpts: drift.Options{Divergence: o.Divergence, Duplicates: o.Duplicates}, repoReport: o.RepoReport,
-		handoff: o.Handoff, handoffDir: o.HandoffDir, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
+		counts: o.ActivityOn, spaces: o.SpacesFor, findRepos: o.FindRepos, timeoutFor: o.TimeoutFor,
+		loc: o.Location, openRepo: o.OpenRepo,
+		cfg: RuntimeConfig{
+			QuickCapture:  o.QuickCapture,
+			Timebox:       o.Timebox,
+			FileSave:      o.FileSave,
+			SessionResume: o.SessionResume,
+			AutoRecord:    o.AutoRecord,
+			Handoff:       o.Handoff,
+			MCP:           o.MCP,
+			Churn:         o.Churn,
+			TokenSpend:    o.TokenSpend,
+			Divergence:    o.Divergence,
+			Duplicates:    o.Duplicates,
+			DoingTimeout:  o.DoingTimeout,
+			Nudges:        o.Nudges,
+			HandoffDir:    o.HandoffDir,
+		},
+		mesh: o.Mesh, meshName: o.MeshName, meshTransport: o.MeshTransport,
+		repoReport: o.RepoReport, handoffs: o.HandoffTargets, watched: o.WatchedRepos,
 		states: map[ulid.ULID]lifecycle.State{},
 	}
 	changes, err := c.store.Watch(ctx)

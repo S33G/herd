@@ -24,7 +24,7 @@ var (
 var localTargets = []string{"clipboard", "editor"}
 
 func (c *Core) needHandoff() error {
-	if !c.handoff {
+	if !c.RuntimeConfig().Handoff {
 		return &ModuleOffError{Module: "Send to tool", Key: "handoff"}
 	}
 	return nil
@@ -33,7 +33,7 @@ func (c *Core) needHandoff() error {
 // HandoffTargets names every target a plan can be sent to: the built-in
 // clipboard, editor and file, then plugins, by name.
 func (c *Core) HandoffTargets() []string {
-	if !c.handoff {
+	if !c.RuntimeConfig().Handoff {
 		return nil
 	}
 	plugins := make([]string, 0, len(c.handoffs))
@@ -70,7 +70,7 @@ func (c *Core) Send(ctx context.Context, ref, target, dir string) (string, error
 		return "", ErrRunsWhereYouAre
 	case target == "file":
 		if dir == "" {
-			dir = c.handoffDir
+			dir = c.RuntimeConfig().HandoffDir
 		}
 		where, err = handoff.File{Repos: c.watched}.Import(ctx, it, data, dir)
 	case c.handoffs[target] != nil:

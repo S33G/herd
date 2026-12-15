@@ -77,7 +77,7 @@ func (c *Core) record(ctx context.Context, ev contract.Event) (Recorded, error) 
 	}
 	if ev.Kind == contract.EventSave {
 		c.lastSave.Store(c.when(ev).UnixNano())
-		if c.timebox {
+		if c.RuntimeConfig().Timebox {
 			c.subs.publish(Event{Kind: NudgeChanged}) // a held time's-up may land now
 		}
 	}
