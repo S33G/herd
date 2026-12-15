@@ -40,6 +40,8 @@ type Item struct {
 	Tags         []string          `json:"tags,omitempty"`
 	Private      bool              `json:"private,omitempty"`
 	Plan         bool              `json:"plan,omitempty"`
+	PlanSource   string            `json:"plan_source,omitempty"`
+	FilePath     string            `json:"file_path,omitempty"`
 	Pinned       bool              `json:"pinned,omitempty"`
 	Body         string            `json:"body,omitempty"`
 }
@@ -51,7 +53,7 @@ func FromItem(it item.Item) Item {
 		State: string(it.State), Spaces: it.Spaces, Parent: it.Parent, Links: it.Links,
 		Origin: string(it.Origin), Author: it.Author, Created: it.Created, Updated: it.Updated,
 		Breadcrumb: it.Breadcrumb, DropReason: it.DropReason, Tags: it.Tags, Private: it.Private,
-		Plan: it.IsPlan(), Pinned: it.Pinned, Body: it.Body,
+		Plan: it.IsPlan(), PlanSource: it.PlanSource, Pinned: it.Pinned, Body: it.Body,
 	}
 	if it.State != "" {
 		out.Column = string(it.State.Column())

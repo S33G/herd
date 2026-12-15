@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"herd/internal/aisource"
@@ -53,14 +54,26 @@ type Options struct {
 	Location *time.Location
 }
 
+// ErrRestart is returned by Run when a clean restart was requested via the
+// local API. Callers such as cmdDaemon loop and start Run again.
+var ErrRestart = errors.New("daemon restart requested")
+
 // SocketPath is where the API socket lives for a Herd home.
 func SocketPath(home string) string { return filepath.Join(home, "herd.sock") }
 
-// Run serves until ctx ends. It returns nil after a clean stop.
+// Run serves until ctx ends. It returns nil after a clean stop, or ErrRestart
+// when restarted via POST /v1/restart.
 func Run(ctx context.Context, o Options) error {
-	logf := o.Logf
-	if logf == nil {
-		logf = func(string, ...any) {}
+	outerLogf := o.Logf
+	if outerLogf == nil {
+		outerLogf = func(string, ...any) {}
+	}
+	logBuf := NewLogBuffer(o.Clock, 400)
+	logBuf.LoadTail(filepath.Join(o.Home, "daemon.log"), 150)
+	logf := func(format string, args ...any) {
+		msg := fmt.Sprintf(format, args...)
+		logBuf.Append(msg)
+		outerLogf("%s", msg)
 	}
 	cfg, err := config.Load(o.Home)
 	if err != nil {
@@ -201,12 +214,26 @@ func Run(ctx context.Context, o Options) error {
 		go publishMetrics(ctx, o.Clock, c, plugins.sinks, logf)
 	}
 
+	var restarting atomic.Bool
 	apiHandler := api.NewServer(c, o.Clock, o.Version)
 	if rawCfg, err := config.LoadUnexpanded(o.Home); err == nil {
 		apiHandler.SetConfig(o.Home, rawCfg)
 	} else {
 		apiHandler.SetConfig(o.Home, cfg)
 	}
+	apiHandler.SetDebug(api.DebugHooks{
+		Home: o.Home,
+		Logs: logBuf.Lines,
+		Restart: func() {
+			if restarting.CompareAndSwap(false, true) {
+				logf("restart requested via API")
+				go func() {
+					<-o.Clock.After(120 * time.Millisecond)
+					cancel()
+				}()
+			}
+		},
+	})
 	srv := &http.Server{
 		Handler:           apiHandler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -244,6 +271,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if err := srv.Shutdown(shutdown); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return err
+	}
+	if restarting.Load() {
+		return ErrRestart
 	}
 	return nil
 }
@@ -472,7 +502,7 @@ func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string
 	var out []string
 	add := func(p string) {
 		p = filepath.Clean(config.ExpandHome(p))
-		if filepath.IsAbs(p) && !seen[p] {
+		if filepath.IsAbs(p) && !seen[p] && !cfg.Git.IsHidden(p) {
 			seen[p] = true
 			out = append(out, p)
 		}
@@ -646,7 +676,10 @@ func reloadLoop(ctx context.Context, clk clock.Clock, cfg config.Config, store *
 func startRepos(cfg config.Config) []string {
 	out := []string{}
 	for _, r := range cfg.Git.RepoPaths() {
-		out = append(out, filepath.Clean(r))
+		clean := filepath.Clean(r)
+		if !cfg.Git.IsHidden(clean) {
+			out = append(out, clean)
+		}
 	}
 	return out
 }

@@ -44,6 +44,7 @@ type Server struct {
 	home   string
 	cfg    config.Config
 	hasCfg bool
+	debug  DebugHooks
 }
 
 // SetWeb records the web UI's address for health checks to report. Call
@@ -95,6 +96,13 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/items/{ref}/resolve", s.resolve)
 	s.mux.HandleFunc("GET /v1/config", s.getConfig)
 	s.mux.HandleFunc("PUT /v1/config", s.updateConfig)
+	s.mux.HandleFunc("GET /v1/projects", s.projects)
+	s.mux.HandleFunc("POST /v1/projects/watch", s.watchProject)
+	s.mux.HandleFunc("POST /v1/projects/unwatch", s.unwatchProject)
+	s.mux.HandleFunc("POST /v1/projects/unhide", s.unhideProject)
+	s.mux.HandleFunc("POST /v1/projects/pin", s.pinProject)
+	s.mux.HandleFunc("GET /v1/debug", s.debugInfo)
+	s.mux.HandleFunc("POST /v1/restart", s.restart)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -138,7 +146,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, many(items))
+	reply(w, http.StatusOK, s.many(items))
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +171,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, many(items))
+	reply(w, http.StatusOK, s.many(items))
 }
 
 func (s *Server) add(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +193,7 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusCreated, FromItem(it))
+	reply(w, http.StatusCreated, s.fromItem(it))
 }
 
 func (s *Server) get(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +202,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) move(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +220,7 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
@@ -229,7 +237,7 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
@@ -238,7 +246,7 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) board(w http.ResponseWriter, r *http.Request) {
@@ -251,17 +259,17 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	v := board.View{Space: q.Get("space"), ShowParked: q.Get("parked") == "1"}
 	cols := board.Columns(entries, v)
 	reply(w, http.StatusOK, Board{
-		Today: boardEntries(board.Today(entries, v.Space)),
-		Todo:  boardEntries(cols[lifecycle.Todo]),
-		Doing: boardEntries(cols[lifecycle.Doing]),
-		Done:  boardEntries(cols[lifecycle.DoneColumn]),
+		Today: s.boardEntries(board.Today(entries, v.Space)),
+		Todo:  s.boardEntries(cols[lifecycle.Todo]),
+		Doing: s.boardEntries(cols[lifecycle.Doing]),
+		Done:  s.boardEntries(cols[lifecycle.DoneColumn]),
 	})
 }
 
-func boardEntries(es []board.Entry) []BoardEntry {
+func (s *Server) boardEntries(es []board.Entry) []BoardEntry {
 	out := make([]BoardEntry, len(es))
 	for i, e := range es {
-		out[i] = BoardEntry{Item: FromItem(e.Item), LastActivity: e.LastActivity}
+		out[i] = BoardEntry{Item: s.fromItem(e.Item), LastActivity: e.LastActivity}
 	}
 	return out
 }
@@ -320,10 +328,18 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func many(items []item.Item) []Item {
+func (s *Server) fromItem(it item.Item) Item {
+	out := FromItem(it)
+	if p := s.core.ItemPath(it.ID); p != "" {
+		out.FilePath = p
+	}
+	return out
+}
+
+func (s *Server) many(items []item.Item) []Item {
 	out := make([]Item, len(items))
 	for i, it := range items {
-		out[i] = FromItem(it)
+		out[i] = s.fromItem(it)
 	}
 	return out
 }

@@ -162,6 +162,21 @@ func (c *Core) ApplyConfig(rc RuntimeConfig) {
 	c.subs.publish(Event{Kind: ConfigChanged})
 }
 
+type pathFinder interface {
+	Path(ulid.ULID) (string, bool)
+}
+
+// ItemPath returns the on-disk file path for id when the store is backed by
+// files, or "" otherwise.
+func (c *Core) ItemPath(id ulid.ULID) string {
+	if pf, ok := c.store.(pathFinder); ok {
+		if p, ok := pf.Path(id); ok {
+			return p
+		}
+	}
+	return ""
+}
+
 // New starts a Core: it rebuilds the index from the store and follows the
 // store's changes until ctx ends.
 func New(ctx context.Context, o Options) (*Core, error) {

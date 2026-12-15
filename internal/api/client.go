@@ -425,3 +425,40 @@ func (c *Client) UpdateConfig(ctx context.Context, r UpdateConfigRequest) (Confi
 	var out ConfigResponse
 	return out, c.do(ctx, http.MethodPut, "/v1/config", r, &out)
 }
+
+// Projects lists all repositories known to Herd with watch, pin, and hidden flags.
+func (c *Client) Projects(ctx context.Context) ([]Project, error) {
+	var out []Project
+	return out, c.do(ctx, http.MethodGet, "/v1/projects", nil, &out)
+}
+
+// WatchProject adds path to watched repositories (and unhides it if hidden).
+func (c *Client) WatchProject(ctx context.Context, path string) error {
+	return c.do(ctx, http.MethodPost, "/v1/projects/watch", ProjectRequest{Path: path}, nil)
+}
+
+// UnwatchProject removes path from watched repositories and marks it hidden.
+func (c *Client) UnwatchProject(ctx context.Context, path string) error {
+	return c.do(ctx, http.MethodPost, "/v1/projects/unwatch", ProjectRequest{Path: path}, nil)
+}
+
+// UnhideProject clears a project's hidden flag so it can be seen again.
+func (c *Client) UnhideProject(ctx context.Context, path string) error {
+	return c.do(ctx, http.MethodPost, "/v1/projects/unhide", ProjectRequest{Path: path}, nil)
+}
+
+// PinProject pins or unpins a project folder.
+func (c *Client) PinProject(ctx context.Context, path string, pinned bool) error {
+	return c.do(ctx, http.MethodPost, "/v1/projects/pin", PinProjectRequest{Path: path, Pinned: pinned}, nil)
+}
+
+// Debug returns daemon diagnostics and recent logs.
+func (c *Client) Debug(ctx context.Context) (DebugInfo, error) {
+	var out DebugInfo
+	return out, c.do(ctx, http.MethodGet, "/v1/debug", nil, &out)
+}
+
+// Restart asks the running daemon to restart cleanly.
+func (c *Client) Restart(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/v1/restart", nil, nil)
+}

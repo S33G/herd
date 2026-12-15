@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -100,6 +101,8 @@ type ScanView struct {
 type GitConfigView struct {
 	Fetch     bool             `json:"fetch"`
 	Repos     []string         `json:"repos,omitempty"`
+	Pinned    []string         `json:"pinned,omitempty"`
+	Hidden    []string         `json:"hidden,omitempty"`
 	LooseEnds LooseEndAgesView `json:"loose_ends"`
 }
 
@@ -139,10 +142,16 @@ type MeshConfigView struct {
 	Interval  string `json:"interval"`
 }
 
-// LLMView configures the optional local model server.
+// LLMView configures the optional local model server. APIKey and ClearAPIKey
+// are write-only on PUT /v1/config and are never returned by GET /v1/config.
 type LLMView struct {
-	URL   string `json:"url"`
-	Model string `json:"model"`
+	URL          string `json:"url"`
+	Model        string `json:"model"`
+	APIKeyEnv    string `json:"api_key_env,omitempty"`
+	APIKeySet    bool   `json:"api_key_set,omitempty"`
+	APIKeySource string `json:"api_key_source,omitempty"`
+	APIKey       string `json:"api_key,omitempty"`
+	ClearAPIKey  bool   `json:"clear_api_key,omitempty"`
 }
 
 // HandoffConfigView configures Send to tool defaults.
@@ -183,6 +192,16 @@ func (s *Server) SetConfig(home string, cfg config.Config) {
 	s.hasCfg = true
 }
 
+// CurrentConfig returns the most recently saved machine configuration.
+func (s *Server) CurrentConfig() config.Config {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	if !s.hasCfg {
+		return config.Default()
+	}
+	return s.cfg
+}
+
 func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 	s.cfgMu.RLock()
 	home, hasCfg, cached := s.home, s.hasCfg, s.cfg
@@ -207,7 +226,7 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		}
 		reply(w, http.StatusOK, ConfigResponse{
 			Editable: false,
-			Config:   toConfigView(cfg),
+			Config:   toConfigView("", cfg),
 		})
 		return
 	}
@@ -220,7 +239,7 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 	reply(w, http.StatusOK, ConfigResponse{
 		Path:     filepath.Join(home, "config.yaml"),
 		Editable: true,
-		Config:   toConfigView(cfg),
+		Config:   toConfigView(home, cfg),
 		YAML:     raw,
 	})
 }
@@ -250,6 +269,7 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var next config.Config
+	keyChanged := false
 	if req.YAML != nil {
 		next, err = config.ParseYAML(*req.YAML)
 		if err != nil {
@@ -262,6 +282,19 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 			badRequest(w, err)
 			return
 		}
+		if req.Config.LLM.ClearAPIKey {
+			if err := config.DeleteLLMAPIKey(home); err != nil {
+				badRequest(w, err)
+				return
+			}
+			keyChanged = true
+		} else if k := strings.TrimSpace(req.Config.LLM.APIKey); k != "" {
+			if err := config.SaveLLMAPIKey(home, k); err != nil {
+				badRequest(w, err)
+				return
+			}
+			keyChanged = true
+		}
 	}
 
 	if err := config.Save(home, next); err != nil {
@@ -269,7 +302,7 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	restart := needsDaemonRestart(base, next)
+	restart := keyChanged || needsDaemonRestart(base, next)
 
 	s.cfgMu.Lock()
 	s.cfg = next
@@ -283,7 +316,7 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 		Path:            filepath.Join(home, "config.yaml"),
 		Editable:        true,
 		RestartRequired: restart,
-		Config:          toConfigView(next),
+		Config:          toConfigView(home, next),
 		YAML:            raw,
 	})
 }
@@ -312,12 +345,15 @@ func runtimeFromConfig(cfg config.Config) core.RuntimeConfig {
 }
 
 func needsDaemonRestart(oldCfg, newCfg config.Config) bool {
+	// Pinned projects are pure UI ordering and never need a daemon restart.
+	oldGit, newGit := oldCfg.Git, newCfg.Git
+	oldGit.Pinned, newGit.Pinned = nil, nil
 	return oldCfg.Modules.Discovery != newCfg.Modules.Discovery ||
 		oldCfg.Modules.FileSave != newCfg.Modules.FileSave ||
 		oldCfg.Modules.LooseEnds != newCfg.Modules.LooseEnds ||
 		oldCfg.Modules.LocalLLM != newCfg.Modules.LocalLLM ||
 		!reflect.DeepEqual(oldCfg.Scan, newCfg.Scan) ||
-		!reflect.DeepEqual(oldCfg.Git, newCfg.Git) ||
+		!reflect.DeepEqual(oldGit, newGit) ||
 		!reflect.DeepEqual(oldCfg.Saves, newCfg.Saves) ||
 		!reflect.DeepEqual(oldCfg.Web, newCfg.Web) ||
 		!reflect.DeepEqual(oldCfg.Metrics, newCfg.Metrics) ||
@@ -345,7 +381,8 @@ func parseOptDuration(field, raw string) (item.Duration, error) {
 	return d, nil
 }
 
-func toConfigView(c config.Config) ConfigView {
+func toConfigView(home string, c config.Config) ConfigView {
+	_, keySource := config.ResolveLLMAPIKey(home, c.LLM, os.Getenv)
 	return ConfigView{
 		Modules: ModulesView{
 			AutoRecord:     c.Modules.AutoRecord,
@@ -386,8 +423,10 @@ func toConfigView(c config.Config) ConfigView {
 			Interval: formatOptDuration(c.Scan.Interval),
 		},
 		Git: GitConfigView{
-			Fetch: c.Git.Fetch,
-			Repos: c.Git.Repos,
+			Fetch:  c.Git.Fetch,
+			Repos:  c.Git.Repos,
+			Pinned: c.Git.Pinned,
+			Hidden: c.Git.Hidden,
 			LooseEnds: LooseEndAgesView{
 				WorktreeAfter: formatOptDuration(c.Git.LooseEnds.WorktreeAfter),
 				StashAfter:    formatOptDuration(c.Git.LooseEnds.StashAfter),
@@ -416,8 +455,11 @@ func toConfigView(c config.Config) ConfigView {
 			Interval:  formatOptDuration(c.Mesh.Interval),
 		},
 		LLM: LLMView{
-			URL:   c.LLM.URL,
-			Model: c.LLM.Model,
+			URL:          c.LLM.URL,
+			Model:        c.LLM.Model,
+			APIKeyEnv:    c.LLM.APIKeyEnv,
+			APIKeySet:    keySource != "",
+			APIKeySource: keySource,
 		},
 		Handoff: HandoffConfigView{
 			Dir: c.Handoff.Dir,
@@ -490,6 +532,8 @@ func applyConfigView(base config.Config, v ConfigView) (config.Config, error) {
 	}
 	c.Git.Fetch = v.Git.Fetch
 	c.Git.Repos = cleanList(v.Git.Repos)
+	c.Git.Pinned = cleanList(v.Git.Pinned)
+	c.Git.Hidden = cleanList(v.Git.Hidden)
 	if c.Git.LooseEnds.WorktreeAfter, err = parseOptDuration("git.loose_ends.worktree_after", v.Git.LooseEnds.WorktreeAfter); err != nil {
 		return c, err
 	}
@@ -518,6 +562,7 @@ func applyConfigView(base config.Config, v ConfigView) (config.Config, error) {
 	}
 	c.LLM.URL = strings.TrimSpace(v.LLM.URL)
 	c.LLM.Model = strings.TrimSpace(v.LLM.Model)
+	c.LLM.APIKeyEnv = strings.TrimSpace(v.LLM.APIKeyEnv)
 	c.Handoff.Dir = strings.TrimSpace(v.Handoff.Dir)
 	c.Sources.GitLab.Enabled = v.Sources.GitLab.Enabled
 	c.Sources.GitLab.URL = strings.TrimSpace(v.Sources.GitLab.URL)

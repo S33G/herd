@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -52,10 +53,16 @@ func cmdDaemon(e env, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return daemon.Run(ctx, daemon.Options{
-		Home: *home, Clock: clock.Real{}, Version: version,
-		Logf: func(f string, a ...any) { fmt.Fprintf(e.stderr, f+"\n", a...) },
-	})
+	for {
+		err := daemon.Run(ctx, daemon.Options{
+			Home: *home, Clock: clock.Real{}, Version: version,
+			Logf: func(f string, a ...any) { fmt.Fprintf(e.stderr, f+"\n", a...) },
+		})
+		if errors.Is(err, daemon.ErrRestart) {
+			continue
+		}
+		return err
+	}
 }
 
 func cmdStatus(e env, _ []string) error {
