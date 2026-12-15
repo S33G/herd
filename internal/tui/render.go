@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"herd/internal/api"
+	"herd/internal/display"
 	"herd/internal/leftover"
 	"herd/internal/lifecycle"
 	"herd/internal/recap"
@@ -71,6 +72,24 @@ func age(now, t time.Time) string {
 	}
 }
 
+// projectHeader draws a compact "name  ~/short/path" heading inside w cells.
+// Unlinked items get a quiet faint "General".
+func projectHeader(name, rawPath, home string, w int) string {
+	if rawPath == "" {
+		return fit(faint.Render(name), w)
+	}
+	short := display.ShortPath(rawPath, home)
+	if short == "" || short == name {
+		return fit(bold.Render(name), w)
+	}
+	nw := ansi.StringWidth(name)
+	avail := w - nw - 2
+	if avail < 4 {
+		return fit(bold.Render(name), w)
+	}
+	return fit(bold.Render(name)+"  "+faint.Render(display.FitPath(short, avail)), w)
+}
+
 func (m *Model) render() string {
 	var lines []string
 	lines = append(lines, m.header(), "")
@@ -78,11 +97,11 @@ func (m *Model) render() string {
 	var content []string
 	switch {
 	case m.help:
-		content = helpLines()
+		content = helpLines(m.width)
 	case m.settling != nil:
 		content = conflictLines(*m.settling)
 	case m.resume != nil:
-		content = resumeLines(*m.resume)
+		content = resumeLines(*m.resume, m.home)
 	case m.recap != nil:
 		content = strings.Split(strings.TrimRight(recap.Markdown(*m.recap), "\n"), "\n")
 	case m.screen == plansScreen:
@@ -184,34 +203,97 @@ func (m *Model) keys() string {
 	}
 }
 
-func helpLines() []string {
-	rows := [][2]string{
-		{"h l / ← →", "choose a column"},
-		{"j k / ↓ ↑", "choose a task"},
-		{"> or shift+→", "move right: start it, or mark it done"},
-		{"< or shift+←", "move left: step away from it, or reopen it"},
-		{"r", "pick up where you left off"},
-		{"R", "the Friday recap of this week"},
-		{"S", "send the plan to another tool"},
-		{"b / B", "time box the task; pause or resume the box"},
-		{"n", "answer the nudge: keep, park, drop, snooze or later"},
-		{"m", "settle an item edited on two machines while they were apart"},
-		{"!", "needs you"},
-		{"z", "park it"},
-		{"D", "drop it, saying why"},
-		{"u", "undo going cold"},
-		{"t", "pin to Today, or unpin"},
-		{"a", "add a task"},
-		{"c", "capture a note"},
-		{"/", "search everything"},
-		{"s", "next space"},
-		{"P", "show or hide parked tasks"},
-		{"1-5 / tab", "board, plans, notes, loose ends, what Herd noticed"},
-		{"q", "quit"},
+type helpGroup struct {
+	title string
+	rows  [][2]string
+}
+
+func helpLines(width int) []string {
+	leftGroups := []helpGroup{
+		{
+			title: "Navigate",
+			rows: [][2]string{
+				{"h l / ← →", "choose column"},
+				{"j k / ↓ ↑", "choose item"},
+				{"1-5 / tab", "switch screen"},
+				{"/", "search everything"},
+				{"s", "next space"},
+				{"P", "show or hide parked"},
+			},
+		},
+		{
+			title: "Tasks & States",
+			rows: [][2]string{
+				{"> / shift+→", "move right (start / done)"},
+				{"< / shift+←", "move left (cold / reopen)"},
+				{"a", "add a task"},
+				{"t", "pin or unpin Today"},
+				{"!", "mark needs you"},
+				{"z", "park it"},
+				{"D", "drop it, saying why"},
+				{"u", "undo going cold"},
+				{"b / B", "time box; pause or resume"},
+			},
+		},
 	}
-	out := []string{bold.Render("Keys"), ""}
-	for _, r := range rows {
-		out = append(out, "  "+fit(r[0], 16)+r[1])
+	rightGroups := []helpGroup{
+		{
+			title: "Review & Hand-off",
+			rows: [][2]string{
+				{"r", "pick up where you left off"},
+				{"R", "Friday recap of this week"},
+				{"S", "send plan to a tool"},
+				{"n", "answer the nudge"},
+				{"m", "settle a sync conflict"},
+			},
+		},
+		{
+			title: "Notes & Triage",
+			rows: [][2]string{
+				{"c", "capture a note"},
+				{"p / f / x", "notes: task / file / clear"},
+				{"enter / x", "loose: link / dismiss"},
+				{"enter / e / x", "noticed: keep / rename / dismiss"},
+				{"q", "quit"},
+			},
+		},
+	}
+
+	renderCol := func(gs []helpGroup, keyW, colW int) []string {
+		var out []string
+		for i, g := range gs {
+			if i > 0 {
+				out = append(out, "")
+			}
+			out = append(out, bold.Render(g.title))
+			for _, r := range g.rows {
+				line := " " + fit(r[0], keyW) + " " + r[1]
+				out = append(out, fit(line, colW))
+			}
+		}
+		return out
+	}
+
+	if width < 76 {
+		all := append(leftGroups, rightGroups...)
+		return renderCol(all, 14, width)
+	}
+	const gap = 2
+	colW := (width - gap) / 2
+	left := renderCol(leftGroups, 12, colW)
+	right := renderCol(rightGroups, 14, width-colW-gap)
+	n := max(len(left), len(right))
+	out := make([]string, n)
+	for i := range n {
+		l := strings.Repeat(" ", colW)
+		if i < len(left) {
+			l = left[i]
+		}
+		r := ""
+		if i < len(right) {
+			r = right[i]
+		}
+		out[i] = strings.TrimRight(l+strings.Repeat(" ", gap)+r, " ")
 	}
 	return out
 }
@@ -251,7 +333,11 @@ func (m *Model) boardLines(height int) []string {
 	var out []string
 	today := make([]string, 0, len(m.board.Today))
 	for _, e := range m.board.Today {
-		today = append(today, glyph(e.State)+" "+e.Title)
+		item := glyph(e.State) + " " + e.Title
+		if p := display.ShortPath(e.Links["repo"], m.home); p != "" {
+			item += " " + faint.Render(display.FitPath(p, 24))
+		}
+		today = append(today, item)
 	}
 	if len(today) == 0 {
 		today = append(today, faint.Render("nothing pinned or waiting on you"))
@@ -266,52 +352,58 @@ func (m *Model) boardLines(height int) []string {
 	if len(m.repos) > 0 {
 		out = append(out, reposLine(m.repos))
 	}
-	out = append(out, "")
+	out = append(out, faint.Render(strings.Repeat("─", max(1, m.width))))
 
 	const gap = 2
 	colW := (m.width - 2*gap) / 3
-	cols := m.columns()
+	rawCols := [3][]api.BoardEntry{m.board.Todo, m.board.Doing, m.board.Done}
 	names := []string{"Todo", "Doing", "Done"}
 	head := make([]string, 3)
 	for i, n := range names {
-		head[i] = fit(bold.Render(fmt.Sprintf("%s (%d)", n, len(cols[i]))), colW)
+		head[i] = fit(bold.Render(fmt.Sprintf("%s (%d)", n, len(rawCols[i]))), colW)
 	}
 	out = append(out, strings.TrimRight(strings.Join(head, strings.Repeat(" ", gap)), " "))
 
 	rows := max(1, height-len(out))
 	cells := [3][]string{}
-	for c, col := range cols {
-		show := col
-		more := 0
-		if len(col) > rows {
-			// Keep the cursor in view by scrolling the column.
-			start := 0
-			if c == m.col && m.row >= rows-1 {
-				start = m.row - (rows - 2)
+	repoOf := func(e api.BoardEntry) string { return e.Links["repo"] }
+	for c, col := range rawCols {
+		groups := display.GroupByProject(col, repoOf)
+		grouped := display.HasLinked(groups)
+		var lines []string
+		itemIdx := 0
+		selLine, selHead := -1, -1
+		for _, g := range groups {
+			groupHead := -1
+			if grouped {
+				groupHead = len(lines)
+				lines = append(lines, projectHeader(g.Name, g.Path, m.home, colW))
 			}
-			show = col[start : start+rows-1]
-			more = len(col) - (rows - 1)
+			for _, e := range g.Items {
+				a := age(now, e.LastActivity)
+				if e.Origin == "auto" {
+					a = strings.TrimSpace("auto " + a)
+				}
+				titleW := colW - 2
+				if a != "" {
+					titleW -= len(a) + 1
+				}
+				text := fit(glyph(e.State)+" "+e.Title, titleW)
+				if a != "" {
+					text += " " + faint.Render(a)
+				}
+				if c == m.col && itemIdx == m.row && m.screen == boardScreen && !m.help {
+					selLine = len(lines)
+					selHead = groupHead
+					text = selected.Render(ansi.Strip("›" + text))
+				} else {
+					text = " " + text
+				}
+				lines = append(lines, fit(text, colW))
+				itemIdx++
+			}
 		}
-		for i, e := range show {
-			idx := i
-			if len(col) > rows && c == m.col && m.row >= rows-1 {
-				idx += m.row - (rows - 2)
-			}
-			a := age(now, e.LastActivity)
-			if e.Origin == "auto" {
-				a = "auto " + a
-			}
-			text := fit(glyph(e.State)+" "+e.Title, colW-2-len(a)-1) + " " + faint.Render(a)
-			if c == m.col && idx == m.row && m.screen == boardScreen && !m.help {
-				text = selected.Render(ansi.Strip("›" + text))
-			} else {
-				text = " " + text
-			}
-			cells[c] = append(cells[c], fit(text, colW))
-		}
-		if more > 0 {
-			cells[c] = append(cells[c], fit(faint.Render(fmt.Sprintf("  +%d more", more)), colW))
-		}
+		cells[c] = scrollColumn(lines, selLine, selHead, rows, colW)
 	}
 	for r := range rows {
 		parts := make([]string, 3)
@@ -329,6 +421,58 @@ func (m *Model) boardLines(height int) []string {
 		out = append(out, strings.TrimRight(strings.Join(parts, strings.Repeat(" ", gap)), " "))
 	}
 	return out
+}
+
+// scrollColumn trims a column's visual lines to rows, keeping selLine (and
+// its project header selHead when adjacent) in view, and adds a "+N more"
+// line when items remain hidden below.
+func scrollColumn(lines []string, selLine, selHead, rows, colW int) []string {
+	if len(lines) <= rows {
+		return lines
+	}
+	if rows <= 1 {
+		return []string{fit(faint.Render(fmt.Sprintf("  +%d more", len(lines))), colW)}
+	}
+	capRows := rows - 1
+	start := 0
+	if selLine >= capRows {
+		start = selLine - (capRows - 1)
+	}
+	if selHead >= 0 && selHead < start && selLine-selHead < capRows {
+		start = selHead
+	}
+	if start+capRows > len(lines) {
+		start = max(0, len(lines)-capRows)
+	}
+	show := append([]string(nil), lines[start:start+capRows]...)
+	more := len(lines) - (start + capRows)
+	if more > 0 {
+		show = append(show, fit(faint.Render(fmt.Sprintf("  +%d more", more)), colW))
+	} else if start > 0 && start+capRows < len(lines) {
+		show = append(show, lines[start+capRows])
+	} else if len(show) < rows && start > 0 {
+		show = append([]string{lines[start-1]}, show...)
+	}
+	return show
+}
+
+// scrollWindow returns a viewport of at most height lines keeping cursorLine
+// (and its group header headerLine when it fits) visible.
+func scrollWindow(lines []string, cursorLine, headerLine, height int) []string {
+	if len(lines) <= height || height <= 0 {
+		return lines
+	}
+	start := 0
+	if cursorLine >= height {
+		start = cursorLine - height + 1
+	}
+	if headerLine >= 0 && headerLine < start && cursorLine-headerLine < height {
+		start = headerLine
+	}
+	if start+height > len(lines) {
+		start = max(0, len(lines)-height)
+	}
+	return lines[start : start+height]
 }
 
 // notes returns the notes in display order: free notes, then by parent.
@@ -356,13 +500,17 @@ func hasSpace(it api.Item, s string) bool {
 	return false
 }
 
-func (m *Model) parentName(ref string) string {
+func (m *Model) parentHeader(ref string) string {
 	for _, it := range m.items {
 		if it.ID == ref {
-			return glyph(it.State) + " " + it.Title
+			head := bold.Render(glyph(it.State) + " " + it.Title)
+			if p := display.ShortPath(it.Links["repo"], m.home); p != "" {
+				head += "  " + faint.Render(display.FitPath(p, max(12, m.width-ansi.StringWidth(it.Title)-6)))
+			}
+			return head
 		}
 	}
-	return ref
+	return bold.Render(ref)
 }
 
 func (m *Model) notesLines(height int) []string {
@@ -372,21 +520,32 @@ func (m *Model) notesLines(height int) []string {
 	}
 	var out []string
 	parent := "\x00"
+	curLine, curHead, groupHead := 0, -1, -1
 	for i, n := range notes {
 		if n.Parent != parent {
 			if len(out) > 0 {
 				out = append(out, "")
 			}
+			groupHead = len(out)
 			if n.Parent == "" {
 				out = append(out, bold.Render("Inbox"))
 			} else {
-				out = append(out, bold.Render(m.parentName(n.Parent)))
+				out = append(out, m.parentHeader(n.Parent))
 			}
 			parent = n.Parent
 		}
-		out = append(out, m.listRow(i, "  "+n.Title))
+		row := "  " + n.Title
+		if n.Parent == "" {
+			if p := display.ShortPath(n.Links["repo"], m.home); p != "" {
+				row += "  " + faint.Render(display.FitPath(p, 30))
+			}
+		}
+		if i == m.sel {
+			curLine, curHead = len(out), groupHead
+		}
+		out = append(out, m.listRow(i, row))
 	}
-	return window(out, height)
+	return scrollWindow(out, curLine, curHead, height)
 }
 
 func (m *Model) listRow(i int, text string) string {
@@ -396,25 +555,36 @@ func (m *Model) listRow(i int, text string) string {
 	return " " + text
 }
 
-func window(lines []string, height int) []string {
-	if len(lines) <= height {
-		return lines
-	}
-	return lines[:height]
-}
-
 func (m *Model) looseLines(height int) []string {
 	if len(m.loose) == 0 {
 		return []string{faint.Render("No loose ends. Work Herd can't link to a task shows up here.")}
 	}
 	now := m.clk.Now()
-	out := []string{bold.Render("Work not linked to a task, and work left lying around"), ""}
-	for i, le := range m.loose {
-		events := looseWhat(le)
-		text := fmt.Sprintf("%s  %s  %s  %s", fit(le.Repo, 24), fit(le.Branch, 18), fit(le.Subject, 28), faint.Render(events+", "+age(now, le.At)))
-		out = append(out, m.listRow(i, text))
+	out := []string{bold.Render("Work not linked to a task, and work left lying around")}
+	groups := display.GroupByProject(m.loose, func(le api.LooseEnd) string { return le.Repo })
+	idx := 0
+	curLine, curHead := 0, -1
+	for _, g := range groups {
+		out = append(out, "")
+		groupHead := len(out)
+		out = append(out, projectHeader(g.Name, g.Path, m.home, m.width))
+		for _, le := range g.Items {
+			branch := le.Branch
+			if branch == "" {
+				branch = "—"
+			}
+			meta := looseWhat(le) + ", " + age(now, le.At)
+			const metaW = 20
+			subjW := max(16, m.width-2-18-2-metaW-4)
+			text := fmt.Sprintf(" %s  %s  %s", fit(branch, 18), fit(le.Subject, subjW), faint.Render(fmt.Sprintf("%*s", metaW, meta)))
+			if idx == m.sel {
+				curLine, curHead = len(out), groupHead
+			}
+			out = append(out, m.listRow(idx, text))
+			idx++
+		}
 	}
-	return window(out, height)
+	return scrollWindow(out, curLine, curHead, height)
 }
 
 func (m *Model) autoLines(height int) []string {
@@ -426,31 +596,70 @@ func (m *Model) autoLines(height int) []string {
 	if len(items) > 1 {
 		summary = fmt.Sprintf("Herd noticed %d things", len(items))
 	}
-	out := []string{bold.Render(summary), ""}
-	for i, it := range items {
-		where := it.Links["repo"]
-		if b := it.Links["branch"]; b != "" {
-			where += " " + b
+	out := []string{bold.Render(summary)}
+	groups := display.GroupByProject(items, func(it api.Item) string { return it.Links["repo"] })
+	grouped := display.HasLinked(groups)
+	idx := 0
+	curLine, curHead := 0, -1
+	for _, g := range groups {
+		groupHead := -1
+		if grouped {
+			out = append(out, "")
+			groupHead = len(out)
+			out = append(out, projectHeader(g.Name, g.Path, m.home, m.width))
+		} else if len(out) == 1 {
+			out = append(out, "")
 		}
-		text := fmt.Sprintf("%s %s  %s", glyph(it.State), fit(it.Title, 36), faint.Render(where))
-		out = append(out, m.listRow(i, text))
+		for _, it := range g.Items {
+			text := fmt.Sprintf(" %s %s", glyph(it.State), fit(it.Title, max(20, m.width-24)))
+			if b := it.Links["branch"]; b != "" {
+				text += "  " + faint.Render(b)
+			}
+			if idx == m.sel {
+				curLine, curHead = len(out), groupHead
+			}
+			out = append(out, m.listRow(idx, text))
+			idx++
+		}
 	}
-	return window(out, height)
+	return scrollWindow(out, curLine, curHead, height)
 }
 
 func (m *Model) searchLines(height int) []string {
-	out := []string{bold.Render(fmt.Sprintf("Search: %s", m.query)) + faint.Render(fmt.Sprintf("  %d found", len(m.results))), ""}
-	for i, it := range m.results {
-		mark := glyph(it.State)
-		if it.Type == "note" {
-			mark = faint.Render("✎")
-		}
-		out = append(out, m.listRow(i, mark+" "+it.Title+"  "+faint.Render(it.ShortID)))
+	out := []string{bold.Render(fmt.Sprintf("Search: %s", m.query)) + faint.Render(fmt.Sprintf("  %d found", len(m.results)))}
+	if len(m.results) == 0 {
+		return out
 	}
-	return window(out, height)
+	groups := display.GroupByProject(m.results, m.itemRepo)
+	grouped := display.HasLinked(groups)
+	idx := 0
+	curLine, curHead := 0, -1
+	for _, g := range groups {
+		groupHead := -1
+		if grouped {
+			out = append(out, "")
+			groupHead = len(out)
+			out = append(out, projectHeader(g.Name, g.Path, m.home, m.width))
+		} else if len(out) == 1 {
+			out = append(out, "")
+		}
+		for _, it := range g.Items {
+			mark := glyph(it.State)
+			if it.Type == "note" {
+				mark = faint.Render("✎")
+			}
+			if idx == m.sel {
+				curLine, curHead = len(out), groupHead
+			}
+			out = append(out, m.listRow(idx, " "+mark+" "+it.Title+"  "+faint.Render(it.ShortID)))
+			idx++
+		}
+	}
+	return scrollWindow(out, curLine, curHead, height)
 }
 
-// plans returns open tasks with a written plan, newest first.
+// plans returns open tasks with a written plan, newest first within each
+// project group.
 func (m *Model) plans() []api.Item {
 	var out []api.Item
 	for _, it := range m.items {
@@ -460,7 +669,7 @@ func (m *Model) plans() []api.Item {
 		out = append(out, it)
 	}
 	slices.SortStableFunc(out, func(a, b api.Item) int { return b.Updated.Compare(a.Updated) })
-	return out
+	return flattenGroups(display.GroupByProject(out, func(it api.Item) string { return it.Links["repo"] }))
 }
 
 func (m *Model) plansLines(height int) []string {
@@ -469,16 +678,39 @@ func (m *Model) plansLines(height int) []string {
 		return []string{faint.Render("No plans yet. A task with a \"## Plan\" section, or a plan from another tool, shows up here.")}
 	}
 	now := m.clk.Now()
-	out := []string{bold.Render("Plans"), ""}
-	for i, p := range plans {
-		by := p.Author
-		if by == "" {
-			by = "you"
+	out := []string{bold.Render("Plans")}
+	groups := display.GroupByProject(plans, func(it api.Item) string { return it.Links["repo"] })
+	grouped := display.HasLinked(groups)
+	idx := 0
+	curLine, curHead := 0, -1
+	for _, g := range groups {
+		groupHead := -1
+		if grouped {
+			out = append(out, "")
+			groupHead = len(out)
+			out = append(out, projectHeader(g.Name, g.Path, m.home, m.width))
+		} else if len(out) == 1 {
+			out = append(out, "")
 		}
-		text := fit(glyph(p.State)+" "+p.Title, 48) + "  " + faint.Render(fit("by "+by, 14)+age(now, p.Updated))
-		out = append(out, m.listRow(i, text))
+		for _, p := range g.Items {
+			by := p.Author
+			if by == "" {
+				by = "you"
+			}
+			meta := fit("by "+by, 14) + fmt.Sprintf("%4s", age(now, p.Updated))
+			if b := p.Links["branch"]; b != "" {
+				meta = fit(b, 16) + "  " + meta
+			}
+			titleW := max(20, m.width-2-ansi.StringWidth(meta)-4)
+			text := " " + fit(glyph(p.State)+" "+p.Title, titleW) + "  " + faint.Render(meta)
+			if idx == m.sel {
+				curLine, curHead = len(out), groupHead
+			}
+			out = append(out, m.listRow(idx, text))
+			idx++
+		}
 	}
-	return window(out, height)
+	return scrollWindow(out, curLine, curHead, height)
 }
 
 // looseWhat says what a loose end is: a count of unlinked events, or the
@@ -505,15 +737,18 @@ func countdown(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", secs/60, secs%60)
 }
 
-func resumeLines(r api.Resume) []string {
+func resumeLines(r api.Resume, home string) []string {
 	out := []string{bold.Render("Pick up where you left off: " + r.Task.Title), ""}
+	if r.Repo != "" {
+		out = append(out, "Project           "+display.ShortPath(r.Repo, home))
+	}
 	if r.Breadcrumb != "" {
 		out = append(out, "Where you got to  "+r.Breadcrumb)
 	}
 	if r.Branch != "" {
 		line := "Branch            " + r.Branch
 		if r.Worktree != "" {
-			line += faint.Render("  in " + r.Worktree)
+			line += faint.Render("  in " + display.ShortPath(r.Worktree, home))
 		}
 		out = append(out, line)
 	}

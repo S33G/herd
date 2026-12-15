@@ -6,6 +6,7 @@ package tui
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"herd/internal/api"
 	"herd/internal/clock"
+	"herd/internal/display"
 	"herd/internal/recap"
 )
 
@@ -21,6 +23,7 @@ import (
 type Options struct {
 	Clock clock.Clock
 	Space string // start in this space; empty means All
+	Home  string // user home folder for shortening paths; empty uses os.UserHomeDir
 	// Exec runs a program on this machine for the clipboard and editor
 	// targets, with stdin as its input; nil runs it for real.
 	Exec func(argv []string, stdin string, done func(error) tea.Msg) tea.Cmd
@@ -46,6 +49,7 @@ type Model struct {
 	clk  clock.Clock
 	ctx  context.Context
 	exec func(argv []string, stdin string, done func(error) tea.Msg) tea.Cmd
+	home string
 
 	width, height int
 	screen        screenKind
@@ -90,7 +94,10 @@ func New(b Backend, o Options) *Model {
 	if o.Exec == nil {
 		o.Exec = execLocal
 	}
-	return &Model{b: b, clk: o.Clock, ctx: context.Background(), exec: o.Exec, space: o.Space, width: 80, height: 24}
+	if o.Home == "" {
+		o.Home, _ = os.UserHomeDir()
+	}
+	return &Model{b: b, clk: o.Clock, ctx: context.Background(), exec: o.Exec, home: o.Home, space: o.Space, width: 80, height: 24}
 }
 
 // Run starts the TUI on the terminal and returns when the person quits.
@@ -271,9 +278,43 @@ func spacesOf(items []api.Item) []string {
 	return out
 }
 
-// columns returns the board's three columns.
+func flattenGroups[T any](gs []display.Group[T]) []T {
+	var out []T
+	for _, g := range gs {
+		out = append(out, g.Items...)
+	}
+	return out
+}
+
+func (m *Model) repoOfID(id string) string {
+	for _, it := range m.items {
+		if it.ID == id {
+			return it.Links["repo"]
+		}
+	}
+	return ""
+}
+
+func (m *Model) itemRepo(it api.Item) string {
+	return display.ItemRepo(it.Links["repo"], it.Parent, m.repoOfID)
+}
+
+// columns returns the board's three columns in project-grouped display order.
 func (m *Model) columns() [3][]api.BoardEntry {
-	return [3][]api.BoardEntry{m.board.Todo, m.board.Doing, m.board.Done}
+	repoOf := func(e api.BoardEntry) string { return e.Links["repo"] }
+	return [3][]api.BoardEntry{
+		flattenGroups(display.GroupByProject(m.board.Todo, repoOf)),
+		flattenGroups(display.GroupByProject(m.board.Doing, repoOf)),
+		flattenGroups(display.GroupByProject(m.board.Done, repoOf)),
+	}
+}
+
+func (m *Model) looseOrder() []api.LooseEnd {
+	return flattenGroups(display.GroupByProject(m.loose, func(le api.LooseEnd) string { return le.Repo }))
+}
+
+func (m *Model) searchOrder() []api.Item {
+	return flattenGroups(display.GroupByProject(m.results, m.itemRepo))
 }
 
 func (m *Model) clamp() {
@@ -549,10 +590,11 @@ func (m *Model) moveTo(state, reason string) tea.Cmd {
 func (m *Model) looseKey(s string) tea.Cmd {
 	m.listKey(s)
 	m.clamp()
-	if m.sel >= len(m.loose) {
+	loose := m.looseOrder()
+	if m.sel >= len(loose) {
 		return nil
 	}
-	le := m.loose[m.sel]
+	le := loose[m.sel]
 	switch s {
 	case "x":
 		return m.do("Dismissed", func() error { return m.b.DismissLooseEnd(m.ctx, le.ID) })
@@ -588,7 +630,7 @@ func (m *Model) loadRecap(by recap.By) tea.Cmd {
 }
 
 // auto returns the auto-recorded items not yet kept or dismissed, newest
-// first.
+// first within each project group.
 func (m *Model) auto() []api.Item {
 	var out []api.Item
 	for _, it := range m.items {
@@ -597,7 +639,7 @@ func (m *Model) auto() []api.Item {
 		}
 	}
 	slices.SortFunc(out, func(a, b api.Item) int { return strings.Compare(b.ID, a.ID) })
-	return out
+	return flattenGroups(display.GroupByProject(out, func(it api.Item) string { return it.Links["repo"] }))
 }
 
 func (m *Model) autoKey(s string) tea.Cmd {

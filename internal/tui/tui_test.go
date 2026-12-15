@@ -54,7 +54,8 @@ func (f *fake) Churn(context.Context, int) (api.Churn, error) {
 func (f *fake) Resume(_ context.Context, ref string) (api.Resume, error) {
 	f.call("resume", ref)
 	return api.Resume{
-		Task: api.Item{ShortID: ref, Title: "Some task"}, Breadcrumb: "routes half done", Branch: "feat/ops",
+		Task: api.Item{ShortID: ref, Title: "Some task"}, Breadcrumb: "routes half done",
+		Repo: "/home/me/code/gantry", Branch: "feat/ops", Worktree: "/home/me/worktrees/gantry-ops",
 		Commits: []api.Commit{{Hash: "abcdef1234", Subject: "routes"}}, Changes: []api.Change{{Code: "M", Path: "api/routes.go"}},
 	}, nil
 }
@@ -392,6 +393,9 @@ func typed(s string) []tea.Msg {
 func start(t *testing.T, f *fake, opts tui.Options) tea.Model {
 	t.Helper()
 	opts.Clock = clock.NewFake(now)
+	if opts.Home == "" {
+		opts.Home = "/home/me"
+	}
 	m := tui.New(f, opts)
 	return run(t, m, append([]tea.Msg{tea.WindowSizeMsg{Width: 100, Height: 24}}, drain(m.Init())...)...)
 }
@@ -939,5 +943,86 @@ func TestWatchedReposLineOnTheBoard(t *testing.T) {
 	}
 	if got := screen(start(t, seeded(), tui.Options{})); strings.Contains(got, "Watching") {
 		t.Fatalf("repos line with discovery off:\n%s", got)
+	}
+}
+
+func TestHelpIsGroupedAndFits80x24(t *testing.T) {
+	m := tui.New(seeded(), tui.Options{Clock: clock.NewFake(now)})
+	m = run(t, m, m.Init(), tea.WindowSizeMsg{Width: 80, Height: 24}, key("?")).(*tui.Model)
+	s := screen(m)
+	for _, want := range []string{"Navigate", "Tasks & States", "Review & Hand-off", "Notes & Triage", "quit"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("help at 80x24 lacks %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestBoardGroupsByProjectWithShortPaths(t *testing.T) {
+	f := seeded()
+	f.items[0].Links = map[string]string{"repo": "/home/me/code/gantry", "branch": "feat/ops-api"}
+	f.items[1].Links = map[string]string{"repo": "/home/me/code/price-tracker"}
+	f.items[2].Links = map[string]string{"repo": "/home/me/code/llm-bench"}
+	m := start(t, f, tui.Options{Home: "/home/me"})
+	s := screen(m)
+	for _, want := range []string{"gantry", "~/code/gantry", "price-tracker", "~/code/price-tracker", "llm-bench", "General"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("board lacks %q:\n%s", want, s)
+		}
+	}
+	// Resume view should show shortened project and worktree paths.
+	m = run(t, m, key("r"))
+	rs := screen(m)
+	if !strings.Contains(rs, "~/code/gantry") || !strings.Contains(rs, "~/worktrees/gantry-ops") {
+		t.Errorf("resume view lacks shortened paths:\n%s", rs)
+	}
+	m = run(t, m, key("esc"))
+
+	// Plans screen groups by project with short path and branch.
+	m = run(t, m, key("2"))
+	ps := screen(m)
+	for _, want := range []string{"gantry", "~/code/gantry", "feat/ops-api", "General"} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("plans screen lacks %q:\n%s", want, ps)
+		}
+	}
+
+	// Notes screen shows parent task's shortened repo path.
+	m = run(t, m, key("3"))
+	ns := screen(m)
+	if !strings.Contains(ns, "~/code/gantry") {
+		t.Errorf("notes screen lacks parent repo path:\n%s", ns)
+	}
+
+	// Search groups results by project (including notes inheriting parent repo).
+	m = run(t, m, key("/"))
+	m = run(t, m, typed("Rate")...)
+	m = run(t, m, key("enter"))
+	ss := screen(m)
+	if !strings.Contains(ss, "~/code/gantry") {
+		t.Errorf("search screen lacks inherited parent repo path:\n%s", ss)
+	}
+}
+
+func TestListScreensScrollWithCursor(t *testing.T) {
+	f := seeded()
+	f.loose = nil
+	for i := range 25 {
+		f.loose = append(f.loose, api.LooseEnd{
+			ID:      "le" + string(rune('a'+i)),
+			Repo:    "/home/me/code/scraper",
+			Branch:  "feat-" + string(rune('a'+i)),
+			Subject: "commit subject " + string(rune('A'+i)),
+			Count:   1,
+			At:      now.Add(-time.Hour),
+		})
+	}
+	m := start(t, f, tui.Options{Home: "/home/me"})
+	m = run(t, m, key("4"))
+	for range 20 {
+		m = run(t, m, key("j"))
+	}
+	s := screen(m)
+	if !strings.Contains(s, "commit subject U") {
+		t.Fatalf("loose screen did not scroll to cursor:\n%s", s)
 	}
 }
