@@ -187,3 +187,106 @@ func TestReopenKeepsTheIndex(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestSearchFindsBranchProjectRepoAndMetadata(t *testing.T) {
+	ix := openIdx(t)
+	a := mk(t, item.Task, "Wire up billing", "", func(it *item.Item) {
+		it.Links = map[string]string{
+			"repo":     "/Users/cj/code/payment-gateway",
+			"branch":   "feat/stripe-webhooks",
+			"worktree": "/Users/cj/code/wt-stripe",
+		}
+		it.Breadcrumb = "waiting on webhook secret"
+		it.Author = "tool:claude-code"
+		it.Spaces = []string{"work"}
+	})
+	b := mk(t, item.Task, "Unrelated task", "", func(it *item.Item) {
+		it.Links = map[string]string{"repo": "/Users/cj/code/notes-app", "branch": "main"}
+	})
+	if err := ix.Rebuild(t.Context(), []item.Item{a, b}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, q := range []string{"payment-gateway", "stripe-webhooks", "webhooks", "webhook secret", "claude", a.ShortID()} {
+		got, err := ix.Search(t.Context(), index.Query{Text: q})
+		if err != nil {
+			t.Fatalf("query %q: %v", q, err)
+		}
+		if !equal(got, ids(a)) {
+			t.Fatalf("query %q: got %v, want %v", q, got, ids(a))
+		}
+	}
+}
+
+func TestSearchMatchesSubstringsAndRanksTitlesFirst(t *testing.T) {
+	ix := openIdx(t)
+	sub := mk(t, item.Task, "Token rotation", "", func(it *item.Item) {
+		it.Links = map[string]string{"branch": "feat/oauth-refresh"}
+	})
+	exact := mk(t, item.Task, "Auth middleware", "", nil)
+	if err := ix.Rebuild(t.Context(), []item.Item{sub, exact}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ix.Search(t.Context(), index.Query{Text: "auth"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != exact.ID || got[1] != sub.ID {
+		t.Fatalf("got %v, want [%v %v]", got, exact.ID, sub.ID)
+	}
+}
+
+func TestSearchSmartFilters(t *testing.T) {
+	ix := openIdx(t)
+	plan := mk(t, item.Task, "Rollout webhooks", "## Plan\n- step 1", func(it *item.Item) {
+		it.State = lifecycle.Moving
+		it.Links = map[string]string{"repo": "/code/payment-gateway", "branch": "feat/stripe-webhooks"}
+		it.Tags = []string{"urgent", "billing"}
+		it.Pinned = true
+		it.Author = "tool:codex"
+	})
+	auto := mk(t, item.Task, "Auto noticed", "", func(it *item.Item) {
+		it.State = lifecycle.Done
+		it.Origin = item.Auto
+		it.Links = map[string]string{"repo": "/code/herd", "branch": "fix/ui"}
+	})
+	note := mk(t, item.Note, "Webhook notes", "", func(it *item.Item) {
+		it.Spaces = []string{"work"}
+		it.Links = map[string]string{"repo": "/code/payment-gateway"}
+	})
+	if err := ix.Rebuild(t.Context(), []item.Item{plan, auto, note}); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		query string
+		want  []ulid.ULID
+	}{
+		{"branch:stripe", ids(plan)},
+		{"repo:gateway webhooks", ids(plan)},
+		{"project:herd", ids(auto)},
+		{"in:gateway type:note", ids(note)},
+		{"state:moving", ids(plan)},
+		{"is:open", ids(note, plan)},
+		{"is:done", ids(auto)},
+		{"is:plan", ids(plan)},
+		{"is:pinned", ids(plan)},
+		{"is:auto", ids(auto)},
+		{"tag:urgent", ids(plan)},
+		{"#billing", ids(plan)},
+		{"by:codex", ids(plan)},
+		{"space:work", ids(note)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			got, err := ix.Search(t.Context(), index.Query{Text: tc.query})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !equal(got, tc.want) {
+				t.Fatalf("query %q: got %v, want %v", tc.query, got, tc.want)
+			}
+		})
+	}
+}
