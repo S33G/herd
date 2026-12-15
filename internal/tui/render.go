@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"image/color"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -261,6 +262,9 @@ func (m *Model) boardLines(height int) []string {
 	}
 	if len(m.drift) > 0 {
 		out = append(out, driftLine(m.drift))
+	}
+	if len(m.repos) > 0 {
+		out = append(out, reposLine(m.repos))
 	}
 	out = append(out, "")
 
@@ -546,6 +550,31 @@ func conflictLines(c api.Conflict) []string {
 		out = append(out, "  "+l)
 	}
 	return out
+}
+
+// reposLine says how many repos Herd watches and names the three found most
+// recently, so the board shows discovery is working.
+func reposLine(rs []api.Repo) string {
+	sorted := slices.Clone(rs)
+	slices.SortFunc(sorted, func(a, b api.Repo) int {
+		if c := b.FirstSeen.Compare(a.FirstSeen); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	var names []string
+	for _, r := range sorted[:min(3, len(sorted))] {
+		names = append(names, filepath.Base(r.Path))
+	}
+	noun := "repos"
+	if len(rs) == 1 {
+		noun = "repo"
+	}
+	line := bold.Render(fmt.Sprintf("Watching %d %s", len(rs), noun)) + "  " + strings.Join(names, ", ")
+	if len(rs) > 3 {
+		line += faint.Render(fmt.Sprintf("  +%d more", len(rs)-3))
+	}
+	return line
 }
 
 // driftLine names the first repo found on several machines, drifted ones

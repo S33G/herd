@@ -41,6 +41,7 @@ type fake struct {
 
 	conflicts []api.Conflict
 	drift     []api.DriftWarning
+	repos     []api.Repo
 }
 
 func (f *fake) Churn(context.Context, int) (api.Churn, error) {
@@ -914,5 +915,29 @@ func TestDriftLineOnTheBoard(t *testing.T) {
 	}
 	if got := screen(start(t, seeded(), tui.Options{})); strings.Contains(got, "Across machines") {
 		t.Fatalf("drift line with the mesh off:\n%s", got)
+	}
+}
+
+func (f *fake) Repos(context.Context) ([]api.Repo, error) {
+	if f.repos == nil {
+		return nil, &api.StatusError{Code: http.StatusForbidden, Message: "discovery is off"}
+	}
+	return f.repos, nil
+}
+
+func TestWatchedReposLineOnTheBoard(t *testing.T) {
+	f := seeded()
+	f.repos = []api.Repo{
+		{Path: "/home/me/code/gantry", FirstSeen: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), Baseline: true},
+		{Path: "/home/me/code/herd", FirstSeen: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)},
+		{Path: "/home/me/code/chop", FirstSeen: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), Baseline: true},
+		{Path: "/home/me/code/macback", FirstSeen: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC), Baseline: true},
+	}
+	got := screen(start(t, f, tui.Options{}))
+	if !strings.Contains(got, "Watching 4 repos  herd, macback, chop  +1 more") {
+		t.Fatalf("board lacks the repos line:\n%s", got)
+	}
+	if got := screen(start(t, seeded(), tui.Options{})); strings.Contains(got, "Watching") {
+		t.Fatalf("repos line with discovery off:\n%s", got)
 	}
 }

@@ -37,6 +37,7 @@ type Backend interface {
 	Conflicts(ctx context.Context) ([]api.Conflict, error)
 	Resolve(ctx context.Context, ref, body string) error
 	Drift(ctx context.Context) ([]api.DriftWarning, error)
+	Repos(ctx context.Context) ([]api.Repo, error)
 }
 
 var _ Backend = (*api.Client)(nil)

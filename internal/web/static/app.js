@@ -179,6 +179,21 @@ function drawLoose(les) {
   if (!les.length) ul.append(el("li", { class: "quiet", text: "No loose ends." }));
 }
 
+// The repos discovery found, newest first. Hidden while discovery is off.
+function drawRepos(rs) {
+  const box = $("#repos-card");
+  if (!rs || !rs.length) { box.hidden = true; return; }
+  const sorted = [...rs].sort((a, b) => Date.parse(b.first_seen) - Date.parse(a.first_seen) || a.path.localeCompare(b.path));
+  const shown = sorted.slice(0, 8);
+  $("#repos-count").textContent = rs.length;
+  $("#repos").replaceChildren(...shown.map((r) => el("li", { title: r.path },
+    el("span", { class: "title", text: r.path.split("/").pop() }),
+    el("span", { class: "age", text: r.baseline ? "first scan" : ago(r.first_seen) }))));
+  const more = rs.length - shown.length;
+  $("#repos-note").textContent = (more > 0 ? `and ${more} more. ` : "") + "Herd only reads these; it never changes a repo.";
+  box.hidden = false;
+}
+
 // Send a plan to a tool. The browser has its own clipboard; the editor
 // target needs a terminal, so it is left to the CLI and TUI.
 async function sendPlan(it, target) {
@@ -331,6 +346,7 @@ async function load() {
     api("GET", "/v1/churn").then(drawChurn, () => drawChurn(null)),
     api("GET", "/v1/conflicts").then(drawConflicts, () => drawConflicts(null)),
     api("GET", "/v1/drift").then(drawDrift, () => drawDrift(null)),
+    api("GET", "/v1/repos").then(drawRepos, () => drawRepos(null)),
     Promise.all([api("GET", "/v1/items"), api("GET", "/v1/handoff-targets")]).then(([items, targets]) => {
       drawSpaces(items || []);
       drawPlans(items || [], targets || []);
