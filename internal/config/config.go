@@ -300,7 +300,7 @@ func Save(home string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(home, 0o755); err != nil {
+	if err := os.MkdirAll(home, 0o750); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(home, "config-*.yaml.tmp")
