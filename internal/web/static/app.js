@@ -173,8 +173,8 @@ function drawDrift(ws) {
 function drawLoose(les) {
   $("#loose-count").textContent = les.length || "";
   const ul = $("#loose");
-  ul.replaceChildren(...les.slice(0, 8).map((le) => el("li", {},
-    el("span", { class: "title", text: le.subject || le.branch || le.repo }),
+  ul.replaceChildren(...les.slice(0, 8).map((le) => el("li", { title: [le.repo, le.branch, le.subject].filter(Boolean).join(" · ") },
+    el("span", { class: "title", text: [le.repo.split("/").pop(), le.branch || le.subject].filter(Boolean).join(": ") }),
     el("span", { class: "age", text: ago(le.at) }))));
   if (!les.length) ul.append(el("li", { class: "quiet", text: "No loose ends." }));
 }
