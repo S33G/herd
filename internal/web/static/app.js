@@ -19,10 +19,117 @@ const leftoverLabels = {
 const right = { todo: "moving", doing: "done" };
 const left = { doing: "going_cold", done: "captured" };
 const validViews = ["board", "graph", "notes", "loose", "noticed", "recap", "settings"];
+const validSettingsTabs = ["general", "projects", "debug", "yaml"];
 const searchFilterChips = [
   "is:open", "is:plan", "is:pinned", "is:auto",
   "type:note", "state:doing", "state:cold", "branch:", "repo:",
 ];
+
+// 12-frame 3D rotating ASCII nameplate spinning "herd" around its vertical axis.
+// Every line is fixed width (22 chars) so rotation is silky with zero jitter.
+const spinnerFrames = [
+  [
+    "  ╭────────────────╮  ",
+    "  │  h  e  r  d    │  ",
+    "  │  ━  ━  ━  ━    │  ",
+    "  ╰────────────────╯  ",
+  ].join("\n"),
+  [
+    "   ╭──────────────╮   ",
+    "   │  h e r d    ╱│   ",
+    "   │  ━ ━ ━ ━   ╱ │   ",
+    "   ╰──────────────╯   ",
+  ].join("\n"),
+  [
+    "     ╭──────────╮     ",
+    "     │ h e r d ││     ",
+    "     │ ─ ─ ─ ─ ││     ",
+    "     ╰──────────╯     ",
+  ].join("\n"),
+  [
+    "       ╭──────╮       ",
+    "       │ herd││       ",
+    "       │ ────││       ",
+    "       ╰──────╯       ",
+  ].join("\n"),
+  [
+    "         ╭──╮         ",
+    "         │hd│         ",
+    "         │──│         ",
+    "         ╰──╯         ",
+  ].join("\n"),
+  [
+    "          ╭╮          ",
+    "          ││          ",
+    "          ││          ",
+    "          ╰╯          ",
+  ].join("\n"),
+  [
+    "         ╭──╮         ",
+    "         │dh│         ",
+    "         │··│         ",
+    "         ╰──╯         ",
+  ].join("\n"),
+  [
+    "       ╭──────╮       ",
+    "       ││dreh │       ",
+    "       ││···· │       ",
+    "       ╰──────╯       ",
+  ].join("\n"),
+  [
+    "     ╭──────────╮     ",
+    "     ││ d r e h │     ",
+    "     ││ · · · · │     ",
+    "     ╰──────────╯     ",
+  ].join("\n"),
+  [
+    "  ╭────────────────╮  ",
+    "  │    d  r  e  h  │  ",
+    "  │    ·  ·  ·  ·  │  ",
+    "  ╰────────────────╯  ",
+  ].join("\n"),
+  [
+    "     ╭──────────╮     ",
+    "     │ d r e h ││     ",
+    "     │ · · · · ││     ",
+    "     ╰──────────╯     ",
+  ].join("\n"),
+  [
+    "          ╭╮          ",
+    "          ││          ",
+    "          ││          ",
+    "          ╰╯          ",
+  ].join("\n"),
+];
+
+let spinnerTimer = null;
+let spinnerIdx = 0;
+
+function showSpinner(msg = "Loading herd…") {
+  const wrap = $("#herd-spinner");
+  const art = $("#herd-spinner-art");
+  const label = $("#herd-spinner-msg");
+  if (!wrap || !art || !label) return;
+  label.textContent = msg;
+  art.textContent = spinnerFrames[spinnerIdx % spinnerFrames.length];
+  wrap.hidden = false;
+  const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduced && !spinnerTimer) {
+    spinnerTimer = setInterval(() => {
+      spinnerIdx = (spinnerIdx + 1) % spinnerFrames.length;
+      art.textContent = spinnerFrames[spinnerIdx];
+    }, 85);
+  }
+}
+
+function hideSpinner() {
+  if (spinnerTimer) {
+    clearInterval(spinnerTimer);
+    spinnerTimer = null;
+  }
+  const wrap = $("#herd-spinner");
+  if (wrap) wrap.hidden = true;
+}
 
 const $ = (sel) => document.querySelector(sel);
 const state = {
@@ -35,8 +142,7 @@ const state = {
   recapBack: Number(localStorage.getItem("herd.recapBack") || "0"),
   addKind: "task",
   items: [],
-  repos: [],
-  targets: [],
+  projects: [],
   boxes: [],
   looseCount: 0,
   lastRecap: null,
@@ -44,10 +150,14 @@ const state = {
   drawerEditing: false,
   cfgResp: null,
   config: null,
-  settingsMode: "form",
+  debugInfo: null,
+  logFilter: "",
+  settingsTab: validSettingsTabs.includes(localStorage.getItem("herd.stab")) ? localStorage.getItem("herd.stab") : "general",
   settingsDirty: false,
   settingsDraft: null,
   settingsYamlDraft: "",
+  llmKeyInput: "",
+  llmKeyClear: false,
 };
 
 function cfgModules() {
@@ -108,11 +218,46 @@ function shortPath(raw) {
   return s.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 }
 
+function normPath(raw) {
+  return (raw || "").trim().replace(/[/\\]+$/, "");
+}
+
 function projectName(raw) {
-  const s = (raw || "").trim().replace(/[/\\]+$/, "").replace(/\.git$/, "");
+  const s = normPath(raw).replace(/\.git$/, "");
   if (!s) return "";
   const idx = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"), s.lastIndexOf(":"));
   return idx >= 0 && idx + 1 < s.length ? s.slice(idx + 1) : s;
+}
+
+function shortAuthor(raw) {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  if (s === "tool:claude-code") return "claude";
+  if (s.startsWith("tool:")) return s.slice(5);
+  return s;
+}
+
+function projectRecord(path) {
+  const target = normPath(path);
+  if (!target) return null;
+  return state.projects.find((p) => normPath(p.path) === target) || null;
+}
+
+function isPinnedProject(path) {
+  const pr = projectRecord(path);
+  if (pr) return !!pr.pinned;
+  const target = normPath(path);
+  const pinned = (state.config && state.config.git && state.config.git.pinned) || [];
+  return pinned.some((p) => normPath(p) === target || shortPath(target) === normPath(p));
+}
+
+function isHiddenProject(path) {
+  const target = normPath(path);
+  if (!target) return false;
+  const pr = projectRecord(target);
+  if (pr) return !!pr.hidden;
+  const hidden = (state.config && state.config.git && state.config.git.hidden) || [];
+  return hidden.some((p) => normPath(p) === target || shortPath(target) === normPath(p));
 }
 
 function groupByProject(items, repoOf) {
@@ -120,7 +265,7 @@ function groupByProject(items, repoOf) {
   const byPath = new Map();
   const general = [];
   for (const it of items || []) {
-    const p = (repoOf(it) || "").trim().replace(/[/\\]+$/, "");
+    const p = normPath(repoOf(it));
     if (!p) {
       general.push(it);
       continue;
@@ -129,22 +274,46 @@ function groupByProject(items, repoOf) {
     if (idx === undefined) {
       idx = groups.length;
       byPath.set(p, idx);
-      groups.push({ name: projectName(p), path: p, items: [] });
+      groups.push({ name: projectName(p), path: p, items: [], pinned: isPinnedProject(p) });
     }
     groups[idx].items.push(it);
   }
-  if (general.length) groups.push({ name: "General", path: "", items: general });
+  groups.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  if (general.length) groups.push({ name: "General", path: "", items: general, pinned: false });
   return groups;
+}
+
+function pinProjectBtn(path) {
+  if (!path) return null;
+  const pinned = isPinnedProject(path);
+  return el("button", {
+    type: "button",
+    class: `pin-btn${pinned ? " pinned" : ""}`,
+    title: pinned ? "Unpin project" : "Pin project to top",
+    "aria-label": pinned ? `Unpin ${projectName(path)}` : `Pin ${projectName(path)}`,
+    "aria-pressed": String(pinned),
+    text: pinned ? "★" : "☆",
+    onclick: (ev) => {
+      ev.stopPropagation();
+      act(
+        pinned ? `Unpinned ${projectName(path)}` : `Pinned ${projectName(path)}`,
+        () => api("POST", "/v1/projects/pin", { path, pinned: !pinned }),
+      );
+    },
+  });
 }
 
 function projHead(g, actions) {
   const sp = shortPath(g.path);
   const showPath = sp && sp !== g.name;
+  const rightItems = [];
+  if (g.path) rightItems.push(pinProjectBtn(g.path));
+  if (actions) rightItems.push(...(Array.isArray(actions) ? actions : [actions]));
   return el("div", { class: `proj-head${g.path ? "" : " general"}` },
     el("div", { class: "proj-head-main" },
       el("span", { class: "proj-name", text: g.name }),
       showPath ? el("span", { class: "proj-path", title: g.path, text: sp }) : null),
-    actions ? el("div", { class: "proj-actions" }, ...(Array.isArray(actions) ? actions : [actions])) : null);
+    rightItems.length ? el("div", { class: "proj-actions" }, ...rightItems) : null);
 }
 
 function itemRepo(it) {
@@ -249,7 +418,7 @@ async function act(label, fn, opts = {}) {
     await fn();
     if (opts.closeDrawer) closeDrawer();
     if (label) toast(label);
-    await load();
+    await load({ refreshConfig: !!opts.refreshConfig });
     return true;
   } catch (err) {
     if (opts.el) opts.el.classList.remove("leaving");
@@ -259,34 +428,57 @@ async function act(label, fn, opts = {}) {
 }
 
 function openTasks() {
-  return state.items.filter((it) => it.type === "task" && it.column !== "done");
+  return state.items.filter((it) => it.type === "task" && it.column !== "done" && !isHiddenProject(itemRepo(it)));
 }
 
-function sendSelect(it) {
-  if (!cfgModules().handoff) return null;
-  const usable = state.targets.filter((t) => t !== "editor");
-  if (!usable.length) return null;
-  const pick = el("select", {
-    "aria-label": `Send ${it.title} to a tool`,
-    onclick: (ev) => ev.stopPropagation(),
-  }, el("option", { value: "", text: "Send to…" }), ...usable.map((t) => el("option", { value: t, text: t })));
-  pick.addEventListener("change", () => {
-    const target = pick.value;
-    pick.value = "";
-    if (target) sendPlan(it, target).catch((err) => toast(err.message));
-  });
-  return pick;
+// Simple copy actions replacing the old Send to dropdown.
+async function copyPlan(it) {
+  const ex = await api("GET", `/v1/items/${it.short_id}/export`);
+  await navigator.clipboard.writeText(ex.markdown);
+  toast(`Copied plan: ${it.title}`);
 }
 
-async function sendPlan(it, target) {
-  if (target === "clipboard") {
-    const ex = await api("GET", `/v1/items/${it.short_id}/export`);
-    await navigator.clipboard.writeText(ex.markdown);
-    toast(`Copied ${it.title} to the clipboard`);
+async function copyPlanPath(it) {
+  let path = it.plan_source || it.file_path || "";
+  if (!path && it.id) {
+    const cached = state.items.find((x) => x.id === it.id);
+    if (cached) path = cached.plan_source || cached.file_path || "";
+  }
+  if (!path && it.short_id) {
+    const full = await api("GET", `/v1/items/${it.short_id}`);
+    path = full.plan_source || full.file_path || "";
+  }
+  if (!path) {
+    toast("No file path available for this item");
     return;
   }
-  const r = await api("POST", `/v1/items/${it.short_id}/send`, { target });
-  toast(`Sent: ${r.result}`);
+  await navigator.clipboard.writeText(path);
+  toast(`Copied path: ${shortPath(path)}`);
+}
+
+function planCopyButtons(it, opts = {}) {
+  if (!cfgModules().handoff) return null;
+  const compact = !!opts.compact;
+  const cls = compact ? "btn-xs" : "";
+  const hasPath = Boolean(
+    it.plan_source || it.file_path ||
+    (it.id && state.items.some((x) => x.id === it.id && (x.plan_source || x.file_path))),
+  );
+  return el("span", { class: "copy-btns", onclick: (ev) => ev.stopPropagation() },
+    el("button", {
+      type: "button",
+      class: cls,
+      title: `Copy ${it.title} as Markdown`,
+      text: compact ? "Copy" : "Copy plan",
+      onclick: () => copyPlan(it).catch((err) => toast(err.message)),
+    }),
+    hasPath ? el("button", {
+      type: "button",
+      class: cls,
+      title: `Copy file path for ${it.title}`,
+      text: compact ? "Path" : "Copy path",
+      onclick: () => copyPlanPath(it).catch((err) => toast(err.message)),
+    }) : null);
 }
 
 // Config-driven visibility: hide buttons, tabs, and sections for disabled features.
@@ -298,7 +490,6 @@ function applyConfig(resp) {
   const mods = cfgModules();
   const notes = cfgNotes();
 
-  // Quick capture controls
   const qc = !!mods.quick_capture;
   $("#add-kind-seg").hidden = !qc;
   $("#add-label").textContent = qc ? "Quick capture" : "Add task";
@@ -309,7 +500,6 @@ function applyConfig(resp) {
   }
   $("#note-capture").hidden = !qc;
 
-  // Nav tabs gated by config
   const navNotes = document.querySelector('.views button[data-view="notes"]');
   if (navNotes) navNotes.hidden = !notes.show;
 
@@ -319,20 +509,18 @@ function applyConfig(resp) {
   const navLoose = document.querySelector('.views button[data-view="loose"]');
   if (navLoose) navLoose.hidden = !mods.worktrees_and_stashes && state.looseCount === 0;
 
-  // Header & sidebar sections gated by config
   if (!mods.timebox) $("#timebox-bar").hidden = true;
   if (!mods.churn) $("#churn").hidden = true;
   if (!mods.divergence && !mods.duplicate_repos) $("#drift").hidden = true;
   if (!cfgMeshOn()) $("#conflicts").hidden = true;
 
-  // If current view was hidden by config, gently return to board.
   const activeBtn = document.querySelector(`.views button[data-view="${state.view}"]`);
   if (activeBtn && activeBtn.hidden && state.view !== "settings") {
     showView("board");
   }
 }
 
-// Board
+// Board — never render empty Today strips or empty column boxes.
 function card(e, col) {
   const actions = el("span", { class: "actions" });
   if (left[col]) {
@@ -356,7 +544,7 @@ function card(e, col) {
   const branch = e.links && e.links.branch;
   const stamp = e.last_activity || e.updated;
   const tier = ageTier(stamp, col === "done");
-  const li = el("li", {
+  return el("li", {
     class: `item ${e.state}`,
     "data-age": tier || null,
     title: [stateLabels[e.state] || e.state, e.short_id, shortPath(e.links && e.links.repo), ageTitle(stamp)].filter(Boolean).join(" · "),
@@ -368,30 +556,45 @@ function card(e, col) {
     branch ? el("span", { class: "branch-chip", title: branch, text: branch }) : null,
     ago(stamp) ? el("span", { class: "age-pill", title: ageTitle(stamp), text: ago(stamp) }) : null,
     actions);
-  return li;
 }
 
 function drawBoard(b) {
-  const today = $("#today");
-  today.replaceChildren(...(b.today || []).map((e) => {
-    const sp = shortPath(e.links && e.links.repo);
-    return el("li", { class: e.state },
-      el("button", { type: "button", class: "today-pill", onclick: () => openDrawer(e.short_id) },
-        el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[e.state] || "·" }),
-        el("span", { text: e.title }),
-        sp ? el("span", { class: "proj-path", title: e.links.repo, text: sp }) : null));
-  }));
-  if (!today.children.length) today.append(el("li", { class: "quiet", text: "Nothing pinned or waiting on you." }));
+  const notHidden = (e) => !isHiddenProject(e.links && e.links.repo);
 
+  const todayEntries = (b.today || []).filter(notHidden);
+  const todaySection = $("#today-section");
+  const today = $("#today");
+  if (!todayEntries.length) {
+    todaySection.hidden = true;
+    today.replaceChildren();
+  } else {
+    todaySection.hidden = false;
+    today.replaceChildren(...todayEntries.map((e) => {
+      const sp = shortPath(e.links && e.links.repo);
+      return el("li", { class: e.state },
+        el("button", { type: "button", class: "today-pill", onclick: () => openDrawer(e.short_id) },
+          el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[e.state] || "·" }),
+          el("span", { text: e.title }),
+          sp ? el("span", { class: "proj-path", title: e.links.repo, text: sp }) : null));
+    }));
+  }
+
+  const nonEmptyCols = [];
   for (const col of ["todo", "doing", "done"]) {
     const section = document.querySelector(`.col[data-col="${col}"]`);
-    const entries = b[col] || [];
-    section.querySelector(".count").textContent = entries.length;
+    const tabBtn = document.querySelector(`#col-tabs button[data-col="${col}"]`);
+    const entries = (b[col] || []).filter(notHidden);
+    section.querySelector(".count").textContent = entries.length || "";
     const body = section.querySelector(".col-body");
     if (!entries.length) {
-      body.replaceChildren(el("p", { class: "quiet sub", text: "Nothing here." }));
+      section.hidden = true;
+      if (tabBtn) tabBtn.hidden = true;
+      body.replaceChildren();
       continue;
     }
+    nonEmptyCols.push(col);
+    section.hidden = false;
+    if (tabBtn) tabBtn.hidden = false;
     const groups = groupByProject(entries, (e) => (e.links && e.links.repo) || "");
     const grouped = groups.some((g) => g.path);
     if (!grouped) {
@@ -401,6 +604,25 @@ function drawBoard(b) {
     body.replaceChildren(...groups.map((g) => el("div", { class: "proj-group" },
       projHead(g),
       el("ul", {}, ...g.items.map((e) => card(e, col))))));
+  }
+
+  const boardEl = $("#board");
+  const emptyEl = $("#board-empty");
+  const layoutEl = $("#board-layout");
+  const colTabs = $("#col-tabs");
+
+  if (!nonEmptyCols.length) {
+    boardEl.hidden = true;
+    colTabs.hidden = true;
+    emptyEl.hidden = false;
+    layoutEl.classList.add("board-is-empty");
+  } else {
+    boardEl.hidden = false;
+    boardEl.dataset.cols = String(nonEmptyCols.length);
+    emptyEl.hidden = true;
+    layoutEl.classList.remove("board-is-empty");
+    colTabs.hidden = nonEmptyCols.length <= 1;
+    if (!nonEmptyCols.includes(state.col)) showCol(nonEmptyCols[0]);
   }
 }
 
@@ -508,49 +730,48 @@ function drawDrift(ws) {
   box.hidden = false;
 }
 
-// Repos watched + project picker in Quick Add
-function drawRepos(rs) {
-  state.repos = rs || [];
+// Projects list -> populates Quick Add project picker (pinned first, hidden excluded)
+function drawProjectPicker() {
   const select = $("#add-repo");
   const keep = select.value;
-  const sorted = [...state.repos].sort((a, b) => Date.parse(b.first_seen) - Date.parse(a.first_seen) || a.path.localeCompare(b.path));
+  const visible = state.projects.filter((p) => !p.hidden);
   select.replaceChildren(
     el("option", { value: "", text: "No project" }),
-    ...sorted.map((r) => el("option", { value: r.path, text: `${projectName(r.path)} — ${shortPath(r.path)}` })));
-  select.value = keep;
-
-  const box = $("#repos-card");
-  if (!sorted.length) { box.hidden = true; return; }
-  const shown = sorted.slice(0, 8);
-  $("#repos-count").textContent = sorted.length;
-  $("#repos").replaceChildren(...shown.map((r) => el("li", { title: r.path },
-    el("div", { class: "repo-top" },
-      el("span", { class: "title", text: projectName(r.path) }),
-      el("span", { class: "age", text: r.baseline ? "first scan" : ago(r.first_seen) })),
-    el("span", { class: "proj-path", text: shortPath(r.path) }))));
-  const more = sorted.length - shown.length;
-  $("#repos-note").textContent = (more > 0 ? `and ${more} more. ` : "") + "Herd only reads these; it never changes a repo.";
-  box.hidden = false;
+    ...visible.map((p) => el("option", {
+      value: p.path,
+      text: `${p.pinned ? "★ " : ""}${p.name} — ${shortPath(p.path)}`,
+    })));
+  if ([...select.options].some((o) => o.value === keep)) select.value = keep;
 }
 
-// Sidebar Plans grouped by project
+// Sidebar Plans grouped by project (hidden when empty; clean Copy/Path buttons)
 function drawPlans(items) {
   const plans = items
-    .filter((it) => it.type === "task" && it.plan && it.column !== "done" && (!state.space || (it.spaces || []).includes(state.space)))
+    .filter((it) => (
+      it.type === "task" && it.plan && it.column !== "done" &&
+      (!state.space || (it.spaces || []).includes(state.space)) &&
+      !isHiddenProject(it.links && it.links.repo)
+    ))
     .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+  const cardEl = $("#plans-card");
   $("#plans-count").textContent = plans.length || "";
   const container = $("#plans");
   if (!plans.length) {
-    container.replaceChildren(el("p", { class: "quiet sub", text: "No plans yet." }));
+    cardEl.hidden = true;
+    container.replaceChildren();
     return;
   }
+  cardEl.hidden = false;
   const groups = groupByProject(plans.slice(0, 12), (it) => (it.links && it.links.repo) || "");
   const grouped = groups.some((g) => g.path);
-  const renderRow = (it) => el("div", { class: "plan-row" },
-    el("span", { class: `glyph ${it.state}`, "aria-hidden": "true", text: glyphs[it.state] || "·" }),
-    el("span", { class: "plan-title", text: it.title, onclick: () => openDrawer(it.short_id) }),
-    el("span", { class: "age quiet", text: `by ${it.author || "you"}` }),
-    sendSelect(it));
+  const renderRow = (it) => {
+    const who = shortAuthor(it.author);
+    return el("div", { class: "plan-row" },
+      el("span", { class: `glyph ${it.state}`, "aria-hidden": "true", text: glyphs[it.state] || "·" }),
+      el("span", { class: "plan-title", title: it.title, text: it.title, onclick: () => openDrawer(it.short_id) }),
+      who && who !== "you" ? el("span", { class: "plan-author", title: it.author, text: who }) : null,
+      planCopyButtons(it, { compact: true }));
+  };
   if (!grouped) {
     container.replaceChildren(...plans.slice(0, 12).map(renderRow));
     return;
@@ -559,10 +780,11 @@ function drawPlans(items) {
     projHead(g), ...g.items.map(renderRow))));
 }
 
-// Churn
+// Churn (hidden when disabled or empty)
 function drawChurn(w) {
   const cardEl = $("#churn");
-  cardEl.hidden = !w || !cfgModules().churn;
+  const hasData = w && (w.added > 0 || w.removed > 0 || w.tokens > 0 || (w.tools && w.tools.length > 0));
+  cardEl.hidden = !hasData || !cfgModules().churn;
   if (cardEl.hidden) return;
   const top = Math.max(1, ...w.days.map((d) => d.added + d.removed));
   const names = ["M", "T", "W", "T", "F", "S", "S"];
@@ -589,8 +811,12 @@ function drawGraph(g) {
     notes.get(n.parent).push(n);
   }
   const byID = new Map(state.items.map((it) => [it.id, it]));
+  const repos = (g.repos || [])
+    .filter((r) => !isHiddenProject(r.path))
+    .sort((a, b) => Number(isPinnedProject(b.path)) - Number(isPinnedProject(a.path)));
+
   const rows = $("#graph-rows");
-  rows.replaceChildren(...g.repos.map((r) => {
+  rows.replaceChildren(...repos.map((r) => {
     const ids = r.plans.filter((id) => plans.has(id));
     const nodes = ids.map((id) => {
       const n = plans.get(id);
@@ -602,6 +828,8 @@ function drawGraph(g) {
         n.handoffs && `sent ${n.handoffs}×`,
         n.tokens && `${tokens(n.tokens)} tokens`,
       ].filter(Boolean).join(" · ");
+      const copyTarget = rawItem || n;
+      const whoLabel = shortAuthor(n.created_by);
       return el("li", {
         class: `node ${n.state}`,
         id: `node-${n.id}`,
@@ -613,22 +841,25 @@ function drawGraph(g) {
           el("span", { class: "title", text: n.title }),
           rawItem ? el("span", { class: "age-pill", title: ageTitle(rawItem.updated), text: ago(rawItem.updated) }) : null),
         el("div", { class: "who" },
-          el("span", { class: `by ${n.created_by === "you" ? "person" : "tool"}`, text: `Created by ${n.created_by}` }),
-          n.worked_on && n.worked_on.length ? el("span", { text: ` · also ${n.worked_on.join(", ")}` }) : null),
-        folded ? el("div", { class: "age", text: folded }) : null,
-        n.plan ? sendSelect(n) : null);
+          el("span", { class: `by ${n.created_by === "you" ? "person" : "tool"}`, text: `by ${whoLabel}` }),
+          n.worked_on && n.worked_on.length ? el("span", { text: ` · also ${n.worked_on.map(shortAuthor).join(", ")}` }) : null),
+        (folded || n.plan) ? el("div", { class: "node-foot" },
+          folded ? el("span", { class: "age", text: folded }) : el("span"),
+          n.plan ? planCopyButtons(copyTarget, { compact: true }) : null) : null);
     });
     const side = ids.flatMap((id) => (notes.get(id) || []).map((nt) => el("li", { title: `on ${plans.get(id).title}` },
-      el("span", { class: "title", text: nt.title }), el("span", { class: "age quiet", text: nt.by }))));
+      el("span", { class: "title", text: nt.title }), el("span", { class: "age quiet", text: shortAuthor(nt.by) }))));
     const sp = shortPath(r.path);
-    return el("section", { class: "graph-row" },
+    return el("section", { class: `graph-row${side.length ? "" : " no-notes"}` },
       el("div", { class: "repo-col" },
-        el("h3", { class: "repo", text: r.name }),
+        el("div", { class: "repo-top" },
+          el("h3", { class: "repo", text: r.name }),
+          r.path ? pinProjectBtn(r.path) : null),
         sp && sp !== r.name ? el("span", { class: "proj-path", title: r.path, text: sp }) : null),
       el("ul", { class: "nodes" }, ...nodes),
-      el("ul", { class: "notes" }, ...(side.length ? side : [el("li", { class: "quiet", text: "No notes." })])));
+      side.length ? el("ul", { class: "notes" }, ...side) : null);
   }));
-  if (!g.repos.length) rows.append(el("p", { class: "quiet", text: "No open plans here." }));
+  if (!repos.length) rows.append(el("p", { class: "quiet", text: "No open plans here." }));
 }
 
 // Notes view
@@ -644,6 +875,7 @@ function drawNotes(items) {
     if (it.type !== "note") return false;
     if (state.space && !(it.spaces || []).includes(state.space)) return false;
     if (!ncfg.from_tools && (it.author || "").startsWith("tool:")) return false;
+    if (isHiddenProject(itemRepo(it))) return false;
     return true;
   });
   if (!notes.length) {
@@ -713,23 +945,24 @@ function drawNotes(items) {
   container.replaceChildren(...sections);
 }
 
-// Loose ends view (full list, grouped by project, with per-group Remove all + New task)
+// Loose ends view (grouped by project, pinned first, per-group Remove all + New task)
 function drawLoose(les) {
-  state.looseCount = les.length;
+  const visible = (les || []).filter((le) => !isHiddenProject(le.repo));
+  state.looseCount = visible.length;
   const badge = $("#nav-loose-count");
-  badge.textContent = les.length;
-  badge.hidden = !les.length;
+  badge.textContent = visible.length;
+  badge.hidden = !visible.length;
 
   const navLoose = document.querySelector('.views button[data-view="loose"]');
-  if (navLoose) navLoose.hidden = !cfgModules().worktrees_and_stashes && les.length === 0;
+  if (navLoose) navLoose.hidden = !cfgModules().worktrees_and_stashes && visible.length === 0;
 
   const container = $("#loose-body");
-  if (!les.length) {
+  if (!visible.length) {
     container.replaceChildren(el("p", { class: "quiet", text: "No loose ends. Work Herd can't link to a task shows up here." }));
     return;
   }
   const tasks = openTasks();
-  const groups = groupByProject(les, (le) => le.repo || "");
+  const groups = groupByProject(visible, (le) => le.repo || "");
   container.replaceChildren(...groups.map((g) => {
     const cardEl = el("section", { class: "group-card" });
     const removeAllBtn = confirmBtn(
@@ -796,7 +1029,10 @@ function drawLoose(les) {
 
 // Noticed (auto-recorded) view with per-group Keep all / Dismiss all
 function drawNoticed(cardData) {
-  const items = ((cardData && cardData.items) || []).filter((it) => !state.space || (it.spaces || []).includes(state.space));
+  const items = ((cardData && cardData.items) || []).filter((it) => (
+    (!state.space || (it.spaces || []).includes(state.space)) &&
+    !isHiddenProject(it.links && it.links.repo)
+  ));
   const badge = $("#nav-noticed-count");
   badge.textContent = items.length;
   badge.hidden = !items.length;
@@ -876,7 +1112,7 @@ function drawNoticed(cardData) {
   }));
 }
 
-// Recap view
+// Recap view — never render empty summary cards.
 function recapToMarkdown(r) {
   const from = r.from ? new Date(r.from).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
   const lines = [`# Week of ${from}`, ""];
@@ -913,49 +1149,52 @@ function drawRecap(r) {
     const label = new Date(r.from).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
     $("#recap-sub").textContent = `Week of ${label}`;
   }
-  const summaryCard = (title, items, emptyText) => el("section", { class: "card" },
-    el("h2", { text: `${title} (${(items || []).length})` }),
-    items && items.length
-      ? el("ul", {}, ...items.map((x) => el("li", { text: x })))
-      : el("p", { class: "quiet sub", text: emptyText }));
 
-  const summary = el("div", { class: "recap-summary" },
-    summaryCard("Wins", r.wins, "No tasks marked done this week."),
-    summaryCard("Let go on purpose", r.let_go, "Nothing parked or dropped."),
-    summaryCard("Went cold", r.went_cold, "Nothing timed out."));
+  const summaryCards = [
+    ["Wins", r.wins],
+    ["Let go on purpose", r.let_go],
+    ["Went cold", r.went_cold],
+  ]
+    .filter(([, list]) => list && list.length)
+    .map(([title, list]) => el("section", { class: "card" },
+      el("h2", { text: `${title} (${list.length})` }),
+      el("ul", {}, ...list.map((x) => el("li", { text: x })))));
 
   const rows = r.rows || [];
-  const tableCard = el("section", { class: "card" },
+  const tableCard = rows.length ? el("section", { class: "card" },
     el("h2", { text: `By ${r.by || "project"}` }),
-    rows.length
-      ? el("table", { class: "recap-table" },
-          el("thead", {}, el("tr", {},
-            el("th", { text: "Group" }),
-            el("th", { class: "num", text: "Moved" }),
-            el("th", { class: "num", text: "Done" }),
-            el("th", { class: "num", text: "Lines" }),
-            el("th", { class: "num", text: "Tokens" }))),
-          el("tbody", {},
-            ...rows.map((row) => el("tr", {},
-              el("td", { text: row.name }),
-              el("td", { class: "num", text: String(row.moved) }),
-              el("td", { class: "num", text: String(row.done) }),
-              el("td", { class: "num", text: row.added || row.removed ? `+${row.added} −${row.removed}` : "—" }),
-              el("td", { class: "num", text: row.tokens ? tokens(row.tokens) : "—" }))),
-            r.total ? el("tr", { class: "total" },
-              el("td", { text: r.total.name || "Total" }),
-              el("td", { class: "num", text: String(r.total.moved) }),
-              el("td", { class: "num", text: String(r.total.done) }),
-              el("td", { class: "num", text: r.total.added || r.total.removed ? `+${r.total.added} −${r.total.removed}` : "—" }),
-              el("td", { class: "num", text: r.total.tokens ? tokens(r.total.tokens) : "—" })) : null))
-      : el("p", { class: "quiet sub", text: "No recorded activity for this week." }));
+    el("table", { class: "recap-table" },
+      el("thead", {}, el("tr", {},
+        el("th", { text: "Group" }),
+        el("th", { class: "num", text: "Moved" }),
+        el("th", { class: "num", text: "Done" }),
+        el("th", { class: "num", text: "Lines" }),
+        el("th", { class: "num", text: "Tokens" }))),
+      el("tbody", {},
+        ...rows.map((row) => el("tr", {},
+          el("td", { text: row.name }),
+          el("td", { class: "num", text: String(row.moved) }),
+          el("td", { class: "num", text: String(row.done) }),
+          el("td", { class: "num", text: row.added || row.removed ? `+${row.added} −${row.removed}` : "—" }),
+          el("td", { class: "num", text: row.tokens ? tokens(row.tokens) : "—" }))),
+        r.total ? el("tr", { class: "total" },
+          el("td", { text: r.total.name || "Total" }),
+          el("td", { class: "num", text: String(r.total.moved) }),
+          el("td", { class: "num", text: String(r.total.done) }),
+          el("td", { class: "num", text: r.total.added || r.total.removed ? `+${r.total.added} −${r.total.removed}` : "—" }),
+          el("td", { class: "num", text: r.total.tokens ? tokens(r.total.tokens) : "—" })) : null))) : null;
 
   const footerBits = [];
   if (r.loose_ends) footerBits.push(`${r.loose_ends} loose end${r.loose_ends === 1 ? "" : "s"} noticed this week.`);
   if (r.across_machines && r.across_machines.length) footerBits.push(`Across machines: ${r.across_machines.join("; ")}`);
 
+  if (!summaryCards.length && !tableCard && !footerBits.length) {
+    container.replaceChildren(el("p", { class: "quiet", text: "A quiet week — nothing recorded yet." }));
+    return;
+  }
+
   container.replaceChildren(
-    summary,
+    summaryCards.length ? el("div", { class: "recap-summary" }, ...summaryCards) : null,
     tableCard,
     footerBits.length ? el("p", { class: "quiet sub", text: footerBits.join(" · ") }) : null);
 }
@@ -1035,13 +1274,44 @@ async function runSearch(query) {
   }
 }
 
-// Settings view (#view-settings)
+// Daemon restart with spinning ASCII art 'herd' overlay + reconnect polling
+async function restartDaemon() {
+  showSpinner("Restarting herd…");
+  try {
+    await api("POST", "/v1/restart");
+  } catch (err) {
+    hideSpinner();
+    toast(err.message);
+    return;
+  }
+  const deadline = Date.now() + 20000;
+  await new Promise((r) => setTimeout(r, 450));
+  while (Date.now() < deadline) {
+    try {
+      const info = await api("GET", "/v1/debug");
+      if (info) {
+        state.debugInfo = info;
+        await load({ refreshConfig: true });
+        hideSpinner();
+        toast("Herd restarted");
+        return;
+      }
+    } catch {
+      // Daemon is restarting; keep spinning calmly.
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  hideSpinner();
+  toast("Daemon is taking a while to come back — refresh shortly.");
+}
+
+// Settings view (#view-settings) with 4 sub-tabs: General | Projects | Logs & Debug | Raw YAML
 const moduleMeta = [
   { key: "quick_capture", label: "Quick capture", desc: "Capture notes, promote to tasks, file under tasks, or clear." },
   { key: "timebox", label: "Time-boxing", desc: "Run focus timers on tasks with gentle time's-up nudges." },
   { key: "session_resume", label: "Session resume", desc: "Show recent commits and uncommitted files in task details." },
   { key: "auto_record", label: "Auto-recording", desc: "Notice unrecorded work and offer a quick Keep or Dismiss." },
-  { key: "handoff", label: "Send to tool", desc: "Export or hand off plans to clipboard, file, or plugins." },
+  { key: "handoff", label: "Copy plan & path", desc: "Show Copy plan and Copy path buttons on plans." },
   { key: "churn", label: "Code churn", desc: "Weekly lines added and removed chart on the board." },
   { key: "token_spend", label: "Token spend", desc: "Include AI tool token counts in churn and Friday recap." },
   { key: "mcp", label: "MCP server", desc: "Accept plans and notes from connected tools over MCP." },
@@ -1080,6 +1350,7 @@ function fieldInput(label, value, onChange, opts = {}) {
         type: opts.type || "text",
         value: value ?? "",
         placeholder: opts.placeholder || "",
+        autocomplete: opts.autocomplete || null,
         min: opts.min,
         oninput: (e) => onChange(opts.type === "number" ? Number(e.target.value) : e.target.value),
       });
@@ -1097,9 +1368,242 @@ function toggleCard(title, desc, checked, onChange, restart) {
       desc ? el("span", { class: "st-desc", text: desc }) : null));
 }
 
+function drawSettingsProjects(container) {
+  const editable = !!(state.cfgResp && state.cfgResp.editable);
+  const pathInput = el("input", {
+    placeholder: "~/code/my-project or /full/path/to/repo",
+    autocomplete: "off",
+    required: true,
+    disabled: !editable,
+  });
+  const watchCard = el("section", { class: "settings-card" },
+    el("h3", { text: "Watch a project" }),
+    el("p", { class: "quiet sub", text: "Add any local Git repository path to watch explicitly. Herd only reads repos; it never edits your code." }),
+    el("form", {
+      class: "proj-watch-form",
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        const p = pathInput.value.trim();
+        if (!p) return;
+        act(`Watching ${projectName(p)}`, () => api("POST", "/v1/projects/watch", { path: p }), { refreshConfig: true })
+          .then((ok) => { if (ok) pathInput.value = ""; });
+      },
+    }, pathInput, el("button", { type: "submit", class: "primary", text: "Watch project", disabled: !editable })));
+
+  const active = state.projects.filter((p) => !p.hidden);
+  const hidden = state.projects.filter((p) => p.hidden);
+
+  const projectRow = (p) => {
+    const row = el("li", { class: "row-item" });
+    const badges = [];
+    if (p.pinned) badges.push(el("span", { class: "badge pinned", text: "pinned" }));
+    if (p.hidden) badges.push(el("span", { class: "badge hidden-badge", text: "hidden" }));
+    else if (p.explicit) badges.push(el("span", { class: "badge", text: "watched" }));
+    else if (p.discovered) badges.push(el("span", { class: "badge", text: "discovered" }));
+    if (p.task_count > 0) badges.push(el("span", { class: "badge", text: `${p.task_count} item${p.task_count === 1 ? "" : "s"}` }));
+
+    const actions = [];
+    if (!p.hidden) {
+      actions.push(el("button", {
+        type: "button",
+        text: p.pinned ? "Unpin" : "Pin",
+        disabled: !editable,
+        onclick: () => act(
+          p.pinned ? `Unpinned ${p.name}` : `Pinned ${p.name}`,
+          () => api("POST", "/v1/projects/pin", { path: p.path, pinned: !p.pinned }),
+          { refreshConfig: true },
+        ),
+      }));
+      if (!p.explicit) {
+        actions.push(el("button", {
+          type: "button",
+          text: "Watch",
+          disabled: !editable,
+          onclick: () => act(
+            `Watching ${p.name}`,
+            () => api("POST", "/v1/projects/watch", { path: p.path }),
+            { refreshConfig: true },
+          ),
+        }));
+      }
+      actions.push(el("button", {
+        type: "button",
+        title: "Unwatch and hide this project from Herd",
+        text: "Unwatch",
+        disabled: !editable,
+        onclick: () => act(
+          `Hidden ${p.name}`,
+          () => api("POST", "/v1/projects/unwatch", { path: p.path }),
+          { el: row, refreshConfig: true },
+        ),
+      }));
+    } else {
+      actions.push(el("button", {
+        type: "button",
+        class: "primary",
+        text: "Unhide",
+        disabled: !editable,
+        onclick: () => act(
+          `Unhid ${p.name}`,
+          () => api("POST", "/v1/projects/unhide", { path: p.path }),
+          { el: row, refreshConfig: true },
+        ),
+      }));
+      actions.push(el("button", {
+        type: "button",
+        text: "Watch",
+        disabled: !editable,
+        onclick: () => act(
+          `Watching ${p.name}`,
+          () => api("POST", "/v1/projects/watch", { path: p.path }),
+          { el: row, refreshConfig: true },
+        ),
+      }));
+    }
+
+    row.append(
+      el("div", { class: "main" },
+        el("span", { class: "title", text: p.name }),
+        el("span", { class: "proj-path", title: p.path, text: shortPath(p.path) }),
+        ...badges),
+      el("div", { class: "row-actions" }, ...actions));
+    return row;
+  };
+
+  const activeCard = el("section", { class: "settings-card" },
+    el("h3", { text: `Projects (${active.length})` }),
+    active.length
+      ? el("ul", {}, ...active.map(projectRow))
+      : el("p", { class: "quiet sub", text: "No watched projects yet. Add a folder above or set scan paths in General." }));
+
+  const hiddenCard = hidden.length ? el("section", { class: "settings-card" },
+    el("h3", { text: `Hidden projects (${hidden.length})` }),
+    el("p", { class: "quiet sub", text: "Hidden projects are ignored by Herd and excluded from views. Unhide one at any time." }),
+    el("ul", {}, ...hidden.map(projectRow))) : null;
+
+  container.replaceChildren(watchCard, activeCard, hiddenCard);
+}
+
+function formatLogTime(iso) {
+  if (!iso || iso.startsWith("0001")) return "        ";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "        ";
+  return d.toLocaleTimeString("en-GB", { hour12: false });
+}
+
+function drawSettingsDebug(container) {
+  const d = state.debugInfo;
+  if (!d) {
+    container.replaceChildren(el("p", { class: "quiet", text: "Loading daemon info and logs…" }));
+    return;
+  }
+
+  const statsCard = el("section", { class: "settings-card" },
+    el("h3", { text: "Daemon status" }),
+    el("div", { class: "debug-stats" },
+      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Version" }), el("span", { class: "v", text: d.version || "dev" })),
+      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "PID" }), el("span", { class: "v", text: String(d.pid || "—") })),
+      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Uptime" }), el("span", { class: "v", text: d.started ? ago(d.started) : "—" })),
+      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Home" }), el("span", { class: "v", title: d.home, text: shortPath(d.home) || "—" })),
+      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Web UI" }), el("span", { class: "v", text: d.web || "—" })),
+      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Tracked" }), el("span", { class: "v", text: `${d.items} items · ${d.repos} repos · ${d.loose_ends} loose` }))),
+    el("div", { class: "row" },
+      el("button", {
+        type: "button",
+        class: "primary",
+        disabled: !d.can_restart,
+        title: d.can_restart ? "Cleanly restart the Herd daemon in place" : "Restart not available on this server",
+        text: "Restart daemon",
+        onclick: () => restartDaemon(),
+      }),
+      el("button", {
+        type: "button",
+        text: "Rescan now",
+        onclick: () => act("Rescanned items and index", () => api("POST", "/v1/rescan")),
+      }),
+      el("button", {
+        type: "button",
+        text: "Refresh",
+        onclick: () => api("GET", "/v1/debug").then((info) => { state.debugInfo = info; drawSettings(false); }).catch((e) => toast(e.message)),
+      })));
+
+  const logHeading = el("h3", { text: "Logs" });
+  const logWrap = el("div");
+  const allLogs = d.logs || [];
+
+  const filteredLogs = () => {
+    const q = state.logFilter.trim().toLowerCase();
+    return allLogs.filter((l) => !q || (l.message || "").toLowerCase().includes(q));
+  };
+
+  const renderLogLines = () => {
+    const entries = filteredLogs();
+    const reversed = [...entries].reverse();
+    logHeading.textContent = `Logs (${entries.length})`;
+    if (!reversed.length) {
+      logWrap.replaceChildren(el("p", {
+        class: "quiet sub",
+        text: state.logFilter.trim() ? "No log lines match that filter." : "No daemon log lines yet.",
+      }));
+      return;
+    }
+    logWrap.replaceChildren(el("div", { class: "log-viewer", role: "log" }, ...reversed.map((l) => el("div", { class: "log-line" },
+      el("span", { class: "log-ts", text: formatLogTime(l.at) }),
+      el("span", { class: "log-msg", text: l.message })))));
+  };
+
+  const filterInput = el("input", {
+    type: "search",
+    placeholder: "Filter log lines…",
+    value: state.logFilter,
+    oninput: (e) => {
+      state.logFilter = e.target.value;
+      renderLogLines();
+    },
+  });
+
+  renderLogLines();
+
+  const logsCard = el("section", { class: "settings-card" },
+    el("div", { class: "log-toolbar" },
+      logHeading,
+      filterInput,
+      el("button", {
+        type: "button",
+        text: "Copy logs",
+        onclick: () => {
+          const text = filteredLogs().map((l) => `${formatLogTime(l.at)} ${l.message}`).join("\n");
+          navigator.clipboard.writeText(text).then(() => toast("Copied daemon logs")).catch((e) => toast(e.message));
+        },
+      })),
+    logWrap);
+
+  container.replaceChildren(statsCard, logsCard);
+}
+
 function drawSettings(forceReset = false) {
   const resp = state.cfgResp;
   const container = $("#settings-body");
+
+  for (const b of document.querySelectorAll("#settings-tabs button")) {
+    if (b.dataset.stab === state.settingsTab) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  }
+
+  const showSaveBar = state.settingsTab === "general" || state.settingsTab === "yaml";
+  $("#settings-actions").hidden = !showSaveBar;
+
+  if (state.settingsTab === "projects") {
+    showSettingsBanner("", "");
+    drawSettingsProjects(container);
+    return;
+  }
+  if (state.settingsTab === "debug") {
+    showSettingsBanner("", "");
+    drawSettingsDebug(container);
+    return;
+  }
+
   if (!resp || !resp.config) {
     container.replaceChildren(el("p", { class: "quiet", text: "Loading configuration…" }));
     return;
@@ -1107,19 +1611,18 @@ function drawSettings(forceReset = false) {
   const editable = !!resp.editable;
   $("#settings-path").textContent = resp.path ? `${shortPath(resp.path)}${editable ? "" : " (read-only)"}` : "Machine configuration";
   $("#settings-save").disabled = !editable;
+  $("#settings-save-restart").disabled = !editable;
   $("#settings-revert").disabled = !editable;
 
   if (forceReset || !state.settingsDraft) {
     state.settingsDraft = cloneConfig(resp.config);
     state.settingsYamlDraft = resp.yaml || "";
+    state.llmKeyInput = "";
+    state.llmKeyClear = false;
     state.settingsDirty = false;
   }
 
-  for (const b of document.querySelectorAll("#settings-mode-seg button")) {
-    b.setAttribute("aria-pressed", String(b.dataset.mode === state.settingsMode));
-  }
-
-  if (state.settingsMode === "yaml") {
+  if (state.settingsTab === "yaml") {
     const area = el("textarea", {
       class: "settings-yaml",
       "aria-label": "Raw config.yaml",
@@ -1137,7 +1640,7 @@ function drawSettings(forceReset = false) {
   // 1. Modules
   const modCard = el("section", { class: "settings-card" },
     el("h3", { text: "Modules" }),
-    el("p", { class: "quiet sub", text: "Disabled modules hide their buttons and tabs immediately. Items tagged restart need a daemon restart to start or stop background watchers." }),
+    el("p", { class: "quiet sub", text: "Disabled modules hide their buttons and tabs immediately. Items tagged restart apply on Save & Restart." }),
     el("div", { class: "settings-grid" }, ...moduleMeta.map((m) => toggleCard(
       m.label, m.desc, d.modules[m.key],
       (val) => { d.modules[m.key] = val; markDirty(); },
@@ -1192,31 +1695,83 @@ function drawSettings(forceReset = false) {
       toggleCard("GitLab reviews", "Read-only poll for MRs waiting on you (token via env).", d.sources.gitlab.enabled, (v) => { d.sources.gitlab.enabled = v; markDirty(); }, true),
       fieldInput("GitLab URL", d.sources.gitlab.url, (v) => { d.sources.gitlab.url = v; markDirty(); }, { placeholder: "https://gitlab.com" })));
 
-  // 6. Web, Handoff & Local LLM
+  // 6. Web UI & Local LLM (with safe 0600 local secret or env var API key)
+  const keySet = !!d.llm.api_key_set && !state.llmKeyClear;
+  const keySourceText = state.llmKeyClear
+    ? "Will clear saved key on save"
+    : keySet
+      ? (d.llm.api_key_source === "file" ? "Set (local 0600 secret)" : `Set (${d.llm.api_key_source})`)
+      : "Not set";
+
+  const keyInput = el("input", {
+    type: "password",
+    autocomplete: "new-password",
+    value: state.llmKeyInput,
+    placeholder: keySet ? "Enter a new key to replace…" : "Paste API key (saved with 0600 perms, never in config.yaml)",
+    oninput: (e) => {
+      state.llmKeyInput = e.target.value;
+      if (state.llmKeyInput) state.llmKeyClear = false;
+      markDirty();
+    },
+  });
+
+  const clearKeyBtn = (d.llm.api_key_source === "file" && !state.llmKeyClear)
+    ? el("button", {
+        type: "button",
+        text: "Clear key",
+        onclick: () => {
+          state.llmKeyInput = "";
+          state.llmKeyClear = true;
+          markDirty();
+          drawSettings(false);
+        },
+      })
+    : null;
+
+  const llmKeyField = el("div", { class: "settings-field" },
+    el("label", {},
+      "Local LLM API key",
+      el("span", { class: `key-badge ${keySet ? "set" : "unset"}`, text: keySourceText })),
+    el("div", { class: "key-row" }, keyInput, clearKeyBtn));
+
   const netCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Web UI, Handoff & Local LLM" }),
+    el("h3", { text: "Web UI & Local LLM" }),
     el("div", { class: "settings-grid" },
       toggleCard("Web UI enabled", "Serve this local web UI from the daemon.", d.web.enabled, (v) => { d.web.enabled = v; markDirty(); }, true),
       fieldInput("Web address", d.web.addr, (v) => { d.web.addr = v; markDirty(); }, { placeholder: "127.0.0.1:7070" }),
-      fieldInput("Handoff default folder", d.handoff.dir, (v) => { d.handoff.dir = v; markDirty(); }, { placeholder: "~/code" }),
       fieldInput("Local LLM URL", d.llm.url, (v) => { d.llm.url = v; markDirty(); }, { placeholder: "http://127.0.0.1:11434" }),
-      fieldInput("Local LLM model", d.llm.model, (v) => { d.llm.model = v; markDirty(); }, { placeholder: "llama3.2" })));
+      fieldInput("Local LLM model", d.llm.model, (v) => { d.llm.model = v; markDirty(); }, { placeholder: "llama3.2" }),
+      fieldInput("API key env var (optional)", d.llm.api_key_env, (v) => { d.llm.api_key_env = v; markDirty(); }, { placeholder: "HERD_LLM_API_KEY" }),
+      llmKeyField));
 
   container.replaceChildren(modCard, boardNotesCard, nudgesCard, reposCard, sourcesCard, netCard);
 }
 
-async function saveSettings() {
+async function saveSettings(andRestart = false) {
   if (!state.cfgResp || !state.cfgResp.editable) return;
   showSettingsBanner("", "");
-  const payload = state.settingsMode === "yaml"
-    ? { yaml: state.settingsYamlDraft }
-    : { config: state.settingsDraft };
+  let payload;
+  if (state.settingsTab === "yaml") {
+    payload = { yaml: state.settingsYamlDraft };
+  } else {
+    const cfg = cloneConfig(state.settingsDraft);
+    delete cfg.llm.api_key_set;
+    delete cfg.llm.api_key_source;
+    if (state.llmKeyInput.trim()) cfg.llm.api_key = state.llmKeyInput.trim();
+    if (state.llmKeyClear) cfg.llm.clear_api_key = true;
+    payload = { config: cfg };
+  }
   try {
     const res = await api("PUT", "/v1/config", payload);
     applyConfig(res);
     drawSettings(true);
+    if (andRestart) {
+      await restartDaemon();
+      showSettingsBanner("ok", `Saved to ${shortPath(res.path)} and restarted daemon.`);
+      return;
+    }
     if (res.restart_required) {
-      showSettingsBanner("warn", `Saved to ${shortPath(res.path)}. UI & live switches updated now; restart the Herd daemon for background watcher or listener changes.`);
+      showSettingsBanner("warn", `Saved to ${shortPath(res.path)}. UI switches updated now; click Save & Restart to apply background watcher changes.`);
     } else {
       showSettingsBanner("ok", `Saved to ${shortPath(res.path)} and applied live.`);
     }
@@ -1274,19 +1829,19 @@ function renderDrawer(it, res) {
   const content = $("#drawer-content");
   const blocks = [];
 
-  // Project metadata
   const repo = (it.links && it.links.repo) || (res && res.repo) || "";
   const branch = (it.links && it.links.branch) || (res && res.branch) || "";
   const worktree = (it.links && it.links.worktree) || (res && res.worktree) || "";
-  if (repo || branch || worktree) {
+  const planPath = it.plan_source || it.file_path || "";
+  if (repo || branch || worktree || planPath) {
     const dl = el("dl", { class: "detail-kv" });
     if (repo) dl.append(el("dt", { text: "Project" }), el("dd", { title: repo, text: shortPath(repo) }));
     if (branch) dl.append(el("dt", { text: "Branch" }), el("dd", { text: branch }));
     if (worktree) dl.append(el("dt", { text: "Worktree" }), el("dd", { title: worktree, text: shortPath(worktree) }));
-    blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Project" }), dl));
+    if (planPath) dl.append(el("dt", { text: it.plan_source ? "Plan file" : "Item file" }), el("dd", { title: planPath, text: shortPath(planPath) }));
+    blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Details" }), dl));
   }
 
-  // Quick actions + inline edit toggle
   const dropWrap = el("div", { hidden: true });
   const editWrap = el("div", { hidden: !state.drawerEditing });
   const refreshDrawer = () => openDrawer(it.short_id);
@@ -1359,9 +1914,9 @@ function renderDrawer(it, res) {
       },
     }));
   }
-  if (it.plan) {
-    const picker = sendSelect(it);
-    if (picker) actRow.append(picker);
+  if (it.plan || planPath) {
+    const copyBtns = planCopyButtons(it, { compact: false });
+    if (copyBtns) actRow.append(copyBtns);
   }
 
   if (state.drawerEditing) {
@@ -1404,7 +1959,6 @@ function renderDrawer(it, res) {
 
   blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Actions" }), actRow, dropWrap, editWrap));
 
-  // Timebox controls (hidden when timebox module is off)
   if (cfgModules().timebox) {
     const box = state.boxes.find((b) => b.item && b.item.id === it.id);
     const tbRow = el("div", { class: "row" });
@@ -1431,7 +1985,6 @@ function renderDrawer(it, res) {
     blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Time box" }), tbRow));
   }
 
-  // Breadcrumb & Body
   if (!state.drawerEditing) {
     if (it.breadcrumb || (res && res.breadcrumb)) {
       blocks.push(el("section", { class: "detail-block" },
@@ -1445,7 +1998,6 @@ function renderDrawer(it, res) {
     }
   }
 
-  // Resume info (commits & uncommitted changes)
   if (res && ((res.commits && res.commits.length) || (res.changes && res.changes.length) || res.repo_error)) {
     const resumeBlock = el("section", { class: "detail-block" }, el("h2", { text: "Pick up where you left off" }));
     if (res.commits && res.commits.length) {
@@ -1462,7 +2014,6 @@ function renderDrawer(it, res) {
     blocks.push(resumeBlock);
   }
 
-  // Notes under this task + inline add note (hidden if notes.show or notes.nest is off)
   const ncfg = cfgNotes();
   if (ncfg.show && ncfg.nest) {
     const childNotes = state.items.filter((n) => n.type === "note" && n.parent === it.id);
@@ -1507,6 +2058,17 @@ function showView(view) {
   if (state.view === "settings") drawSettings(false);
 }
 
+function showSettingsTab(tab) {
+  state.settingsTab = validSettingsTabs.includes(tab) ? tab : "general";
+  localStorage.setItem("herd.stab", state.settingsTab);
+  drawSettings(false);
+  if (state.settingsTab === "debug") {
+    api("GET", "/v1/debug").then((info) => { state.debugInfo = info; drawSettings(false); }).catch((e) => toast(e.message));
+  } else if (state.settingsTab === "projects") {
+    api("GET", "/v1/projects").then((ps) => { state.projects = ps || []; drawProjectPicker(); drawSettings(false); }).catch((e) => toast(e.message));
+  }
+}
+
 function toggleShortcuts(open) {
   const show = open === undefined ? $("#shortcuts").hidden : open;
   $("#shortcuts").hidden = !show;
@@ -1545,13 +2107,14 @@ async function load(opts = {}) {
         }
       }
       const mods = cfgModules();
-      const [items, targets] = await Promise.all([
+      const [items, projects] = await Promise.all([
         api("GET", "/v1/items"),
-        mods.handoff ? api("GET", "/v1/handoff-targets").catch(() => []) : Promise.resolve([]),
+        api("GET", "/v1/projects").catch(() => []),
       ]);
       state.items = items || [];
-      state.targets = targets || [];
+      state.projects = projects || [];
       drawSpaces(state.items);
+      drawProjectPicker();
       drawPlans(state.items);
       drawNotes(state.items);
 
@@ -1574,7 +2137,6 @@ async function load(opts = {}) {
         mods.divergence || mods.duplicate_repos
           ? api("GET", "/v1/drift").then(drawDrift, () => drawDrift(null))
           : Promise.resolve(drawDrift(null)),
-        api("GET", "/v1/repos").then(drawRepos, () => drawRepos(null)),
       ];
       if (state.view === "graph") {
         tasks.push(api("GET", `/v1/graph${q}&by=${encodeURIComponent(state.by)}`).then(drawGraph));
@@ -1582,8 +2144,11 @@ async function load(opts = {}) {
       if (state.view === "recap") {
         tasks.push(api("GET", `/v1/recap${q}&by=${encodeURIComponent(state.recapBy)}&back=${state.recapBack}`).then(drawRecap));
       }
+      if (state.view === "settings" && state.settingsTab === "debug") {
+        tasks.push(api("GET", "/v1/debug").then((info) => { state.debugInfo = info; }, () => {}));
+      }
       await Promise.all(tasks);
-      if (state.view === "settings" && !state.settingsDirty) {
+      if (state.view === "settings" && !state.settingsDirty && !(document.activeElement && $("#settings-body").contains(document.activeElement))) {
         drawSettings(false);
       }
     } catch (err) {
@@ -1659,14 +2224,12 @@ for (const b of document.querySelectorAll("#add-kind-seg button")) {
     $("#add-repo-wrap").hidden = state.addKind === "note";
   });
 }
-for (const b of document.querySelectorAll("#settings-mode-seg button")) {
-  b.addEventListener("click", () => {
-    state.settingsMode = b.dataset.mode;
-    drawSettings(false);
-  });
+for (const b of document.querySelectorAll("#settings-tabs button")) {
+  b.addEventListener("click", () => showSettingsTab(b.dataset.stab));
 }
 
-$("#settings-save").addEventListener("click", saveSettings);
+$("#settings-save").addEventListener("click", () => saveSettings(false));
+$("#settings-save-restart").addEventListener("click", () => saveSettings(true));
 $("#settings-revert").addEventListener("click", () => {
   showSettingsBanner("", "");
   load({ refreshConfig: true }).then(() => drawSettings(true));
@@ -1788,13 +2351,18 @@ $("#board").addEventListener("touchend", (e) => {
   const dx = e.changedTouches[0].clientX - startX;
   startX = null;
   if (Math.abs(dx) < 60) return;
-  const order = ["todo", "doing", "done"];
-  const i = order.indexOf(state.col) + (dx < 0 ? 1 : -1);
-  if (i >= 0 && i < order.length) showCol(order[i]);
+  const visibleCols = ["todo", "doing", "done"].filter((c) => !document.querySelector(`.col[data-col="${c}"]`).hidden);
+  const i = visibleCols.indexOf(state.col) + (dx < 0 ? 1 : -1);
+  if (i >= 0 && i < visibleCols.length) showCol(visibleCols[i]);
 });
 
+// Initial boot with ASCII art spinning 'herd' loader
 drawSearchChips("");
 showCol(state.col);
 showView(state.view);
-load();
+showSpinner("Loading herd…");
+Promise.all([
+  load(),
+  new Promise((r) => setTimeout(r, 320)),
+]).finally(hideSpinner);
 follow();

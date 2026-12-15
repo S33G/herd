@@ -8,6 +8,13 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+  <div id="herd-spinner" class="herd-spinner" role="status" aria-live="polite" hidden>
+    <div class="herd-spinner-box">
+      <pre id="herd-spinner-art" class="herd-spinner-art" aria-hidden="true"></pre>
+      <p id="herd-spinner-msg" class="herd-spinner-msg">Loading herd…</p>
+    </div>
+  </div>
+
   <header class="top">
     <div class="brand">
       <h1>herd</h1>
@@ -52,22 +59,29 @@
 
   <!-- Board view -->
   <div id="view-board" class="view-pane">
-    <nav class="col-tabs" aria-label="Board columns">
-      <button type="button" data-col="todo">Todo</button>
-      <button type="button" data-col="doing" aria-current="true">Doing</button>
-      <button type="button" data-col="done">Done</button>
+    <nav id="col-tabs" class="col-tabs" aria-label="Board columns" hidden>
+      <button type="button" data-col="todo" hidden>Todo</button>
+      <button type="button" data-col="doing" aria-current="true" hidden>Doing</button>
+      <button type="button" data-col="done" hidden>Done</button>
     </nav>
 
-    <section class="today" aria-label="Today">
+    <section id="today-section" class="today" aria-label="Today" hidden>
       <h2>Today</h2>
       <ul id="today"></ul>
     </section>
 
-    <main class="layout">
-      <div class="board" id="board">
-        <section class="col" data-col="todo"><h2>Todo <span class="count"></span></h2><div class="col-body"></div></section>
-        <section class="col" data-col="doing"><h2>Doing <span class="count"></span></h2><div class="col-body"></div></section>
-        <section class="col" data-col="done"><h2>Done <span class="count"></span></h2><div class="col-body"></div></section>
+    <main id="board-layout" class="layout">
+      <div class="board-main">
+        <div class="board" id="board" hidden>
+          <section class="col" data-col="todo" hidden><h2>Todo <span class="count"></span></h2><div class="col-body"></div></section>
+          <section class="col" data-col="doing" hidden><h2>Doing <span class="count"></span></h2><div class="col-body"></div></section>
+          <section class="col" data-col="done" hidden><h2>Done <span class="count"></span></h2><div class="col-body"></div></section>
+        </div>
+
+        <section id="board-empty" class="board-empty" hidden>
+          <p class="board-empty-title">Board is clear.</p>
+          <p class="quiet sub">Add a task on the right, or pick up a plan.</p>
+        </section>
       </div>
 
       <aside class="side">
@@ -97,7 +111,7 @@
           <ul id="drift-list" class="drift-list"></ul>
         </section>
 
-        <section class="card" id="plans-card">
+        <section class="card" id="plans-card" hidden>
           <h2>Plans <span id="plans-count" class="count"></span></h2>
           <div id="plans" class="plans-grouped"></div>
         </section>
@@ -108,12 +122,6 @@
           <p id="churn-lines" class="lines"></p>
           <ul id="churn-tools" class="tools"></ul>
           <p class="quiet note">Lines per tool are approximate: Git doesn't record who typed a line.</p>
-        </section>
-
-        <section class="card" id="repos-card" hidden>
-          <h2>Watching <span id="repos-count" class="count"></span></h2>
-          <ul id="repos" class="repos-list"></ul>
-          <p class="quiet note" id="repos-note"></p>
         </section>
       </aside>
     </main>
@@ -204,15 +212,18 @@
         <h2>Settings</h2>
         <p class="quiet sub" id="settings-path">Machine configuration</p>
       </div>
-      <div class="row">
-        <div class="seg" id="settings-mode-seg" role="group" aria-label="Editor mode">
-          <button type="button" data-mode="form" aria-pressed="true">Form</button>
-          <button type="button" data-mode="yaml" aria-pressed="false">Raw YAML</button>
-        </div>
+      <div class="row" id="settings-actions">
         <button type="button" id="settings-revert">Revert</button>
-        <button type="button" id="settings-save" class="primary">Save settings</button>
+        <button type="button" id="settings-save">Save</button>
+        <button type="button" id="settings-save-restart" class="primary">Save &amp; Restart</button>
       </div>
     </div>
+    <nav id="settings-tabs" class="subtabs" aria-label="Settings sections">
+      <button type="button" data-stab="general" aria-current="true">General</button>
+      <button type="button" data-stab="projects">Projects</button>
+      <button type="button" data-stab="debug">Logs &amp; Debug</button>
+      <button type="button" data-stab="yaml">Raw YAML</button>
+    </nav>
     <div id="settings-banner" class="settings-banner" hidden></div>
     <div id="settings-body" class="settings-body"></div>
   </main>

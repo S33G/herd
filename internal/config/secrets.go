@@ -10,6 +10,8 @@ import (
 
 // DefaultLLMAPIKeyEnv is the fallback environment variable checked when
 // llm.api_key_env is empty and no local secret file is stored.
+//
+//nolint:gosec // environment variable name, not a credential
 const DefaultLLMAPIKeyEnv = "HERD_LLM_API_KEY"
 
 func llmKeyPath(home string) string {
