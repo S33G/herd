@@ -194,6 +194,15 @@ func (s *Server) SetConfig(home string, cfg config.Config) {
 	s.hasCfg = true
 }
 
+// OnConfigApplied registers f to be called with each config saved through
+// the API, after it is applied to Core. The daemon uses it to keep settings
+// Core doesn't hold, such as space inheritance, live. Call before serving.
+func (s *Server) OnConfigApplied(f func(config.Config)) {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	s.onConfig = f
+}
+
 // CurrentConfig returns the most recently saved machine configuration.
 func (s *Server) CurrentConfig() config.Config {
 	s.cfgMu.RLock()
@@ -247,9 +256,11 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
-	s.cfgMu.Lock()
+	s.cfgWriteMu.Lock()
+	defer s.cfgWriteMu.Unlock()
+	s.cfgMu.RLock()
 	home, hasCfg, prev := s.home, s.hasCfg, s.cfg
-	s.cfgMu.Unlock()
+	s.cfgMu.RUnlock()
 
 	if !hasCfg || home == "" {
 		reply(w, http.StatusForbidden, Error{Error: "config editing is unavailable for this server"})
@@ -267,7 +278,7 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 
 	base, err := config.LoadUnexpanded(home)
 	if err != nil {
-		base = prev
+		base = cloneConfig(prev)
 	}
 
 	var next config.Config
@@ -306,12 +317,8 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 
 	restart := keyChanged || needsDaemonRestart(base, next)
 
-	s.cfgMu.Lock()
-	s.cfg = next
-	s.cfgMu.Unlock()
-
 	// Hot-apply live runtime settings to Core immediately.
-	s.core.ApplyConfig(runtimeFromConfig(next))
+	s.applyConfig(next)
 
 	raw, _ := config.MarshalYAML(next)
 	reply(w, http.StatusOK, ConfigResponse{

@@ -140,13 +140,33 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 // errConfigUnavailable means this server has no editable config home.
 var errConfigUnavailable = errors.New("config editing is unavailable for this server")
 
+// statusError is an error that carries the HTTP status to answer with.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
+func conflictf(format string, a ...any) error {
+	return &statusError{code: http.StatusConflict, msg: fmt.Sprintf(format, a...)}
+}
+
+func notFoundf(format string, a ...any) error {
+	return &statusError{code: http.StatusNotFound, msg: fmt.Sprintf(format, a...)}
+}
+
 // mutateConfig loads the config from disk, applies mutate, saves it and
-// hot-applies the result. It returns errConfigUnavailable when the server
-// has no config home to edit.
-func (s *Server) mutateConfig(mutate func(cfg *config.Config)) (config.Config, error) {
-	s.cfgMu.Lock()
+// hot-applies the result, all under one write lock so concurrent edits
+// can't save over each other. When mutate returns an error nothing is
+// saved. It returns errConfigUnavailable when the server has no config
+// home to edit.
+func (s *Server) mutateConfig(mutate func(cfg *config.Config) error) (config.Config, error) {
+	s.cfgWriteMu.Lock()
+	defer s.cfgWriteMu.Unlock()
+	s.cfgMu.RLock()
 	home, hasCfg, prev := s.home, s.hasCfg, s.cfg
-	s.cfgMu.Unlock()
+	s.cfgMu.RUnlock()
 
 	if !hasCfg || home == "" {
 		return prev, errConfigUnavailable
@@ -154,31 +174,63 @@ func (s *Server) mutateConfig(mutate func(cfg *config.Config)) (config.Config, e
 
 	cfg, err := config.LoadUnexpanded(home)
 	if err != nil {
-		cfg = prev
+		cfg = cloneConfig(prev)
 	}
-	mutate(&cfg)
+	if err := mutate(&cfg); err != nil {
+		return cfg, err
+	}
 	if err := config.Save(home, cfg); err != nil {
 		return cfg, err
 	}
-	s.cfgMu.Lock()
-	s.cfg = cfg
-	s.cfgMu.Unlock()
-	s.core.ApplyConfig(runtimeFromConfig(cfg))
+	s.applyConfig(cfg)
 	return cfg, nil
 }
 
-// failConfig turns a mutateConfig error into a reply: forbidden when the
-// server has no config home, a bad request otherwise.
-func failConfig(w http.ResponseWriter, err error) {
-	if errors.Is(err, errConfigUnavailable) {
-		reply(w, http.StatusForbidden, Error{Error: err.Error()})
-		return
+// applyConfig makes a freshly saved config the running one: the server's
+// copy, Core's live settings and anyone listening for config changes.
+// Call it with cfgWriteMu held.
+func (s *Server) applyConfig(cfg config.Config) {
+	s.cfgMu.Lock()
+	s.cfg = cfg
+	listen := s.onConfig
+	s.cfgMu.Unlock()
+	s.core.ApplyConfig(runtimeFromConfig(cfg))
+	if listen != nil {
+		listen(cloneConfig(cfg))
 	}
-	badRequest(w, err)
+}
+
+// cloneConfig deep-copies a config through YAML, so a copy can be changed
+// without touching maps and slices the original shares.
+func cloneConfig(cfg config.Config) config.Config {
+	raw, err := config.MarshalYAML(cfg)
+	if err != nil {
+		return cfg
+	}
+	out, err := config.ParseYAML(raw)
+	if err != nil {
+		return cfg
+	}
+	return out
+}
+
+// failConfig turns a mutateConfig error into a reply: forbidden when the
+// server has no config home, the error's own status when it has one, and
+// a bad request otherwise.
+func failConfig(w http.ResponseWriter, err error) {
+	var se *statusError
+	switch {
+	case errors.Is(err, errConfigUnavailable):
+		reply(w, http.StatusForbidden, Error{Error: err.Error()})
+	case errors.As(err, &se):
+		reply(w, se.code, Error{Error: se.msg})
+	default:
+		badRequest(w, err)
+	}
 }
 
 func (s *Server) mutateProjectConfig(w http.ResponseWriter, mutate func(cfg *config.Config)) {
-	if _, err := s.mutateConfig(mutate); err != nil {
+	if _, err := s.mutateConfig(func(cfg *config.Config) error { mutate(cfg); return nil }); err != nil {
 		failConfig(w, err)
 		return
 	}

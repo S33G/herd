@@ -40,11 +40,19 @@ type Server struct {
 	web     string
 	mux     *http.ServeMux
 
-	cfgMu  sync.RWMutex
-	home   string
-	cfg    config.Config
-	hasCfg bool
-	debug  DebugHooks
+	cfgMu    sync.RWMutex
+	home     string
+	cfg      config.Config
+	hasCfg   bool
+	onConfig func(config.Config)
+	debug    DebugHooks
+
+	// cfgWriteMu is held across every config load, change, save and
+	// apply, so concurrent edits can't save over each other.
+	cfgWriteMu sync.Mutex
+	// spaceMu serialises space changes, which edit the config and then
+	// the items that name the space.
+	spaceMu sync.Mutex
 }
 
 // SetWeb records the web UI's address for health checks to report. Call
