@@ -240,6 +240,8 @@ func (s *Server) tool(ctx context.Context, name string, raw json.RawMessage) (an
 	}
 	what := map[string]string{"plan": "plan", "note": "note"}[req.Kind]
 	switch {
+	case got.Matched:
+		return text(fmt.Sprintf("Herd saved this plan as a note (%s) under the task already on this branch, so there's one task for the work. Report again with the same key to update it.", got.Item.ShortID), false), nil
 	case got.Kept:
 		return text(fmt.Sprintf("Herd kept this as a note (%s), because a person has edited it in Herd since your last report.", got.Item.ShortID), false), nil
 	case got.Created:

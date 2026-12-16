@@ -121,3 +121,50 @@ func TestPlansSeenInAToolAreAutoRecorded(t *testing.T) {
 		t.Fatalf("noticed after dismiss = %d", len(auto))
 	}
 }
+
+func TestAToolsPlanOnABranchWithATaskBecomesANoteUnderIt(t *testing.T) {
+	r := newRigWith(t, func(o *core.Options) { o.MCP = true })
+	ctx := t.Context()
+	mine, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API", Body: "my words\n", Links: map[string]string{"repo": "/code/r", "branch": "feat/ops"}})
+	plan := contract.Event{Kind: contract.EventPlan, Tool: "claude", Session: "s1", Title: "Wire the routes", Text: "- [ ] routes", Repo: "/code/r", Branch: "feat/ops"}
+	got, err := r.core.Report(ctx, plan)
+	if err != nil || !got.Matched || got.Item.Type != item.Note || got.Item.Parent != mine.ID.String() ||
+		got.Item.Author != "tool:claude" || !strings.Contains(got.Item.Body, "- [ ] routes") {
+		t.Fatalf("report = %+v, %v", got, err)
+	}
+	// The tool's next report updates its note; the person's task is untouched.
+	plan.Text = "- [x] routes"
+	again, err := r.core.Report(ctx, plan)
+	if err != nil || again.Item.ID != got.Item.ID || !strings.Contains(again.Item.Body, "- [x] routes") {
+		t.Fatalf("again = %+v, %v", again, err)
+	}
+	now, _ := r.core.Get(ctx, mine.ShortID())
+	if now.Title != "Ops API" || now.Body != "my words\n" {
+		t.Fatalf("the person's task changed: %+v", now)
+	}
+	tasks, _ := r.core.List(ctx, contract.Filter{Type: item.Task})
+	if len(tasks) != 1 {
+		t.Fatalf("a parallel task was made: %d tasks", len(tasks))
+	}
+}
+
+func TestAToolsPlanStillMakesATaskWhenNothingElseOwnsTheBranch(t *testing.T) {
+	r := newRigWith(t, func(o *core.Options) { o.MCP = true })
+	ctx := t.Context()
+	// The tool's own earlier task, a finished task and one on main don't count.
+	_, _ = r.core.Report(ctx, contract.Event{Kind: contract.EventPlan, Tool: "claude", Session: "s1", Title: "One", Text: "a", Repo: "/code/r", Branch: "feat/ops"})
+	done, _ := r.core.Add(ctx, core.AddRequest{Title: "Old", Links: map[string]string{"repo": "/code/r", "branch": "feat/old"}})
+	_, _ = r.core.Move(ctx, done.ShortID(), lifecycle.Moving, "")
+	_, _ = r.core.Move(ctx, done.ShortID(), lifecycle.Done, "")
+	_, _ = r.core.Add(ctx, core.AddRequest{Title: "Main work", Links: map[string]string{"repo": "/code/r", "branch": "main"}})
+	for _, ev := range []contract.Event{
+		{Kind: contract.EventPlan, Tool: "claude", Session: "s2", Title: "Two", Text: "b", Repo: "/code/r", Branch: "feat/ops"},
+		{Kind: contract.EventPlan, Tool: "claude", Session: "s3", Title: "Three", Text: "c", Repo: "/code/r", Branch: "feat/old"},
+		{Kind: contract.EventPlan, Tool: "claude", Session: "s4", Title: "Four", Text: "d", Repo: "/code/r", Branch: "main"},
+	} {
+		got, err := r.core.Report(ctx, ev)
+		if err != nil || got.Matched || got.Item.Type != item.Task || !got.Created {
+			t.Fatalf("%s: %+v, %v", ev.Title, got, err)
+		}
+	}
+}

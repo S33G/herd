@@ -279,6 +279,9 @@ type ReportReply struct {
 	Item    Item `json:"item"`
 	Created bool `json:"created"`
 	Kept    bool `json:"kept"` // a person's edit was kept; the update is a note under it
+	// Matched is true when a task was already open on the plan's repo and
+	// branch, so the plan became a note under it.
+	Matched bool `json:"matched,omitempty"`
 }
 
 // AutoCard is the one "Herd noticed" card: every auto-recorded task not

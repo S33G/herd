@@ -785,7 +785,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, ReportReply{Item: FromItem(got.Item), Created: got.Created, Kept: got.Kept})
+	reply(w, http.StatusOK, ReportReply{Item: FromItem(got.Item), Created: got.Created, Kept: got.Kept, Matched: got.Matched})
 }
 
 func (s *Server) meshStatus(w http.ResponseWriter, r *http.Request) {

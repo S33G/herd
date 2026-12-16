@@ -28,6 +28,10 @@ type Draft struct {
 // mainBranches never get a task of their own: work there is everyone's.
 var mainBranches = map[string]bool{"main": true, "master": true, "trunk": true, "develop": true, "HEAD": true}
 
+// MainBranch says whether a branch is one everyone shares, such as main,
+// so work there belongs to no one task.
+func MainBranch(b string) bool { return mainBranches[b] }
+
 // Detect says whether an event with no task behind it should become one:
 // a new repo, a new branch, or a push.
 func Detect(ev contract.Event) (Draft, bool) {
