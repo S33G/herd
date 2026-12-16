@@ -64,7 +64,9 @@ func lastActivity(it item.Item, act map[string]time.Time) time.Time {
 
 // Sweep moves Doing tasks that have been quiet for their timeout (the
 // task's own, else its repo's, else the default) to Going
-// cold, with a breadcrumb, and returns them. Each can be undone once.
+// cold, with a breadcrumb of where they got to, and returns them. Each can
+// be undone once. A breadcrumb a person wrote is never replaced; one Herd
+// wrote is refreshed.
 func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 	entries, err := c.Entries(ctx)
 	if err != nil {
@@ -90,15 +92,26 @@ func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 			continue
 		}
 		prev := it.State
+		crumb := c.breadcrumb(ctx, it, e.LastActivity)
+		ours, err := c.ownBreadcrumb(ctx, it.ID.String())
+		if err != nil {
+			return moved, err
+		}
+		wrote := false
 		swept, err := c.Update(ctx, it.ID.String(), func(i *item.Item) error {
 			i.State = lifecycle.GoingCold
-			if i.Breadcrumb == "" {
-				i.Breadcrumb = "quiet since " + e.LastActivity.Format("2 Jan 15:04")
+			if ours(i.Breadcrumb) {
+				i.Breadcrumb, wrote = crumb, true
 			}
 			return nil
 		})
 		if err != nil {
 			return moved, err
+		}
+		if wrote {
+			if err := c.state.SetAutoBreadcrumb(ctx, it.ID.String(), crumb, now); err != nil {
+				return moved, err
+			}
 		}
 		if err := c.state.RecordSweep(ctx, it.ID.String(), prev, now); err != nil {
 			return moved, err
