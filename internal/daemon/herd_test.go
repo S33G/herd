@@ -109,3 +109,33 @@ func TestRepoConfigOverridesTheMachineTimeout(t *testing.T) {
 		}
 	}
 }
+
+// TestProjectSpacePinAppliesWithoutRestart pins a repo to a space through
+// the API; a new item for that repo must land in the space straight away.
+func TestProjectSpacePinAppliesWithoutRestart(t *testing.T) {
+	home := shortHome(t)
+	repo := t.TempDir()
+	clk := clock.NewFake(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = daemon.Run(ctx, daemon.Options{Home: home, Clock: clk, Version: "t"}) }()
+	c := api.Dial(daemon.SocketPath(home))
+	waitUp(t, c)
+	if _, err := c.SetProjectSpace(t.Context(), repo, "work"); err != nil {
+		t.Fatal(err)
+	}
+	it, err := c.Add(t.Context(), api.AddRequest{Title: "in the pinned repo", Links: map[string]string{"repo": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(it.Spaces) != 1 || it.Spaces[0] != "work" {
+		t.Fatalf("spaces = %v, want [work]", it.Spaces)
+	}
+	if _, err := c.SetProjectSpace(t.Context(), repo, ""); err != nil {
+		t.Fatal(err)
+	}
+	it, _ = c.Add(t.Context(), api.AddRequest{Title: "after the pin went", Links: map[string]string{"repo": repo}})
+	if len(it.Spaces) != 0 {
+		t.Fatalf("spaces after unpinning = %v, want none", it.Spaces)
+	}
+}

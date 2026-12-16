@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"herd/internal/config"
 	"herd/internal/core"
 	"herd/internal/item"
@@ -357,22 +359,31 @@ func needsDaemonRestart(oldCfg, newCfg config.Config) bool {
 	// Pinned projects are pure UI ordering and never need a daemon restart.
 	oldGit, newGit := oldCfg.Git, newCfg.Git
 	oldGit.Pinned, newGit.Pinned = nil, nil
+	// Spaces and project pins apply live: the daemon's space inheritance
+	// follows OnConfigApplied.
 	return oldCfg.Modules.Discovery != newCfg.Modules.Discovery ||
 		oldCfg.Modules.FileSave != newCfg.Modules.FileSave ||
 		oldCfg.Modules.LooseEnds != newCfg.Modules.LooseEnds ||
 		oldCfg.Modules.LocalLLM != newCfg.Modules.LocalLLM ||
-		!reflect.DeepEqual(oldCfg.Scan, newCfg.Scan) ||
-		!reflect.DeepEqual(oldGit, newGit) ||
-		!reflect.DeepEqual(oldCfg.Saves, newCfg.Saves) ||
-		!reflect.DeepEqual(oldCfg.Web, newCfg.Web) ||
-		!reflect.DeepEqual(oldCfg.Metrics, newCfg.Metrics) ||
-		!reflect.DeepEqual(oldCfg.Mesh, newCfg.Mesh) ||
-		!reflect.DeepEqual(oldCfg.LLM, newCfg.LLM) ||
-		!reflect.DeepEqual(oldCfg.Sources, newCfg.Sources) ||
-		// The daemon's space inheritance reads the config it was built
-		// with, so space changes only take effect after a restart.
-		!reflect.DeepEqual(oldCfg.Spaces, newCfg.Spaces) ||
-		!reflect.DeepEqual(oldCfg.ProjectSpaces, newCfg.ProjectSpaces)
+		!sameSetting(oldCfg.Scan, newCfg.Scan) ||
+		!sameSetting(oldGit, newGit) ||
+		!sameSetting(oldCfg.Saves, newCfg.Saves) ||
+		!sameSetting(oldCfg.Web, newCfg.Web) ||
+		!sameSetting(oldCfg.Metrics, newCfg.Metrics) ||
+		!sameSetting(oldCfg.Mesh, newCfg.Mesh) ||
+		!sameSetting(oldCfg.LLM, newCfg.LLM) ||
+		!sameSetting(oldCfg.Sources, newCfg.Sources)
+}
+
+// sameSetting compares two config sections as they would be written, so
+// an empty list and a missing one count as the same.
+func sameSetting(a, b any) bool {
+	ya, errA := yaml.Marshal(a)
+	yb, errB := yaml.Marshal(b)
+	if errA != nil || errB != nil {
+		return reflect.DeepEqual(a, b)
+	}
+	return string(ya) == string(yb)
 }
 
 func formatOptDuration(d item.Duration) string {

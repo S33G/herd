@@ -83,6 +83,13 @@ func TestConfigEndpointGetAndUpdate(t *testing.T) {
 		t.Fatalf("on disk = %+v, %v", disk, err)
 	}
 
+	// Spaces and project pins apply live.
+	upd.Spaces = map[string][]string{"work": {"/code/work"}}
+	upd.ProjectSpaces = map[string]string{"/code/app": "work"}
+	if res, err := c.UpdateConfig(ctx, api.UpdateConfigRequest{Config: &upd}); err != nil || res.RestartRequired {
+		t.Fatalf("spaces update = %+v, %v; want no restart", res, err)
+	}
+
 	// Toggling discovery marks RestartRequired = true.
 	upd.Modules.Discovery = true
 	res2, err := c.UpdateConfig(ctx, api.UpdateConfigRequest{Config: &upd})

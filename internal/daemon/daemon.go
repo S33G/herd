@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -145,10 +146,15 @@ func Run(ctx context.Context, o Options) error {
 	}
 	plugins := loadPlugins(ctx, cfg, logf)
 	targets := plugins.handoffs
+	// Space inheritance follows config saved through the API, so a new
+	// project pin applies to new items without a restart.
+	var liveSpaces atomic.Pointer[config.Config]
+	initial := spaceSettings(cfg)
+	liveSpaces.Store(&initial)
 	opts := core.Options{
 		Clock: o.Clock, Store: store, Index: ix, State: sdb,
 		DoingTimeout: time.Duration(cfg.Board.DoingTimeout), ActivityOn: cfg.Board.ActivityOn,
-		SpacesFor:      func(p string) []string { return spacesFor(cfg, p) },
+		SpacesFor:      func(p string) []string { return spacesFor(*liveSpaces.Load(), p) },
 		FindRepos:      findRepos(cfg),
 		QuickCapture:   cfg.Modules.QuickCapture,
 		Timebox:        cfg.Modules.Timebox,
@@ -221,6 +227,10 @@ func Run(ctx context.Context, o Options) error {
 	} else {
 		apiHandler.SetConfig(o.Home, cfg)
 	}
+	apiHandler.OnConfigApplied(func(next config.Config) {
+		sp := spaceSettings(next)
+		liveSpaces.Store(&sp)
+	})
 	apiHandler.SetDebug(api.DebugHooks{
 		Home: o.Home,
 		Logs: logBuf.Lines,
@@ -709,6 +719,24 @@ func (r repoSettings) timeout(cfg config.Config) time.Duration {
 // spacesFor gives a folder the space pinned to its project, or failing that
 // the spaces the machine config maps it to, or the default spaces in its
 // repo's .herd/config.yaml. An explicit project space wins.
+// spaceSettings keeps just the parts of cfg that space inheritance reads,
+// with folder paths expanded, as a copy that shares nothing with cfg.
+func spaceSettings(cfg config.Config) config.Config {
+	out := config.Config{
+		Spaces:        make(map[string][]string, len(cfg.Spaces)),
+		ProjectSpaces: make(map[string]string, len(cfg.ProjectSpaces)),
+	}
+	for name, dirs := range cfg.Spaces {
+		ds := make([]string, len(dirs))
+		for i, d := range dirs {
+			ds[i] = config.ExpandHome(d)
+		}
+		out.Spaces[name] = ds
+	}
+	maps.Copy(out.ProjectSpaces, cfg.ProjectSpaces)
+	return out
+}
+
 func spacesFor(cfg config.Config, p string) []string {
 	p = config.ExpandHome(p)
 	if sp := cfg.ProjectSpace(p); sp != "" {
