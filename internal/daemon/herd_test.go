@@ -92,7 +92,11 @@ func TestRepoConfigOverridesTheMachineTimeout(t *testing.T) {
 	for {
 		got, _ := c.Get(t.Context(), it.ShortID)
 		if got.State == "going_cold" {
-			if clk.Now().Sub(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)) > 4*time.Hour {
+			// The repo's 2h timeout must win over the machine's 72h
+			// default. The bound is loose because the sweep reads the
+			// repo with real git for its breadcrumb while this loop keeps
+			// advancing the fake clock.
+			if clk.Now().Sub(time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)) > 24*time.Hour {
 				t.Fatalf("swept only at %v", clk.Now())
 			}
 			return
