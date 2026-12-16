@@ -111,7 +111,9 @@ herd add "Price tracker spike"
 herd tui
 ```
 
-Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off, `herd send <task> clipboard` to hand a plan to another tool, `herd graph` for each open plan by repo with who made it, and `herd recap` for the week as Markdown. The web UI's Graph button shows the same picture, with Send to tool on each plan.
+Run `herd add` inside a repo and the task is linked to that repo and branch (never main, master or trunk), so commits there move it along. `--here=false` leaves it unlinked.
+
+Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off (or just `herd resume` inside a repo, for the task on the branch you're in), `herd send <task> clipboard` to hand a plan to another tool, `herd graph` for each open plan by repo with who made it, and `herd recap` for the week as Markdown. The web UI's Graph button shows the same picture, with Send to tool on each plan.
 
 **On a home-lab box**, as a mesh node:
 
