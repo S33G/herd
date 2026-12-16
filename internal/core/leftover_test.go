@@ -55,3 +55,27 @@ func TestLeftoversBecomeLooseEndsAndGoWhenTheWorkDoes(t *testing.T) {
 		t.Fatalf("after the stash went = %+v", les)
 	}
 }
+
+func TestLeftoversOnAnOpenTasksBranchAreNotLooseEnds(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	_, _ = r.core.Add(ctx, core.AddRequest{Title: "Ops", Links: map[string]string{"repo": "/code/x", "branch": "feat/ops"}})
+	old := r.clock.Now().Add(-40 * 24 * time.Hour)
+	found := []leftover.Finding{
+		{Kind: leftover.KindUnpushed, Key: "branch:feat/ops", Branch: "feat/ops", Since: old},
+		{Kind: leftover.KindStaleWorktree, Key: "worktree:/code/x-ops", Branch: "feat/ops", Worktree: "/code/x-ops", Since: old},
+		{Kind: leftover.KindMergedWorktree, Key: "worktree:/code/x-old", Branch: "feat/ops", Worktree: "/code/x-old", Since: old},
+		{Kind: leftover.KindUnpushed, Key: "branch:spike", Branch: "spike", Since: old},
+	}
+	if err := r.core.RecordLeftovers(ctx, "/code/x", found); err != nil {
+		t.Fatal(err)
+	}
+	les, _ := r.core.LooseEnds(ctx)
+	kinds := map[string]bool{}
+	for _, le := range les {
+		kinds[le.Kind+" "+le.Branch] = true
+	}
+	if len(les) != 2 || !kinds["merged_worktree feat/ops"] || !kinds["unpushed spike"] {
+		t.Fatalf("loose ends = %+v", les)
+	}
+}
