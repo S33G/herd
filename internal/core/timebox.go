@@ -48,17 +48,10 @@ func (c *Core) StartTimebox(ctx context.Context, ref string, d time.Duration) (s
 	if d <= 0 {
 		return state.Timebox{}, errors.New("how long? give the box a length, such as 25m")
 	}
-	boxes, err := c.state.Timeboxes(ctx)
-	if err != nil {
+	if err := c.oneAtATime(ctx, it.ID.String()); err != nil {
 		return state.Timebox{}, err
 	}
 	now := c.clock.Now()
-	for _, b := range boxes {
-		if b.ID != it.ID.String() && b.Running() && b.Remaining(now) > 0 {
-			other, _ := c.Get(ctx, b.ID)
-			return state.Timebox{}, fmt.Errorf("%q already has a time box running; pause or cancel it first", other.Title)
-		}
-	}
 	if time.Duration(it.Timebox) != d {
 		if it, err = c.Update(ctx, it.ID.String(), func(i *item.Item) error { i.Timebox = item.Duration(d); return nil }); err != nil {
 			return state.Timebox{}, err
@@ -124,8 +117,11 @@ func (c *Core) PauseTimebox(ctx context.Context, ref string) (state.Timebox, err
 func (c *Core) ResumeTimebox(ctx context.Context, ref string) (state.Timebox, error) {
 	c.boxMu.Lock()
 	defer c.boxMu.Unlock()
-	_, b, err := c.box(ctx, ref)
+	it, b, err := c.box(ctx, ref)
 	if err != nil {
+		return b, err
+	}
+	if err := c.oneAtATime(ctx, it.ID.String()); err != nil {
 		return b, err
 	}
 	b = b.Resume(c.clock.Now())
@@ -223,3 +219,20 @@ func (c *Core) answerTimesUp(ctx context.Context, it item.Item, b state.Timebox,
 
 // Now is the core's time, so clients count time boxes down on the same clock.
 func (c *Core) Now() time.Time { return c.clock.Now() }
+
+// oneAtATime refuses a box for id while another task's box is running.
+// Callers hold boxMu.
+func (c *Core) oneAtATime(ctx context.Context, id string) error {
+	boxes, err := c.state.Timeboxes(ctx)
+	if err != nil {
+		return err
+	}
+	now := c.clock.Now()
+	for _, b := range boxes {
+		if b.ID != id && b.Running() && b.Remaining(now) > 0 {
+			other, _ := c.Get(ctx, b.ID)
+			return fmt.Errorf("%q already has a time box running; pause or cancel it first", other.Title)
+		}
+	}
+	return nil
+}

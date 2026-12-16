@@ -130,3 +130,28 @@ func TestTimesUpLandsAfterTheNextSave(t *testing.T) {
 		t.Fatalf("after the save = %+v %v", n, ok)
 	}
 }
+
+func TestResumingABoxWaitsForTheRunningOne(t *testing.T) {
+	r := boxRig(t, false)
+	ctx := t.Context()
+	a, _ := r.core.Add(ctx, core.AddRequest{Title: "First"})
+	b, _ := r.core.Add(ctx, core.AddRequest{Title: "Second"})
+	if _, err := r.core.StartTimebox(ctx, a.ShortID(), 25*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.core.PauseTimebox(ctx, a.ShortID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.core.StartTimebox(ctx, b.ShortID(), 25*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.core.ResumeTimebox(ctx, a.ShortID()); err == nil {
+		t.Fatal("resumed a box while another one runs")
+	}
+	if err := r.core.CancelTimebox(ctx, b.ShortID()); err != nil {
+		t.Fatal(err)
+	}
+	if box, err := r.core.ResumeTimebox(ctx, a.ShortID()); err != nil || !box.Running() {
+		t.Fatalf("resume after the other stopped = %+v %v", box, err)
+	}
+}
