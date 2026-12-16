@@ -9,11 +9,16 @@ import (
 	"herd/internal/item"
 )
 
-// RepoReader is what resume reads from a repo. *git.Repo is one.
+// RepoReader is what Herd reads from a repo for resume, breadcrumbs and
+// finishing merged work. Every method only reads. *git.Repo is one.
 type RepoReader interface {
 	Snapshot(ctx context.Context) (git.Snapshot, error)
 	Commits(ctx context.Context, tips, exclude []string, limit int) ([]git.Commit, error)
 	Changes(ctx context.Context) ([]git.Change, error)
+	// Merged lists the local branches contained in into.
+	Merged(ctx context.Context, into string) ([]string, error)
+	// OnFirstParent says whether commit is on tip's first-parent line.
+	OnFirstParent(ctx context.Context, tip, commit string) (bool, error)
 }
 
 // resumeCommits is how many recent commits the resume view shows.

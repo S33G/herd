@@ -51,7 +51,8 @@ type Options struct {
 	TimeoutFor func(repo string) time.Duration
 	// SessionResume switches on the "pick up where you left off" view.
 	SessionResume bool
-	// OpenRepo opens a repo for the resume view. Nil means repos aren't read.
+	// OpenRepo opens a repo, read-only, for the resume view, breadcrumbs and
+	// finishing tasks whose branch is merged. Nil means repos aren't read.
 	OpenRepo func(ctx context.Context, path string) (RepoReader, error)
 	// Timebox switches on time boxes.
 	Timebox bool

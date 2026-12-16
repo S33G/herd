@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"herd/internal/clock"
 	"herd/internal/contract"
 	"herd/internal/core"
+	"herd/internal/git"
 )
 
 // eventsRig is a server over a core with the given options, with its live
@@ -136,5 +138,48 @@ func TestRemovedItemsAreAnnouncedOnce(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("never saw the marker; removed %d times", removed)
 		}
+	}
+}
+
+// mergedRepo is a repo where feat/ops was merged into main with a merge
+// commit.
+type mergedRepo struct{}
+
+func (mergedRepo) Snapshot(context.Context) (git.Snapshot, error) {
+	return git.Snapshot{Path: "/code/x", Branch: "main", Branches: []git.Branch{
+		{Name: "main", Head: "m2"}, {Name: "feat/ops", Head: "f1"},
+	}}, nil
+}
+
+func (mergedRepo) Commits(context.Context, []string, []string, int) ([]git.Commit, error) {
+	return nil, nil
+}
+
+func (mergedRepo) Changes(context.Context) ([]git.Change, error) { return nil, nil }
+
+func (mergedRepo) Merged(context.Context, string) ([]string, error) {
+	return []string{"feat/ops", "main"}, nil
+}
+
+func (mergedRepo) OnFirstParent(_ context.Context, _, commit string) (bool, error) {
+	return commit != "f1", nil
+}
+
+func TestAFinishedTaskIsStreamedWithItsMerge(t *testing.T) {
+	co, c, events := eventsRig(t, func(o *core.Options) {
+		o.OpenRepo = func(context.Context, string) (core.RepoReader, error) { return mergedRepo{}, nil }
+	})
+	ctx := t.Context()
+	it, _ := c.Add(ctx, api.AddRequest{Title: "Ops", Links: map[string]string{"repo": "/code/x", "branch": "feat/ops"}})
+	if _, err := c.Move(ctx, it.ID, "moving", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := co.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ev := waitEvent(t, events, "item.finished", it.ID)
+	if ev.Item == nil || ev.Item.State != "done" || ev.From != "moving" ||
+		ev.Cause != "merged" || ev.Branch != "feat/ops" || ev.Repo != "/code/x" {
+		t.Fatalf("got %+v", ev)
 	}
 }

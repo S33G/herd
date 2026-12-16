@@ -67,7 +67,8 @@ func lastActivity(it item.Item, act map[string]time.Time) time.Time {
 // cold, with a breadcrumb of where they got to, and returns them. Each can
 // be undone once. A breadcrumb a person wrote is never replaced; one Herd
 // wrote is refreshed. Parked tasks whose return date has come go back to
-// Moving first.
+// Moving first, and tasks whose branch is merged go to Done (see
+// finishMerged) rather than cold.
 func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 	entries, err := c.Entries(ctx)
 	if err != nil {
@@ -77,10 +78,14 @@ func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 	if err := c.returnParked(ctx, entries, now); err != nil {
 		return nil, err
 	}
+	finished, err := c.finishMerged(ctx, entries)
+	if err != nil {
+		return nil, err
+	}
 	var moved []item.Item
 	for _, e := range entries {
 		it := e.Item
-		if it.Type != item.Task || it.State.Column() != lifecycle.Doing {
+		if it.Type != item.Task || it.State.Column() != lifecycle.Doing || finished[it.ID] {
 			continue
 		}
 		timeout := c.RuntimeConfig().DoingTimeout
@@ -127,8 +132,8 @@ func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 }
 
 // Undo puts a task Herd moved by itself back where it was: a swept task
-// back in Doing with its timeout restarted, or a task a commit started
-// back where it waited.
+// back in Doing with its timeout restarted, a task a commit started back
+// where it waited, or a task a merge finished back in Doing.
 func (c *Core) Undo(ctx context.Context, ref string) (item.Item, error) {
 	it, err := c.Get(ctx, ref)
 	if err != nil {
