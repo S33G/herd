@@ -154,14 +154,28 @@ func (a Ages) withDefaults() Ages {
 	return a
 }
 
-// mainBranch guesses the branch work is merged into.
-func mainBranch(snap git.Snapshot) string {
-	for _, want := range []string{"main", "master", "trunk"} {
+// trunkNames are the local branch names Herd treats as a repo's main line,
+// most preferred first.
+var trunkNames = []string{"main", "master", "trunk"}
+
+// Trunk is the repo's main line: the first local branch named main,
+// master or trunk, in that order, or "" when it has none. Unlike the
+// guess leftovers use, it never falls back to whatever is checked out.
+func Trunk(snap git.Snapshot) string {
+	for _, want := range trunkNames {
 		for _, b := range snap.Branches {
 			if b.Name == want {
 				return want
 			}
 		}
+	}
+	return ""
+}
+
+// mainBranch guesses the branch work is merged into.
+func mainBranch(snap git.Snapshot) string {
+	if t := Trunk(snap); t != "" {
+		return t
 	}
 	return snap.Branch
 }

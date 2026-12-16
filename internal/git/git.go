@@ -173,6 +173,32 @@ func (r *Repo) Merged(ctx context.Context, into string) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// OnFirstParent reports whether commit is on tip's first-parent history:
+// tip itself, its first parent, that commit's first parent and so on. A
+// branch merged into tip with a merge commit is reachable from tip but not
+// on this line; a branch made from tip that never had commits of its own
+// is. It walks tip's first parents until it meets an ancestor of commit,
+// then checks that the commit it stopped at is commit itself.
+func (r *Repo) OnFirstParent(ctx context.Context, tip, commit string) (bool, error) {
+	want, err := r.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", commit+"^{commit}")
+	if err != nil {
+		return false, err
+	}
+	out, err := r.run(ctx, "rev-list", "--count", "--first-parent", tip, "^"+strings.TrimSpace(want), "--")
+	if err != nil {
+		return false, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return false, err
+	}
+	at, err := r.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", fmt.Sprintf("%s~%d^{commit}", tip, n))
+	if err != nil {
+		return false, nil // tip's first-parent line ended before reaching commit
+	}
+	return strings.TrimSpace(at) == strings.TrimSpace(want), nil
+}
+
 // Recent lists the hashes of up to limit commits reachable from tip,
 // newest first.
 func (r *Repo) Recent(ctx context.Context, tip string, limit int) ([]string, error) {
