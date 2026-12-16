@@ -22,6 +22,7 @@ import (
 
 	"herd/internal/contract"
 	"herd/internal/item"
+	"herd/internal/store/feed"
 )
 
 // Dir is a Store backed by one folder of item files.
@@ -34,7 +35,7 @@ type Dir struct {
 	sums     map[string][32]byte // path -> content hash, for change detection
 	own      map[string][32]byte // path -> hash of what Herd last wrote
 	problems map[string]error
-	watchers map[chan contract.Change]struct{}
+	feed     *feed.Feed
 }
 
 // Open reads every item file in root, creating root if needed.
@@ -49,7 +50,7 @@ func Open(root string) (*Dir, error) {
 		sums:     map[string][32]byte{},
 		own:      map[string][32]byte{},
 		problems: map[string]error{},
-		watchers: map[chan contract.Change]struct{}{},
+		feed:     feed.New(feedLimit),
 	}
 	if err := d.Rescan(); err != nil {
 		return nil, err
@@ -154,20 +155,14 @@ func (d *Dir) List(_ context.Context, f contract.Filter) ([]item.Item, error) {
 	return out, nil
 }
 
-// Watch implements contract.Store.
+// feedLimit is how many unread changes a watcher may have before it is
+// told to resync instead.
+const feedLimit = 1024
+
+// Watch implements contract.Store. A watcher that falls too far behind
+// gets a contract.ChangeResync in place of the changes it missed.
 func (d *Dir) Watch(ctx context.Context) (<-chan contract.Change, error) {
-	ch := make(chan contract.Change, 256)
-	d.mu.Lock()
-	d.watchers[ch] = struct{}{}
-	d.mu.Unlock()
-	go func() {
-		<-ctx.Done()
-		d.mu.Lock()
-		delete(d.watchers, ch)
-		close(ch)
-		d.mu.Unlock()
-	}()
-	return ch, nil
+	return d.feed.Watch(ctx), nil
 }
 
 // IsOwnWrite reports whether the file at path holds exactly what Herd last
@@ -262,14 +257,7 @@ func (d *Dir) Rescan() error {
 	return nil
 }
 
-func (d *Dir) notify(c contract.Change) {
-	for ch := range d.watchers {
-		select {
-		case ch <- c:
-		default:
-		}
-	}
-}
+func (d *Dir) notify(c contract.Change) { d.feed.Publish(c) }
 
 func fileExists(p string) bool {
 	_, err := os.Stat(p)

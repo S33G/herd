@@ -2,6 +2,8 @@ package fsstore_test
 
 import (
 	"bytes"
+	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,5 +208,46 @@ func TestAFolderThatVanishesEmptiesTheStore(t *testing.T) {
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatal("rescan recreated the folder")
+	}
+}
+
+// TestASlowWatcherIsToldToResync writes far more items than a watcher's
+// backlog holds without reading; the watcher must be told to resync rather
+// than silently miss changes.
+func TestASlowWatcherIsToldToResync(t *testing.T) {
+	s := open(t, t.TempDir())
+	ch, err := s.Watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	var last item.Item
+	for i := range 1100 {
+		it, err := item.New(clk, rand.Reader, item.Task, fmt.Sprintf("task %d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Put(t.Context(), it); err != nil {
+			t.Fatal(err)
+		}
+		last = it
+	}
+	resynced := false
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case c := <-ch:
+			if c.Op == contract.ChangeResync {
+				resynced = true
+			}
+			if c.ID == last.ID {
+				if !resynced {
+					t.Fatal("changes were dropped with no resync")
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("never saw the last change")
+		}
 	}
 }

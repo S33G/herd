@@ -240,10 +240,13 @@ func (f Filter) Match(it item.Item) bool {
 // ChangeOp is what happened to a stored item.
 type ChangeOp string
 
-// Change operations.
+// Change operations. ChangeResync says changes were lost, say to a slow
+// watcher, so the watcher should re-read everything; its ID and Item are
+// zero.
 const (
 	ChangePut    ChangeOp = "put"
 	ChangeRemove ChangeOp = "remove"
+	ChangeResync ChangeOp = "resync"
 )
 
 // Change is one stored item changing.

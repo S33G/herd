@@ -279,8 +279,24 @@ func (c *Core) follow(ctx context.Context, changes <-chan contract.Change) {
 		case contract.ChangeRemove:
 			_ = c.index.Delete(ctx, ch.ID)
 			c.subs.publish(Event{Kind: ItemRemoved, ID: ch.ID})
+		case contract.ChangeResync:
+			c.resync(ctx)
 		}
 	}
+}
+
+// resync re-reads every item after the store lost changes: it logs any
+// moves it missed, rebuilds the index and tells subscribers to re-read.
+func (c *Core) resync(ctx context.Context) {
+	all, err := c.store.List(ctx, contract.Filter{})
+	if err != nil {
+		return
+	}
+	for _, it := range all {
+		c.noteState(ctx, it)
+	}
+	_ = c.index.Rebuild(ctx, all)
+	c.subs.publish(Event{Kind: ItemChanged})
 }
 
 // AddRequest is a new task or note.

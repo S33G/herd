@@ -17,6 +17,7 @@ import (
 
 	"herd/internal/contract"
 	"herd/internal/item"
+	"herd/internal/store/feed"
 	"herd/internal/store/fsstore"
 )
 
@@ -28,9 +29,9 @@ type Store struct {
 	ctx     context.Context
 	primary *fsstore.Dir
 
-	mu       sync.Mutex
-	mounts   map[string][]*mount // repo root -> its item folders
-	watchers map[chan contract.Change]struct{}
+	mu     sync.Mutex
+	mounts map[string][]*mount // repo root -> its item folders
+	feed   *feed.Feed
 }
 
 type mount struct {
@@ -41,7 +42,7 @@ type mount struct {
 // New returns a Store whose new items go to primary. Its watches end with
 // ctx.
 func New(ctx context.Context, primary *fsstore.Dir) *Store {
-	s := &Store{ctx: ctx, primary: primary, mounts: map[string][]*mount{}, watchers: map[chan contract.Change]struct{}{}}
+	s := &Store{ctx: ctx, primary: primary, mounts: map[string][]*mount{}, feed: feed.New(feedLimit)}
 	s.forward(ctx, primary)
 	return s
 }
@@ -64,16 +65,11 @@ func (s *Store) forward(ctx context.Context, d *fsstore.Dir) {
 	}()
 }
 
-func (s *Store) notify(c contract.Change) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for ch := range s.watchers {
-		select {
-		case ch <- c:
-		default:
-		}
-	}
-}
+// feedLimit is how many unread changes a watcher may have before it is
+// told to resync instead.
+const feedLimit = 1024
+
+func (s *Store) notify(c contract.Change) { s.feed.Publish(c) }
 
 // Sync mounts the .herd folders of the given repos, re-reads the ones
 // already mounted (picking up edits such as a git pull), and unmounts
@@ -282,20 +278,11 @@ func (s *Store) List(ctx context.Context, f contract.Filter) ([]item.Item, error
 	return out, nil
 }
 
-// Watch implements contract.Store.
+// Watch implements contract.Store. A watcher that falls too far behind
+// gets a contract.ChangeResync in place of the changes it missed; a
+// folder's own resync is passed on the same way.
 func (s *Store) Watch(ctx context.Context) (<-chan contract.Change, error) {
-	ch := make(chan contract.Change, 256)
-	s.mu.Lock()
-	s.watchers[ch] = struct{}{}
-	s.mu.Unlock()
-	go func() {
-		<-ctx.Done()
-		s.mu.Lock()
-		delete(s.watchers, ch)
-		close(ch)
-		s.mu.Unlock()
-	}()
-	return ch, nil
+	return s.feed.Watch(ctx), nil
 }
 
 // Path returns the file an item lives in.
