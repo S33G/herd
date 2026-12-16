@@ -4,9 +4,20 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"herd/internal/api"
+	"herd/internal/clock"
+	"herd/internal/core"
+	"herd/internal/index"
+	"herd/internal/state"
+	"herd/internal/store/fsstore"
 	"herd/internal/web"
 )
 
@@ -33,6 +44,8 @@ func TestThePageAndItsFilesAreServed(t *testing.T) {
 		"/":        "text/html; charset=utf-8",
 		"/app.js":  "text/javascript; charset=utf-8",
 		"/app.css": "text/css; charset=utf-8",
+		"/dom.js":  "text/javascript; charset=utf-8",
+		"/lib.js":  "text/javascript; charset=utf-8",
 	} {
 		rec := do(t, h, http.MethodGet, path, "127.0.0.1:7070", nil)
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != want {
@@ -93,55 +106,178 @@ func TestCrossSiteChangesAreRefused(t *testing.T) {
 	}
 }
 
-func TestThePageUsesOnlyEndpointsTheAPIHas(t *testing.T) {
+// get fetches one of the page's files through the handler.
+func get(t *testing.T, path string) string {
+	t.Helper()
 	h := web.Handler(fakeAPI, web.Options{Addr: "127.0.0.1:7070"})
-	js := do(t, h, http.MethodGet, "/app.js", "127.0.0.1:7070", nil).Body.String()
-	for _, path := range []string{
-		"/v1/board", "/v1/events", "/v1/nudge", "/v1/loose-ends", "/v1/loose-ends/dismiss-repo",
-		"/v1/items", "/move", "/undo", "/answer", "/export",
-		"/v1/churn", "/v1/graph", "/v1/conflicts", "/resolve", "/v1/drift",
-		"/v1/search", "/v1/capture", "/promote", "/file", "/v1/auto", "/keep",
-		"/dismiss", "/link", "/v1/timeboxes", "/timebox", "/resume", "/v1/recap",
-		"/v1/config", "/v1/projects", "/v1/projects/watch", "/v1/projects/unwatch",
-		"/v1/projects/unhide", "/v1/projects/pin", "/v1/debug", "/v1/restart", "/v1/rescan",
-	} {
-		if !strings.Contains(js, path) {
-			t.Errorf("app.js never calls %s", path)
-		}
+	rec := do(t, h, http.MethodGet, path, "127.0.0.1:7070", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: %d", path, rec.Code)
 	}
-	for _, fn := range []string{
-		"function shortPath", "function groupByProject",
-		"function ageTier", "function applyConfig",
-		"function copyPlan", "function copyPlanPath", "function showSpinner",
-		"loose_end.removed", "config.changed",
-	} {
-		if !strings.Contains(js, fn) {
-			t.Errorf("app.js lacks %q", fn)
-		}
+	return rec.Body.String()
+}
+
+// scripts are the page's JavaScript files.
+var scripts = []string{"/app.js", "/dom.js", "/lib.js"}
+
+func TestEveryModuleThePageImportsIsServed(t *testing.T) {
+	imports := regexp.MustCompile(`(?m)^\s*import\b[^"]*"([^"]+)"`)
+	html := get(t, "/")
+	for _, src := range regexp.MustCompile(`src="([^"]+)"`).FindAllStringSubmatch(html, -1) {
+		get(t, src[1])
 	}
-	if strings.Contains(js, "Send to…") {
-		t.Error("app.js should replace Send to dropdown with simple copy buttons")
+	for _, js := range scripts {
+		for _, m := range imports.FindAllStringSubmatch(get(t, js), -1) {
+			get(t, m[1])
+		}
 	}
 }
 
-func TestThePageHasAllViewsAndControls(t *testing.T) {
-	h := web.Handler(fakeAPI, web.Options{Addr: "127.0.0.1:7070"})
-	html := do(t, h, http.MethodGet, "/", "127.0.0.1:7070", nil).Body.String()
-	for _, want := range []string{
-		`id="view-board"`, `id="view-graph"`, `id="view-notes"`,
-		`id="view-loose"`, `id="view-noticed"`, `id="view-recap"`,
-		`id="view-settings"`, `id="search"`, `id="search-chips"`,
-		`id="parked"`, `id="drawer"`, `id="shortcuts"`, `id="timebox-bar"`,
-		`id="herd-spinner"`, `id="settings-save-restart"`, `id="board-empty"`,
+// apiCall matches api("METHOD", path, ...) where path is a string, a
+// template string or itemPath(it[, "/rest"]).
+var apiCall = regexp.MustCompile("api\\(\"(GET|POST|PUT|PATCH|DELETE)\",\\s*(\"[^\"]*\"|`[^`]*`|itemPath\\([^,)]*(?:,\\s*\"([^\"]*)\")?\\))")
+
+// callsIn lists the method and path of every API call app.js makes, with
+// each interpolated part replaced by "x" and any query string dropped.
+func callsIn(t *testing.T, js string) [][2]string {
+	t.Helper()
+	interp := regexp.MustCompile(`\$\{[^}]*\}`)
+	var out [][2]string
+	for _, m := range apiCall.FindAllStringSubmatch(js, -1) {
+		path := m[2]
+		switch {
+		case strings.HasPrefix(path, "itemPath("):
+			path = "/v1/items/x" + m[3]
+		default:
+			path = interp.ReplaceAllString(path[1:len(path)-1], "x")
+		}
+		path, _, _ = strings.Cut(path, "?")
+		out = append(out, [2]string{m[1], path})
+	}
+	if n := strings.Count(js, "api(\""); n != len(out) {
+		t.Fatalf("found %d api(...) calls but understood only %d; keep paths literal", n, len(out))
+	}
+	return out
+}
+
+func newAPI(t *testing.T) http.Handler {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := fsstore.Open(filepath.Join(dir, "items"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix, err := index.Open(filepath.Join(dir, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ix.Close() })
+	sdb, err := state.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sdb.Close() })
+	clk := clock.NewFake(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC))
+	co, err := core.New(t.Context(), core.Options{Clock: clk, Store: st, Index: ix, State: sdb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api.NewServer(co, clk, "test")
+}
+
+func TestThePageUsesOnlyEndpointsTheAPIHas(t *testing.T) {
+	js := get(t, "/app.js")
+	calls := callsIn(t, js)
+	if len(calls) < 20 {
+		t.Fatalf("only %d calls found", len(calls))
+	}
+	srv := newAPI(t)
+	seen := map[[2]string]bool{}
+	for _, c := range calls {
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		req := httptest.NewRequest(c[0], c[1], strings.NewReader("{}"))
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		// The mux's own replies, not a handler's, mean no route matched.
+		if rec.Code == http.StatusMethodNotAllowed || rec.Body.String() == "404 page not found\n" {
+			t.Errorf("app.js calls %s %s, which the API doesn't have (%d)", c[0], c[1], rec.Code)
+		}
+	}
+	for _, want := range []string{`new EventSource("/v1/events")`, `"/v1/snapshot`} {
+		if !strings.Contains(js, want) && !strings.Contains(js, strings.TrimPrefix(want, `"`)) {
+			t.Errorf("app.js lacks %s", want)
+		}
+	}
+}
+
+func TestThePageKeepsToTheContentSecurityPolicy(t *testing.T) {
+	html := get(t, "/")
+	for _, bad := range []*regexp.Regexp{
+		regexp.MustCompile(`<script(?:\s[^>]*)?>\s*[^<\s]`), // inline script
+		regexp.MustCompile(`<style\b`),
+		regexp.MustCompile(`\sstyle=`),
+		regexp.MustCompile(`\son[a-z]+=`),
 	} {
+		if m := bad.FindString(html); m != "" {
+			t.Errorf("index.html: %q is blocked by the CSP", m)
+		}
+	}
+	for _, tag := range regexp.MustCompile(`<script\b[^>]*>`).FindAllString(html, -1) {
+		if !strings.Contains(tag, " src=") {
+			t.Errorf("index.html: %s has no src, so the CSP blocks it", tag)
+		}
+	}
+	for _, path := range scripts {
+		js := get(t, path)
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", `setAttribute("style"`, "cssText", "eval(", "new Function", "document.write"} {
+			if strings.Contains(js, bad) {
+				t.Errorf("%s uses %s", path, bad)
+			}
+		}
+	}
+}
+
+func TestThePageIsBuiltForKeyboardsAndScreenReaders(t *testing.T) {
+	html := get(t, "/")
+	for _, want := range []string{`lang="en-GB"`, `class="skip"`, `aria-live="polite"`, `name="viewport"`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %s", want)
 		}
 	}
-	css := do(t, h, http.MethodGet, "/app.css", "127.0.0.1:7070", nil).Body.String()
-	for _, want := range []string{`[data-age="fresh"]`, `[data-age="aging"]`, `[data-age="stale"]`, `.leaving`, `.settings-grid`, `.herd-spinner`} {
+	css := get(t, "/app.css")
+	for _, want := range []string{":focus-visible", "prefers-reduced-motion", "prefers-color-scheme: dark", ".sr-only"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("app.css lacks %s", want)
 		}
+	}
+	js := get(t, "/app.js")
+	for _, want := range []string{`role: "dialog"`, `"aria-modal"`, "inert", `tabindex: sel ? "0" : "-1"`, "announce("} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js lacks %s", want)
+		}
+	}
+	if strings.Contains(js, "window.confirm") || strings.Contains(js, "confirm(\"") {
+		t.Error("app.js should confirm in the page, not with window.confirm")
+	}
+}
+
+// TestTheScriptHelpersPass runs the node tests for lib.js when node is
+// installed; the helpers are pure, so no browser is needed.
+func TestTheScriptHelpersPass(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	files, _ := filepath.Glob(filepath.Join("jstest", "*.test.mjs"))
+	if len(files) == 0 {
+		t.Fatal("no tests in jstest/")
+	}
+	cmd := exec.CommandContext(t.Context(), node, append([]string{"--test"}, files...)...)
+	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node --test: %v\n%s", err, out)
 	}
 }

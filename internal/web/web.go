@@ -33,6 +33,8 @@ var pages = map[string]string{
 	"/":        "text/html; charset=utf-8",
 	"/app.js":  "text/javascript; charset=utf-8",
 	"/app.css": "text/css; charset=utf-8",
+	"/dom.js":  "text/javascript; charset=utf-8",
+	"/lib.js":  "text/javascript; charset=utf-8",
 }
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"

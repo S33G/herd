@@ -1,2496 +1,1895 @@
-// Herd's web UI. Plain JavaScript, no build step: it reads the same JSON
-// API as the TUI and redraws when the daemon's live feed reports a change.
-"use strict";
+// Herd's web UI. Plain modules, no build step. One snapshot request per
+// refresh, a keyed redraw that keeps focus and scroll, and the TUI's
+// keymap: every action has a key, and the keys help is generated from the
+// same table that dispatches them.
+import { h, patch } from "/dom.js";
+import * as L from "/lib.js";
 
-const glyphs = {
-  captured: "+", planned: "○", moving: "▶", needs_you: "!",
-  going_cold: "~", parked: "‖", done: "✓", dropped: "×",
+const { glyphs, stateLabels } = L;
+
+// ─── Preferences ────────────────────────────────────────────────────────────
+
+const views = ["board", "plans", "notes", "loose", "noticed", "recap", "settings"];
+const viewLabels = {
+  board: "Board", plans: "Plans", notes: "Notes", loose: "Loose ends", noticed: "Noticed", recap: "Recap", settings: "Settings",
 };
-const stateLabels = {
-  captured: "Captured", planned: "Planned", moving: "Moving", needs_you: "Needs you",
-  going_cold: "Going cold", parked: "Parked", done: "Done", dropped: "Dropped",
+const pref = {
+  get: (k, d) => { try { return localStorage.getItem(`herd.${k}`) ?? d; } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(`herd.${k}`, String(v)); } catch { /* private mode */ } },
 };
-const leftoverLabels = {
-  stale_worktree: "stale worktree",
-  old_stash: "old stash",
-  unpushed: "unpushed",
-  orphaned_branch: "orphaned branch",
-};
-const right = { todo: "moving", doing: "done" };
-const left = { doing: "going_cold", done: "captured" };
-const validViews = ["board", "graph", "notes", "loose", "noticed", "recap", "settings"];
-const validSettingsTabs = ["general", "projects", "debug", "yaml"];
-const searchFilterChips = [
-  "is:open", "is:plan", "is:pinned", "is:auto",
-  "type:note", "state:doing", "state:cold", "branch:", "repo:",
-];
+const startView = pref.get("view", "board");
 
-// 12-frame 3D rotating ASCII nameplate spinning "herd" around its vertical axis.
-// Every line is fixed width (22 chars) so rotation is silky with zero jitter.
-const spinnerFrames = [
-  [
-    "  ╭────────────────╮  ",
-    "  │  h  e  r  d    │  ",
-    "  │  ━  ━  ━  ━    │  ",
-    "  ╰────────────────╯  ",
-  ].join("\n"),
-  [
-    "   ╭──────────────╮   ",
-    "   │  h e r d    ╱│   ",
-    "   │  ━ ━ ━ ━   ╱ │   ",
-    "   ╰──────────────╯   ",
-  ].join("\n"),
-  [
-    "     ╭──────────╮     ",
-    "     │ h e r d ││     ",
-    "     │ ─ ─ ─ ─ ││     ",
-    "     ╰──────────╯     ",
-  ].join("\n"),
-  [
-    "       ╭──────╮       ",
-    "       │ herd││       ",
-    "       │ ────││       ",
-    "       ╰──────╯       ",
-  ].join("\n"),
-  [
-    "         ╭──╮         ",
-    "         │hd│         ",
-    "         │──│         ",
-    "         ╰──╯         ",
-  ].join("\n"),
-  [
-    "          ╭╮          ",
-    "          ││          ",
-    "          ││          ",
-    "          ╰╯          ",
-  ].join("\n"),
-  [
-    "         ╭──╮         ",
-    "         │dh│         ",
-    "         │··│         ",
-    "         ╰──╯         ",
-  ].join("\n"),
-  [
-    "       ╭──────╮       ",
-    "       ││dreh │       ",
-    "       ││···· │       ",
-    "       ╰──────╯       ",
-  ].join("\n"),
-  [
-    "     ╭──────────╮     ",
-    "     ││ d r e h │     ",
-    "     ││ · · · · │     ",
-    "     ╰──────────╯     ",
-  ].join("\n"),
-  [
-    "  ╭────────────────╮  ",
-    "  │    d  r  e  h  │  ",
-    "  │    ·  ·  ·  ·  │  ",
-    "  ╰────────────────╯  ",
-  ].join("\n"),
-  [
-    "     ╭──────────╮     ",
-    "     │ d r e h ││     ",
-    "     │ · · · · ││     ",
-    "     ╰──────────╯     ",
-  ].join("\n"),
-  [
-    "          ╭╮          ",
-    "          ││          ",
-    "          ││          ",
-    "          ╰╯          ",
-  ].join("\n"),
-];
+// ─── State ──────────────────────────────────────────────────────────────────
 
-let spinnerTimer = null;
-let spinnerIdx = 0;
-
-function showSpinner(msg = "Loading herd…") {
-  const wrap = $("#herd-spinner");
-  const art = $("#herd-spinner-art");
-  const label = $("#herd-spinner-msg");
-  if (!wrap || !art || !label) return;
-  label.textContent = msg;
-  art.textContent = spinnerFrames[spinnerIdx % spinnerFrames.length];
-  wrap.hidden = false;
-  const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!reduced && !spinnerTimer) {
-    spinnerTimer = setInterval(() => {
-      spinnerIdx = (spinnerIdx + 1) % spinnerFrames.length;
-      art.textContent = spinnerFrames[spinnerIdx];
-    }, 85);
-  }
-}
-
-function hideSpinner() {
-  if (spinnerTimer) {
-    clearInterval(spinnerTimer);
-    spinnerTimer = null;
-  }
-  const wrap = $("#herd-spinner");
-  if (wrap) wrap.hidden = true;
-}
-
-const $ = (sel) => document.querySelector(sel);
-const state = {
-  space: localStorage.getItem("herd.space") || "",
-  parked: localStorage.getItem("herd.parked") === "1",
-  col: "doing",
-  view: validViews.includes(localStorage.getItem("herd.view")) ? localStorage.getItem("herd.view") : "board",
-  by: localStorage.getItem("herd.by") || "",
-  recapBy: localStorage.getItem("herd.recapBy") || "project",
-  recapBack: Number(localStorage.getItem("herd.recapBack") || "0"),
-  addKind: "task",
-  items: [],
-  projects: [],
-  spaces: [],
-  boxes: [],
-  looseCount: 0,
-  lastRecap: null,
-  drawerRef: null,
-  drawerEditing: false,
-  cfgResp: null,
-  config: null,
-  debugInfo: null,
+const S = {
+  view: views.includes(startView) ? startView : "board",
+  space: pref.get("space", ""),
+  parked: pref.get("parked", "0") === "1",
+  graphBy: pref.get("graphBy", ""),
+  recapBy: pref.get("recapBy", "project"),
+  recapBack: Number(pref.get("recapBack", "0")) || 0,
+  settingsTab: pref.get("settingsTab", "general"),
+  snap: null,
+  error: "",
+  live: false,
+  sel: {},           // view -> selected id
+  pos: { col: 1, row: 0 },
+  mobileCol: "doing",
+  focusSel: false,   // move DOM focus to the selection after the next draw
+  focusQuery: null,  // a selector to focus after the next draw
+  sheet: null,       // {id, item, resume, editing, mode}
+  overlay: null,     // {type: "chooser"|"prompt"|"help", ...}
+  returnFocus: null,
+  toasts: [],
+  nudgeKeys: false,
+  graph: null,
+  recap: null,
+  cfg: null,         // GET /v1/config reply
+  draft: null,
+  yaml: "",
+  dirty: false,
+  debug: null,
   logFilter: "",
-  settingsTab: validSettingsTabs.includes(localStorage.getItem("herd.stab")) ? localStorage.getItem("herd.stab") : "general",
-  settingsDirty: false,
-  settingsDraft: null,
-  settingsYamlDraft: "",
-  llmKeyInput: "",
-  llmKeyClear: false,
+  banner: null,
+  keyInput: "",
+  keyClear: false,
+  dragId: null,
+  restarting: false,
 };
 
-function cfgModules() {
-  return (state.config && state.config.modules) || {
-    auto_record: true, discovery: true, file_save: true, worktrees_and_stashes: true,
-    timebox: true, quick_capture: true, session_resume: true, churn: true,
-    token_spend: true, local_llm: false, handoff: true, mcp: true,
-    divergence: true, duplicate_repos: true,
+let D = emptyDerived();
+
+function emptyDerived() {
+  return {
+    byId: new Map(), cols: [[], [], []], groups: [[], [], []], today: [], order: {},
+    notes: [], loose: [], noticed: [], openTasks: [], counts: {}, spaces: [],
   };
 }
 
-function cfgNotes() {
-  return (state.config && state.config.notes) || {
-    show: true, nest: true, free_floating: true, from_tools: true,
-  };
-}
-
-function cfgMeshOn() {
-  return !!(state.config && state.config.mesh && state.config.mesh.enabled);
-}
+// ─── API ────────────────────────────────────────────────────────────────────
 
 async function api(method, path, body) {
   const res = await fetch(path, {
     method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    let msg = res.statusText;
+    let msg = res.statusText || `HTTP ${res.status}`;
     try { msg = (await res.json()).error || msg; } catch { /* not JSON */ }
     throw new Error(msg);
   }
   return res.status === 204 ? null : res.json();
 }
 
-function el(tag, props = {}, ...children) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === "class") n.className = v;
-    else if (k === "text") n.textContent = v;
-    else if (k === "value") n.value = v;
-    else if (k === "checked") n.checked = Boolean(v);
-    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, v === true ? "" : String(v));
+const itemPath = (it, rest = "") => `/v1/items/${encodeURIComponent(it.id)}${rest}`;
+
+// ─── Drawing ────────────────────────────────────────────────────────────────
+
+const root = document.getElementById("app");
+const announcer = document.getElementById("announce");
+let drawQueued = false;
+
+function render() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(draw);
+}
+
+function draw() {
+  drawQueued = false;
+  patch(root, App());
+  root.removeAttribute("aria-busy");
+  afterDraw();
+}
+
+function afterDraw() {
+  if (S.focusQuery) {
+    const el = document.querySelector(S.focusQuery);
+    S.focusQuery = null;
+    if (el) el.focus({ preventScroll: false });
+    return;
   }
-  for (const c of children) {
-    if (c !== null && c !== undefined && c !== false) n.append(c);
+  if (S.focusSel && !S.overlay && !S.sheet) {
+    S.focusSel = false;
+    const el = document.querySelector(".is-sel [data-main]");
+    if (el && document.activeElement !== el) el.focus({ preventScroll: true });
+    if (el) el.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
-  return n;
 }
 
-// Mirror internal/display so project names and paths stay consistent across
-// CLI, TUI, and Web UI.
-function shortPath(raw) {
-  const s = (raw || "").trim();
-  if (!s) return "";
-  return s.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+function announce(text) {
+  announcer.textContent = "";
+  // A fresh node each time, so screen readers read repeats too.
+  requestAnimationFrame(() => { announcer.textContent = text; });
 }
 
-function normPath(raw) {
-  return (raw || "").trim().replace(/[/\\]+$/, "");
-}
+// ─── Snapshot and derived lists ─────────────────────────────────────────────
 
-function projectName(raw) {
-  const s = normPath(raw).replace(/\.git$/, "");
-  if (!s) return "";
-  const idx = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"), s.lastIndexOf(":"));
-  return idx >= 0 && idx + 1 < s.length ? s.slice(idx + 1) : s;
-}
-
-function shortAuthor(raw) {
-  const s = (raw || "").trim();
-  if (!s) return "";
-  if (s === "tool:claude-code") return "claude";
-  if (s.startsWith("tool:")) return s.slice(5);
-  return s;
-}
-
-function projectRecord(path) {
-  const target = normPath(path);
-  if (!target) return null;
-  return state.projects.find((p) => normPath(p.path) === target) || null;
-}
-
-function isPinnedProject(path) {
-  const pr = projectRecord(path);
-  if (pr) return !!pr.pinned;
-  const target = normPath(path);
-  const pinned = (state.config && state.config.git && state.config.git.pinned) || [];
-  return pinned.some((p) => normPath(p) === target || shortPath(target) === normPath(p));
-}
-
-function isHiddenProject(path) {
-  const target = normPath(path);
-  if (!target) return false;
-  const pr = projectRecord(target);
-  if (pr) return !!pr.hidden;
-  const hidden = (state.config && state.config.git && state.config.git.hidden) || [];
-  return hidden.some((p) => normPath(p) === target || shortPath(target) === normPath(p));
-}
-
-function groupByProject(items, repoOf) {
-  const groups = [];
-  const byPath = new Map();
-  const general = [];
-  for (const it of items || []) {
-    const p = normPath(repoOf(it));
-    if (!p) {
-      general.push(it);
-      continue;
-    }
-    let idx = byPath.get(p);
-    if (idx === undefined) {
-      idx = groups.length;
-      byPath.set(p, idx);
-      groups.push({ name: projectName(p), path: p, items: [], pinned: isPinnedProject(p) });
-    }
-    groups[idx].items.push(it);
-  }
-  groups.sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  if (general.length) groups.push({ name: "General", path: "", items: general, pinned: false });
-  return groups;
-}
-
-function pinProjectBtn(path) {
-  if (!path) return null;
-  const pinned = isPinnedProject(path);
-  return el("button", {
-    type: "button",
-    class: `pin-btn${pinned ? " pinned" : ""}`,
-    title: pinned ? "Unpin project" : "Pin project to top",
-    "aria-label": pinned ? `Unpin ${projectName(path)}` : `Pin ${projectName(path)}`,
-    "aria-pressed": String(pinned),
-    text: pinned ? "★" : "☆",
-    onclick: (ev) => {
-      ev.stopPropagation();
-      act(
-        pinned ? `Unpinned ${projectName(path)}` : `Pinned ${projectName(path)}`,
-        () => api("POST", "/v1/projects/pin", { path, pinned: !pinned }),
-      );
-    },
-  });
-}
-
-function projHead(g, actions) {
-  const sp = shortPath(g.path);
-  const showPath = sp && sp !== g.name;
-  const rightItems = [];
-  if (g.path) rightItems.push(pinProjectBtn(g.path));
-  if (actions) rightItems.push(...(Array.isArray(actions) ? actions : [actions]));
-  return el("div", { class: `proj-head${g.path ? "" : " general"}` },
-    el("div", { class: "proj-head-main" },
-      el("span", { class: "proj-name", text: g.name }),
-      showPath ? el("span", { class: "proj-path", title: g.path, text: sp }) : null),
-    rightItems.length ? el("div", { class: "proj-actions" }, ...rightItems) : null);
-}
-
-function itemRepo(it) {
+const now = () => Date.now();
+const mods = () => (S.snap && S.snap.modules) || {};
+const notesCfg = () => (S.snap && S.snap.notes) || { show: true, nest: true, free_floating: true, from_tools: true };
+const repoOf = (it) => {
+  if (!it) return "";
   if (it.links && it.links.repo) return it.links.repo;
   if (it.parent) {
-    const p = state.items.find((x) => x.id === it.parent);
+    const p = D.byId.get(it.parent);
     if (p && p.links && p.links.repo) return p.links.repo;
   }
   return "";
-}
+};
 
-function ago(iso) {
-  if (!iso || iso.startsWith("0001")) return "";
-  const mins = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
-  if (mins < 1) return "now";
-  if (mins < 60) return `${Math.round(mins)}m`;
-  if (mins < 48 * 60) return `${Math.round(mins / 60)}h`;
-  return `${Math.round(mins / 1440)}d`;
+function projectRec(path) {
+  const p = L.normPath(path);
+  return p && S.snap ? S.snap.projects.find((x) => L.normPath(x.path) === p) : null;
 }
+const isPinned = (path) => Boolean(projectRec(path) && projectRec(path).pinned);
+const isHidden = (path) => Boolean(path && projectRec(path) && projectRec(path).hidden);
+const inSpace = (it) => !S.space || (it.spaces || []).includes(S.space);
 
-// Calm age tier for visual scanning across views (never red).
-function ageTier(iso, skip) {
-  if (skip || !iso || iso.startsWith("0001")) return "";
-  const hours = Math.max(0, (Date.now() - Date.parse(iso)) / 3600000);
-  if (hours < 6) return "fresh";
-  if (hours < 48) return "recent";
-  if (hours < 7 * 24) return "aging";
-  if (hours < 21 * 24) return "stale";
-  return "old";
-}
-
-function ageTitle(iso) {
-  if (!iso || iso.startsWith("0001")) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${ago(iso)} ago · ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
-}
-
-function countdown(secs) {
-  if (secs <= 0) return "time's up";
-  const s = Math.round(secs);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  const pad = (n) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
-}
-
-// Token counts the short way, as the TUI and recap write them.
-function tokens(n) {
-  if (n >= 10_000_000) return `${Math.floor(n / 1_000_000)}M`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${Math.floor(n / 1_000)}k`;
-  return String(n);
-}
-
-// Two-click inline confirmation button (never uses window.confirm).
-function confirmBtn(label, confirmLabel, onConfirm, className = "subtle") {
-  let armed = false;
-  let timer = null;
-  const btn = el("button", {
-    type: "button",
-    class: className,
-    text: label,
-    onclick: (ev) => {
-      ev.stopPropagation();
-      if (!armed) {
-        armed = true;
-        btn.textContent = confirmLabel;
-        btn.classList.add("confirm-armed");
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          armed = false;
-          btn.textContent = label;
-          btn.classList.remove("confirm-armed");
-        }, 4000);
-        return;
-      }
-      clearTimeout(timer);
-      armed = false;
-      btn.textContent = label;
-      btn.classList.remove("confirm-armed");
-      onConfirm();
-    },
+function derive() {
+  const s = S.snap;
+  const d = emptyDerived();
+  if (!s) { D = d; return; }
+  for (const it of s.items) d.byId.set(it.id, it);
+  D = d; // repoOf reads D.byId
+  const visible = (e) => !isHidden(repoOf(e));
+  d.today = (s.board.today || []).filter(visible);
+  L.columns.forEach((col, i) => {
+    const groups = L.groupByProject((s.board[col] || []).filter(visible), repoOf, isPinned);
+    d.groups[i] = groups;
+    d.cols[i] = groups.flatMap((g) => g.items.map((e) => e.id));
+    for (const g of groups) for (const e of g.items) d.byId.set(e.id, { ...d.byId.get(e.id), ...e });
   });
-  return btn;
+  d.order.board = d.cols.flat();
+  d.openTasks = s.items.filter((it) => it.type === "task" && it.column !== "done" && !isHidden(repoOf(it)));
+
+  // Notes: the inbox, then notes under their task.
+  const nc = notesCfg();
+  const notes = s.items.filter((it) => it.type === "note" && inSpace(it) && !isHidden(repoOf(it)) &&
+    (nc.from_tools || !(it.author || "").startsWith("tool:")));
+  const inbox = nc.free_floating ? notes.filter((n) => !n.parent) : [];
+  const under = new Map();
+  if (nc.nest) {
+    for (const n of notes) {
+      if (!n.parent) continue;
+      if (!under.has(n.parent)) under.set(n.parent, []);
+      under.get(n.parent).push(n);
+    }
+  }
+  d.notes = [];
+  if (inbox.length) d.notes.push({ key: "inbox", name: "Inbox", items: inbox });
+  for (const [pid, list] of under) {
+    const p = d.byId.get(pid);
+    d.notes.push({ key: pid, parent: p, name: p ? p.title : "Unknown task", path: p ? repoOf(p) : "", items: list });
+  }
+  d.order.notes = d.notes.flatMap((g) => g.items.map((n) => n.id));
+
+  const loose = (s.loose_ends || []).filter((le) => !isHidden(le.repo));
+  d.loose = L.groupByProject(loose, (le) => le.repo, isPinned);
+  d.order.loose = d.loose.flatMap((g) => g.items.map((le) => le.id));
+
+  const auto = ((s.auto && s.auto.items) || []).filter((it) => inSpace(it) && !isHidden(repoOf(it)));
+  d.noticed = L.groupByProject(auto, repoOf, isPinned);
+  d.order.noticed = d.noticed.flatMap((g) => g.items.map((it) => it.id));
+  for (const it of auto) if (!d.byId.has(it.id)) d.byId.set(it.id, it);
+
+  d.counts = { loose: loose.length, noticed: auto.length };
+  const names = new Set((s.spaces || []).map((x) => x.name));
+  for (const it of s.items) for (const sp of it.spaces || []) names.add(sp);
+  d.spaces = [...names].sort((a, b) => a.localeCompare(b));
+  D = d;
+  derivePlans();
 }
 
-let toastTimer;
+function derivePlans() {
+  const g = S.graph;
+  if (!g) { D.order.plans = []; D.plans = []; return; }
+  const nodes = new Map((g.plans || []).map((n) => [n.id, n]));
+  const notesBy = new Map();
+  for (const n of g.notes || []) {
+    if (!notesBy.has(n.parent)) notesBy.set(n.parent, []);
+    notesBy.get(n.parent).push(n);
+  }
+  D.plans = (g.repos || [])
+    .filter((r) => !isHidden(r.path))
+    .map((r, i) => [r, i])
+    .sort(([a, i], [b, j]) => Number(isPinned(b.path)) - Number(isPinned(a.path)) || i - j)
+    .map(([r]) => ({
+      key: r.path || "none", name: r.path ? r.name : "General", path: r.path,
+      items: r.plans.map((id) => nodes.get(id)).filter(Boolean).map((n) => ({ ...n, notesOn: notesBy.get(n.id) || [] })),
+    }))
+    .filter((grp) => grp.items.length);
+  D.order.plans = D.plans.flatMap((grp) => grp.items.map((n) => n.id));
+}
+
+// ─── Loading ────────────────────────────────────────────────────────────────
+
+let inflight = null;
+let again = false;
+
+async function refresh() {
+  if (inflight) { again = true; return inflight; }
+  inflight = (async () => {
+    try {
+      const q = new URLSearchParams({ space: S.space });
+      if (S.parked) q.set("parked", "1");
+      const extra = [];
+      if (S.view === "plans") extra.push(loadGraph());
+      if (S.view === "recap") extra.push(loadRecap());
+      if (S.view === "settings" && S.settingsTab === "debug") extra.push(loadDebug());
+      const snap = await api("GET", `/v1/snapshot?${q}`);
+      await Promise.all(extra);
+      S.snap = snap;
+      S.error = "";
+      if (S.space && !snapHasSpace(snap, S.space)) S.space = "";
+      derive();
+      reconcileSelection();
+      if (S.sheet && !S.sheet.editing) {
+        const fresh = D.byId.get(S.sheet.id);
+        if (fresh) S.sheet.item = { ...S.sheet.item, ...fresh };
+      }
+    } catch (err) {
+      S.error = err.message;
+    }
+    render();
+  })().finally(() => {
+    inflight = null;
+    if (again) { again = false; refresh(); }
+  });
+  return inflight;
+}
+
+function snapHasSpace(snap, name) {
+  return (snap.spaces || []).some((s) => s.name === name) || snap.items.some((it) => (it.spaces || []).includes(name));
+}
+
+async function loadGraph() {
+  try {
+    const q = new URLSearchParams({ space: S.space, by: S.graphBy });
+    S.graph = await api("GET", `/v1/graph?${q}`);
+  } catch (err) { S.graph = { repos: [], plans: [], notes: [] }; toast(err.message); }
+  derivePlans();
+}
+
+async function loadRecap() {
+  try {
+    const q = new URLSearchParams({ space: S.space, by: S.recapBy, back: String(S.recapBack) });
+    S.recap = await api("GET", `/v1/recap?${q}`);
+  } catch (err) { toast(err.message); }
+}
+
+async function loadDebug() {
+  try { S.debug = await api("GET", "/v1/debug"); } catch (err) { toast(err.message); }
+}
+
+async function loadConfig(reset) {
+  try {
+    S.cfg = await api("GET", "/v1/config");
+    if (reset || !S.draft || !S.dirty) resetDraft();
+  } catch (err) { toast(err.message); }
+  render();
+}
+
+function resetDraft() {
+  S.draft = S.cfg ? structuredClone(S.cfg.config) : null;
+  S.yaml = (S.cfg && S.cfg.yaml) || "";
+  S.dirty = false;
+  S.keyInput = "";
+  S.keyClear = false;
+}
+
+let soonTimer = null;
+function soon() {
+  if (soonTimer) return;
+  soonTimer = setTimeout(() => { soonTimer = null; refresh(); }, 150);
+}
+
+// ─── Selection ──────────────────────────────────────────────────────────────
+
+function reconcileSelection() {
+  // The board keeps its selection by id, falling back to the same place.
+  const id = S.sel.board;
+  let found = false;
+  D.cols.forEach((ids, c) => {
+    const r = ids.indexOf(id);
+    if (r >= 0) { S.pos = { col: c, row: r }; found = true; }
+  });
+  if (!found) {
+    let { col, row } = S.pos;
+    if (!D.cols[col] || !D.cols[col].length) {
+      col = D.cols.findIndex((ids) => ids.length);
+      if (col < 0) col = 1;
+      row = 0;
+    }
+    row = Math.min(row, Math.max(0, (D.cols[col] || []).length - 1));
+    S.pos = { col, row };
+    S.sel.board = (D.cols[col] || [])[row] || null;
+  }
+  for (const v of ["plans", "notes", "loose", "noticed"]) {
+    const order = D.order[v] || [];
+    if (!order.includes(S.sel[v])) S.sel[v] = order[Math.min(S.selIndex?.[v] || 0, order.length - 1)] || null;
+  }
+}
+
+function selectBoard(pos, focus = true) {
+  S.pos = pos;
+  S.sel.board = (D.cols[pos.col] || [])[pos.row] || null;
+  S.mobileCol = L.columns[pos.col];
+  S.focusSel = focus;
+  render();
+}
+
+function selectIn(view, id, focus = true) {
+  S.sel[view] = id;
+  S.selIndex = S.selIndex || {};
+  S.selIndex[view] = (D.order[view] || []).indexOf(id);
+  S.focusSel = focus;
+  render();
+}
+
+function moveSel(dir) {
+  if (S.view === "board") {
+    selectBoard(L.gridMove(D.cols, S.pos, dir));
+    return;
+  }
+  const order = D.order[S.view] || [];
+  if (!order.length) return;
+  if (dir === "left" || dir === "right") return;
+  const i = Math.max(0, order.indexOf(S.sel[S.view]));
+  selectIn(S.view, order[L.listMove(order.length, i, dir)]);
+}
+
+/** target is the task the item keys act on: the open sheet's, or the selection's. */
+function target() {
+  if (S.sheet && S.sheet.item) return S.sheet.item;
+  const id = S.view === "board" ? S.sel.board : S.view === "plans" ? S.sel.plans : null;
+  return id ? D.byId.get(id) || null : null;
+}
+
+// ─── Toasts ─────────────────────────────────────────────────────────────────
+
+let toastSeq = 0;
 function toast(text, action) {
-  const t = $("#toast");
-  t.replaceChildren(el("span", { text }));
-  if (action) t.append(el("button", { type: "button", text: action.label, onclick: () => { t.hidden = true; action.run(); } }));
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 10000 : 4000);
+  const id = ++toastSeq;
+  S.toasts = [...S.toasts.slice(-2), { id, text, action }];
+  announce(text + (action ? `. ${action.label} available.` : ""));
+  setTimeout(() => dismissToast(id), action ? 9000 : 4000);
+  render();
+}
+
+function dismissToast(id) {
+  const n = S.toasts.length;
+  S.toasts = S.toasts.filter((t) => t.id !== id);
+  if (S.toasts.length !== n) render();
 }
 
 async function act(label, fn, opts = {}) {
-  if (opts.el) opts.el.classList.add("leaving");
   try {
-    await fn();
-    if (opts.closeDrawer) closeDrawer();
-    if (label) toast(label);
-    await load({ refreshConfig: !!opts.refreshConfig });
-    return true;
+    const out = await fn();
+    if (label) toast(typeof label === "function" ? label(out) : label, opts.undo);
+    await refresh();
+    return out ?? true;
   } catch (err) {
-    if (opts.el) opts.el.classList.remove("leaving");
     toast(err.message);
     return false;
   }
 }
 
-function openTasks() {
-  return state.items.filter((it) => it.type === "task" && it.column !== "done" && !isHiddenProject(itemRepo(it)));
-}
+// ─── Clipboard ──────────────────────────────────────────────────────────────
 
-// Simple copy actions replacing the old Send to dropdown.
-async function copyPlan(it) {
-  const ex = await api("GET", `/v1/items/${it.short_id}/export`);
-  await navigator.clipboard.writeText(ex.markdown);
-  toast(`Copied plan: ${it.title}`);
-}
-
-async function copyPlanPath(it) {
-  let path = it.plan_source || it.file_path || "";
-  if (!path && it.id) {
-    const cached = state.items.find((x) => x.id === it.id);
-    if (cached) path = cached.plan_source || cached.file_path || "";
-  }
-  if (!path && it.short_id) {
-    const full = await api("GET", `/v1/items/${it.short_id}`);
-    path = full.plan_source || full.file_path || "";
-  }
-  if (!path) {
-    toast("No file path available for this item");
-    return;
-  }
-  await navigator.clipboard.writeText(path);
-  toast(`Copied path: ${shortPath(path)}`);
-}
-
-function planCopyButtons(it, opts = {}) {
-  if (!cfgModules().handoff) return null;
-  const compact = !!opts.compact;
-  const cls = compact ? "btn-xs" : "";
-  const hasPath = Boolean(
-    it.plan_source || it.file_path ||
-    (it.id && state.items.some((x) => x.id === it.id && (x.plan_source || x.file_path))),
-  );
-  return el("span", { class: "copy-btns", onclick: (ev) => ev.stopPropagation() },
-    el("button", {
-      type: "button",
-      class: cls,
-      title: `Copy ${it.title} as Markdown`,
-      text: compact ? "Copy" : "Copy plan",
-      onclick: () => copyPlan(it).catch((err) => toast(err.message)),
-    }),
-    hasPath ? el("button", {
-      type: "button",
-      class: cls,
-      title: `Copy file path for ${it.title}`,
-      text: compact ? "Path" : "Copy path",
-      onclick: () => copyPlanPath(it).catch((err) => toast(err.message)),
-    }) : null);
-}
-
-// Config-driven visibility: hide buttons, tabs, and sections for disabled features.
-function applyConfig(resp) {
-  if (resp && resp.config) {
-    state.cfgResp = resp;
-    state.config = resp.config;
-  }
-  const mods = cfgModules();
-  const notes = cfgNotes();
-
-  const qc = !!mods.quick_capture;
-  $("#add-kind-seg").hidden = !qc;
-  $("#add-label").textContent = qc ? "Quick capture" : "Add task";
-  if (!qc && state.addKind === "note") {
-    state.addKind = "task";
-    $("#add-title").placeholder = "What are you going to do?";
-    $("#add-repo-wrap").hidden = false;
-  }
-  $("#note-capture").hidden = !qc;
-
-  const navNotes = document.querySelector('.views button[data-view="notes"]');
-  if (navNotes) navNotes.hidden = !notes.show;
-
-  const navNoticed = document.querySelector('.views button[data-view="noticed"]');
-  if (navNoticed) navNoticed.hidden = !mods.auto_record;
-
-  const navLoose = document.querySelector('.views button[data-view="loose"]');
-  if (navLoose) navLoose.hidden = !mods.worktrees_and_stashes && state.looseCount === 0;
-
-  if (!mods.timebox) $("#timebox-bar").hidden = true;
-  if (!mods.churn) $("#churn").hidden = true;
-  if (!mods.divergence && !mods.duplicate_repos) $("#drift").hidden = true;
-  if (!cfgMeshOn()) $("#conflicts").hidden = true;
-
-  const activeBtn = document.querySelector(`.views button[data-view="${state.view}"]`);
-  if (activeBtn && activeBtn.hidden && state.view !== "settings") {
-    showView("board");
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Plain-HTTP origins (a tailnet name) have no async clipboard.
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.className = "sr-only";
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (!ok) throw new Error("The browser wouldn't copy; select the text instead.");
   }
 }
 
-// Board — never render empty Today strips or empty column boxes.
-function card(e, col) {
-  const actions = el("span", { class: "actions" });
-  if (left[col]) {
-    actions.append(el("button", {
-      type: "button", title: "Move left", "aria-label": `Move ${e.title} left`, text: "‹",
-      onclick: (ev) => {
-        ev.stopPropagation();
-        act(`${e.title} → ${left[col].replace("_", " ")}`, () => api("POST", `/v1/items/${e.short_id}/move`, { state: left[col] }));
-      },
-    }));
-  }
-  if (right[col]) {
-    actions.append(el("button", {
-      type: "button", title: "Move right", "aria-label": `Move ${e.title} right`, text: "›",
-      onclick: (ev) => {
-        ev.stopPropagation();
-        act(`${e.title} → ${right[col]}`, () => api("POST", `/v1/items/${e.short_id}/move`, { state: right[col] }));
-      },
-    }));
-  }
-  const branch = e.links && e.links.branch;
-  const stamp = e.last_activity || e.updated;
-  const tier = ageTier(stamp, col === "done");
-  return el("li", {
-    class: `item ${e.state}`,
-    "data-age": tier || null,
-    title: [stateLabels[e.state] || e.state, e.short_id, shortPath(e.links && e.links.repo), ageTitle(stamp)].filter(Boolean).join(" · "),
-    onclick: () => openDrawer(e.short_id),
-  },
-    el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[e.state] || "·" }),
-    el("span", { class: "title", text: e.title }),
-    e.origin === "auto" ? el("span", { class: "badge", text: "auto" }) : null,
-    branch ? el("span", { class: "branch-chip", title: branch, text: branch }) : null,
-    ago(stamp) ? el("span", { class: "age-pill", title: ageTitle(stamp), text: ago(stamp) }) : null,
-    actions);
+// ─── Item actions ───────────────────────────────────────────────────────────
+
+function move(it, state, reason) {
+  if (!it || !state) return;
+  if (it.type !== "task") return;
+  const label = `${it.title} → ${stateLabels[state] || state}`;
+  S.sel.board = it.id;
+  S.focusSel = !S.sheet;
+  return act(label, () => api("POST", itemPath(it, "/move"), reason ? { state, reason } : { state }));
 }
 
-function drawBoard(b) {
-  const notHidden = (e) => !isHiddenProject(e.links && e.links.repo);
-
-  const todayEntries = (b.today || []).filter(notHidden);
-  const todaySection = $("#today-section");
-  const today = $("#today");
-  if (!todayEntries.length) {
-    todaySection.hidden = true;
-    today.replaceChildren();
-  } else {
-    todaySection.hidden = false;
-    today.replaceChildren(...todayEntries.map((e) => {
-      const sp = shortPath(e.links && e.links.repo);
-      return el("li", { class: e.state },
-        el("button", { type: "button", class: "today-pill", onclick: () => openDrawer(e.short_id) },
-          el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[e.state] || "·" }),
-          el("span", { text: e.title }),
-          sp ? el("span", { class: "proj-path", title: e.links.repo, text: sp }) : null));
-    }));
-  }
-
-  const nonEmptyCols = [];
-  for (const col of ["todo", "doing", "done"]) {
-    const section = document.querySelector(`.col[data-col="${col}"]`);
-    const tabBtn = document.querySelector(`#col-tabs button[data-col="${col}"]`);
-    const entries = (b[col] || []).filter(notHidden);
-    section.querySelector(".count").textContent = entries.length || "";
-    const body = section.querySelector(".col-body");
-    if (!entries.length) {
-      section.hidden = true;
-      if (tabBtn) tabBtn.hidden = true;
-      body.replaceChildren();
-      continue;
-    }
-    nonEmptyCols.push(col);
-    section.hidden = false;
-    if (tabBtn) tabBtn.hidden = false;
-    const groups = groupByProject(entries, (e) => (e.links && e.links.repo) || "");
-    const grouped = groups.some((g) => g.path);
-    if (!grouped) {
-      body.replaceChildren(el("ul", {}, ...entries.map((e) => card(e, col))));
-      continue;
-    }
-    body.replaceChildren(...groups.map((g) => el("div", { class: "proj-group" },
-      projHead(g),
-      el("ul", {}, ...g.items.map((e) => card(e, col))))));
-  }
-
-  const boardEl = $("#board");
-  const emptyEl = $("#board-empty");
-  const layoutEl = $("#board-layout");
-  const colTabs = $("#col-tabs");
-
-  if (!nonEmptyCols.length) {
-    boardEl.hidden = true;
-    colTabs.hidden = true;
-    emptyEl.hidden = false;
-    layoutEl.classList.add("board-is-empty");
-  } else {
-    boardEl.hidden = false;
-    boardEl.dataset.cols = String(nonEmptyCols.length);
-    emptyEl.hidden = true;
-    layoutEl.classList.remove("board-is-empty");
-    colTabs.hidden = nonEmptyCols.length <= 1;
-    if (!nonEmptyCols.includes(state.col)) showCol(nonEmptyCols[0]);
-  }
+function shift(it, dir) {
+  if (!it || it.type !== "task") return;
+  const to = L.moveTarget(it.column, dir);
+  if (!to) { toast(dir > 0 ? `${it.title} is already as far right as it goes` : `${it.title} is already in Todo`); return; }
+  return move(it, to);
 }
 
-// Timebox header pill
-function drawTimeboxes(boxes) {
-  state.boxes = boxes || [];
-  const bar = $("#timebox-bar");
-  if (!cfgModules().timebox) { bar.hidden = true; return; }
-  const active = state.boxes.find((b) => b.running) || state.boxes[0];
-  if (!active) { bar.hidden = true; return; }
-  const secs = active.running && active.ends_at
-    ? (Date.parse(active.ends_at) - Date.now()) / 1000
-    : active.remaining_seconds;
-  const toggleAction = active.running ? "pause" : "resume";
-  const toggleLabel = active.running ? "Pause" : "Resume";
-  bar.replaceChildren(
-    el("span", { class: "tb-clock", text: `⏱ ${countdown(secs)}` }),
-    el("span", { class: "tb-title", text: active.item.title, title: active.item.title, onclick: () => openDrawer(active.item.short_id) }),
-    el("button", {
-      type: "button", text: toggleLabel,
-      onclick: () => act(`Time box: ${toggleAction}`, () => api("POST", `/v1/items/${active.item.short_id}/timebox`, { action: toggleAction })),
-    }),
-    el("button", {
-      type: "button", text: "Stop",
-      onclick: () => act("Time box cancelled", () => api("POST", `/v1/items/${active.item.short_id}/timebox`, { action: "cancel" })),
-    }));
-  bar.hidden = false;
+const pin = (it) => it && it.type === "task" && act(it.pinned ? `Unpinned ${it.title} from Today` : `Pinned ${it.title} to Today`,
+  () => api("PATCH", itemPath(it), { pinned: !it.pinned }));
+
+const undoHerd = (it) => it && act(`Put back: ${it.title}`, () => api("POST", itemPath(it, "/undo")));
+
+function needsYou(it) {
+  if (!it || it.type !== "task" || it.column === "done") return;
+  return move(it, it.state === "needs_you" ? "moving" : "needs_you");
 }
 
-setInterval(() => {
-  if (cfgModules().timebox && state.boxes.some((b) => b.running)) drawTimeboxes(state.boxes);
-}, 1000);
-
-// Nudge (inline drop reason instead of window.prompt)
-function drawNudge(reply) {
-  const box = $("#nudge");
-  const n = reply && reply.nudge;
-  if (!n) { box.hidden = true; return; }
-  const labels = { keep: "Keep", park: "Park", drop: "Drop", snooze: "Snooze a day", later: "Later", stop: "Stop" };
-  const dropWrap = el("div", { hidden: true });
-  const buttons = n.answers.map((a) => el("button", {
-    type: "button", text: labels[a] || a,
-    onclick: () => {
-      if (a === "drop") {
-        const input = el("input", { placeholder: `Why drop ${n.item.title}?`, autocomplete: "off", required: true });
-        const form = el("form", {
-          class: "drop-form",
-          onsubmit: (ev) => {
-            ev.preventDefault();
-            const reason = input.value.trim();
-            if (!reason) return;
-            act("Dropped", () => api("POST", `/v1/items/${n.item.short_id}/answer`, { answer: "drop", reason }));
-          },
-        }, input, el("button", { type: "submit", text: "Drop" }));
-        dropWrap.replaceChildren(form);
-        dropWrap.hidden = false;
-        input.focus();
-        return;
-      }
-      const body = { answer: a };
-      if (a === "snooze") body.until = new Date(Date.now() + 86400000).toISOString();
-      act("Answered", () => api("POST", `/v1/items/${n.item.short_id}/answer`, body));
-    },
-  }));
-  box.replaceChildren(el("p", { text: n.question }), el("div", { class: "row" }, ...buttons), dropWrap);
-  box.hidden = false;
-}
-
-// Conflicts
-function drawConflicts(cs) {
-  const box = $("#conflicts");
-  if (!cs || !cs.length) { box.hidden = true; return; }
-  const resolve = (c, body) => act("Settled", () => api("POST", `/v1/items/${c.short_id}/resolve`, { body }));
-  box.replaceChildren(el("h2", { text: cs.length === 1 ? "Edited on two machines" : `${cs.length} items edited on two machines` }),
-    ...cs.map((c) => {
-      const merge = el("button", { type: "button", text: "Merge…" });
-      const div = el("div", { class: "conflict" },
-        el("p", { class: "title", text: c.title }),
-        el("p", { class: "quiet", text: "Kept, the later edit:" }), el("pre", { text: c.body }),
-        el("p", { class: "quiet", text: `Set aside, from ${c.from}:` }), el("pre", { text: c.other }),
-        el("div", { class: "row" },
-          el("button", { type: "button", text: "Keep the later", onclick: () => resolve(c, c.body) }),
-          el("button", { type: "button", text: "Use the other", onclick: () => resolve(c, c.other) }),
-          merge));
-      merge.onclick = () => {
-        const text = el("textarea", { "aria-label": `Merged text for ${c.title}` });
-        text.value = `${c.body.trimEnd()}\n\n${c.other.trimEnd()}\n`;
-        merge.replaceWith(el("button", { type: "button", text: "Save the merge", onclick: () => resolve(c, text.value) }));
-        div.append(text);
-        text.focus();
-      };
-      return div;
-    }));
-  box.hidden = false;
-}
-
-// Drift
-function drawDrift(ws) {
-  const box = $("#drift");
-  if (!ws || !ws.length) { box.hidden = true; return; }
-  $("#drift-list").replaceChildren(...ws.map((w) => el("li", { class: w.state },
-    el("span", { class: "title", text: w.name }), " ",
-    el("span", { text: w.summary }),
-    el("div", { class: "copies", text: w.copies.map((c) => `${c.machine}: ${shortPath(c.path)}${c.unpushed ? ` (${c.unpushed} unpushed)` : ""}`).join(" · ") }))));
-  box.hidden = false;
-}
-
-// Projects list -> populates Quick Add project picker (pinned first, hidden excluded)
-function drawProjectPicker() {
-  const select = $("#add-repo");
-  const keep = select.value;
-  const visible = state.projects.filter((p) => !p.hidden);
-  select.replaceChildren(
-    el("option", { value: "", text: "No project" }),
-    ...visible.map((p) => el("option", {
-      value: p.path,
-      text: `${p.pinned ? "★ " : ""}${p.name} — ${shortPath(p.path)}`,
-    })));
-  if ([...select.options].some((o) => o.value === keep)) select.value = keep;
-}
-
-// Sidebar Plans grouped by project (hidden when empty; clean Copy/Path buttons)
-function drawPlans(items) {
-  const plans = items
-    .filter((it) => (
-      it.type === "task" && it.plan && it.column !== "done" &&
-      (!state.space || (it.spaces || []).includes(state.space)) &&
-      !isHiddenProject(it.links && it.links.repo)
-    ))
-    .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
-  const cardEl = $("#plans-card");
-  $("#plans-count").textContent = plans.length || "";
-  const container = $("#plans");
-  if (!plans.length) {
-    cardEl.hidden = true;
-    container.replaceChildren();
-    return;
-  }
-  cardEl.hidden = false;
-  const groups = groupByProject(plans.slice(0, 12), (it) => (it.links && it.links.repo) || "");
-  const grouped = groups.some((g) => g.path);
-  const renderRow = (it) => {
-    const who = shortAuthor(it.author);
-    return el("div", { class: "plan-row" },
-      el("span", { class: `glyph ${it.state}`, "aria-hidden": "true", text: glyphs[it.state] || "·" }),
-      el("span", { class: "plan-title", title: it.title, text: it.title, onclick: () => openDrawer(it.short_id) }),
-      who && who !== "you" ? el("span", { class: "plan-author", title: it.author, text: who }) : null,
-      planCopyButtons(it, { compact: true }));
-  };
-  if (!grouped) {
-    container.replaceChildren(...plans.slice(0, 12).map(renderRow));
-    return;
-  }
-  container.replaceChildren(...groups.map((g) => el("div", { class: "proj-group" },
-    projHead(g), ...g.items.map(renderRow))));
-}
-
-// Churn (hidden when disabled or empty)
-function drawChurn(w) {
-  const cardEl = $("#churn");
-  const hasData = w && (w.added > 0 || w.removed > 0 || w.tokens > 0 || (w.tools && w.tools.length > 0));
-  cardEl.hidden = !hasData || !cfgModules().churn;
-  if (cardEl.hidden) return;
-  const top = Math.max(1, ...w.days.map((d) => d.added + d.removed));
-  const names = ["M", "T", "W", "T", "F", "S", "S"];
-  $("#churn-days").setAttribute("aria-label", `Lines per day: ${w.days.map((d, i) => `${names[i]} +${d.added} −${d.removed}`).join(", ")}`);
-  $("#churn-days").replaceChildren(...w.days.map((d, i) => el("div", { class: "day", title: `+${d.added} −${d.removed}` },
-    el("div", { class: "bar" },
-      el("span", { class: "added", style: `height:${(100 * d.added) / top}%` }),
-      el("span", { class: "removed", style: `height:${(100 * d.removed) / top}%` })),
-    el("span", { class: "label", text: names[i] }))));
-  let text = `+${w.added} −${w.removed} lines`;
-  if (w.tokens) text += ` · ${tokens(w.tokens)} tokens`;
-  $("#churn-lines").textContent = text;
-  $("#churn-tools").replaceChildren(...(w.tools || []).map((t) => el("li", {},
-    el("span", { class: "title", text: t.name }),
-    el("span", { class: "age quiet", text: [t.added || t.removed ? `+${t.added} −${t.removed}` : "", t.tokens ? `${tokens(t.tokens)} tokens` : ""].filter(Boolean).join(" · ") }))));
-}
-
-// Graph view
-function drawGraph(g) {
-  const plans = new Map(g.plans.map((n) => [n.id, n]));
-  const notes = new Map();
-  for (const n of g.notes) {
-    if (!notes.has(n.parent)) notes.set(n.parent, []);
-    notes.get(n.parent).push(n);
-  }
-  const byID = new Map(state.items.map((it) => [it.id, it]));
-  const repos = (g.repos || [])
-    .filter((r) => !isHiddenProject(r.path))
-    .sort((a, b) => Number(isPinnedProject(b.path)) - Number(isPinnedProject(a.path)));
-
-  const rows = $("#graph-rows");
-  rows.replaceChildren(...repos.map((r) => {
-    const ids = r.plans.filter((id) => plans.has(id));
-    const nodes = ids.map((id) => {
-      const n = plans.get(id);
-      const rawItem = byID.get(n.id);
-      const tier = rawItem ? ageTier(rawItem.updated, n.state === "done") : "";
-      const folded = [
-        n.commits && `${n.commits} commit${n.commits === 1 ? "" : "s"}`,
-        n.sessions && `${n.sessions} session${n.sessions === 1 ? "" : "s"}`,
-        n.handoffs && `sent ${n.handoffs}×`,
-        n.tokens && `${tokens(n.tokens)} tokens`,
-      ].filter(Boolean).join(" · ");
-      const copyTarget = rawItem || n;
-      const whoLabel = shortAuthor(n.created_by);
-      return el("li", {
-        class: `node ${n.state}`,
-        id: `node-${n.id}`,
-        "data-age": tier || null,
-        onclick: () => openDrawer(n.short_id),
-      },
-        el("div", { class: "line" },
-          el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[n.state] || "·" }),
-          el("span", { class: "title", text: n.title }),
-          rawItem ? el("span", { class: "age-pill", title: ageTitle(rawItem.updated), text: ago(rawItem.updated) }) : null),
-        el("div", { class: "who" },
-          el("span", { class: `by ${n.created_by === "you" ? "person" : "tool"}`, text: `by ${whoLabel}` }),
-          n.worked_on && n.worked_on.length ? el("span", { text: ` · also ${n.worked_on.map(shortAuthor).join(", ")}` }) : null),
-        (folded || n.plan) ? el("div", { class: "node-foot" },
-          folded ? el("span", { class: "age", text: folded }) : el("span"),
-          n.plan ? planCopyButtons(copyTarget, { compact: true }) : null) : null);
-    });
-    const side = ids.flatMap((id) => (notes.get(id) || []).map((nt) => el("li", { title: `on ${plans.get(id).title}` },
-      el("span", { class: "title", text: nt.title }), el("span", { class: "age quiet", text: shortAuthor(nt.by) }))));
-    const sp = shortPath(r.path);
-    return el("section", { class: `graph-row${side.length ? "" : " no-notes"}` },
-      el("div", { class: "repo-col" },
-        el("div", { class: "repo-top" },
-          el("h3", { class: "repo", text: r.name }),
-          r.path ? pinProjectBtn(r.path) : null),
-        sp && sp !== r.name ? el("span", { class: "proj-path", title: r.path, text: sp }) : null),
-      el("ul", { class: "nodes" }, ...nodes),
-      side.length ? el("ul", { class: "notes" }, ...side) : null);
-  }));
-  if (!repos.length) rows.append(el("p", { class: "quiet", text: "No open plans here." }));
-}
-
-// Notes view
-function drawNotes(items) {
-  const container = $("#notes-body");
-  const ncfg = cfgNotes();
-  const qc = !!cfgModules().quick_capture;
-  if (!ncfg.show) {
-    container.replaceChildren(el("p", { class: "quiet", text: "Notes are switched off in Settings." }));
-    return;
-  }
-  const notes = items.filter((it) => {
-    if (it.type !== "note") return false;
-    if (state.space && !(it.spaces || []).includes(state.space)) return false;
-    if (!ncfg.from_tools && (it.author || "").startsWith("tool:")) return false;
-    if (isHiddenProject(itemRepo(it))) return false;
-    return true;
+function dropItem(it) {
+  if (!it || it.type !== "task" || it.column === "done") return;
+  openPrompt({
+    title: `Let ${it.title} go`,
+    label: "Why? One line is plenty.",
+    placeholder: "Not needed any more",
+    submit: "Drop",
+    run: (reason) => move(it, "dropped", reason || "let go"),
   });
-  if (!notes.length) {
-    container.replaceChildren(el("p", { class: "quiet", text: qc ? "No notes yet. Capture one above." : "No notes yet." }));
-    return;
-  }
-  const free = ncfg.free_floating ? notes.filter((n) => !n.parent) : [];
-  const byParent = new Map();
-  if (ncfg.nest) {
-    for (const n of notes) {
-      if (!n.parent) continue;
-      if (!byParent.has(n.parent)) byParent.set(n.parent, []);
-      byParent.get(n.parent).push(n);
-    }
-  }
-  const tasks = openTasks();
-  const noteRow = (n) => {
-    const tier = ageTier(n.updated);
-    const fileSelect = qc && tasks.length ? el("select", { "aria-label": `File ${n.title} under a task` },
-      el("option", { value: "", text: "File under…" }),
-      ...tasks.map((t) => el("option", { value: t.short_id, text: `${t.title}${t.links && t.links.repo ? ` (${projectName(t.links.repo)})` : ""}` }))) : null;
-    if (fileSelect) {
-      fileSelect.addEventListener("change", () => {
-        const parent = fileSelect.value;
-        fileSelect.value = "";
-        if (parent) act("Filed note", () => api("POST", `/v1/items/${n.short_id}/file`, { parent }));
-      });
-    }
-    const sp = !n.parent ? shortPath(n.links && n.links.repo) : "";
-    const row = el("li", { class: "row-item", "data-age": tier || null },
-      el("div", { class: "main" },
-        el("span", { class: "title", text: n.title }),
-        sp ? el("span", { class: "proj-path", title: n.links.repo, text: sp }) : null,
-        el("span", { class: "age-pill", title: ageTitle(n.updated), text: ago(n.updated) })),
-      qc ? el("div", { class: "row-actions" },
-        el("button", { type: "button", text: "Make task", onclick: () => act(`Now a task: ${n.title}`, () => api("POST", `/v1/items/${n.short_id}/promote`), { el: row }) }),
-        fileSelect,
-        el("button", { type: "button", text: "Clear", onclick: () => act(`Cleared ${n.title}`, () => api("DELETE", `/v1/items/${n.short_id}`), { el: row }) })) : null);
-    return row;
-  };
-
-  const sections = [];
-  if (free.length) {
-    sections.push(el("section", { class: "group-card" },
-      el("div", { class: "proj-head" }, el("div", { class: "proj-head-main" }, el("span", { class: "proj-name", text: `Inbox (${free.length})` }))),
-      el("ul", {}, ...free.map(noteRow))));
-  }
-  for (const [parentID, list] of byParent.entries()) {
-    const p = items.find((x) => x.id === parentID);
-    const sp = p && p.links && p.links.repo ? shortPath(p.links.repo) : "";
-    sections.push(el("section", { class: "group-card" },
-      el("div", { class: "proj-head" },
-        el("div", { class: "proj-head-main" },
-          p ? el("span", { class: `glyph ${p.state}`, "aria-hidden": "true", text: glyphs[p.state] || "·" }) : null,
-          el("span", {
-            class: "proj-name",
-            text: p ? p.title : parentID,
-            onclick: p ? () => openDrawer(p.short_id) : null,
-          }),
-          sp ? el("span", { class: "proj-path", title: p.links.repo, text: sp }) : null)),
-      el("ul", {}, ...list.map(noteRow))));
-  }
-  if (!sections.length) {
-    container.replaceChildren(el("p", { class: "quiet", text: "No notes to show with current note display settings." }));
-    return;
-  }
-  container.replaceChildren(...sections);
 }
 
-// Loose ends view (grouped by project, pinned first, per-group Remove all + New task)
-function drawLoose(les) {
-  const visible = (les || []).filter((le) => !isHiddenProject(le.repo));
-  state.looseCount = visible.length;
-  const badge = $("#nav-loose-count");
-  badge.textContent = visible.length;
-  badge.hidden = !visible.length;
-
-  const navLoose = document.querySelector('.views button[data-view="loose"]');
-  if (navLoose) navLoose.hidden = !cfgModules().worktrees_and_stashes && visible.length === 0;
-
-  const container = $("#loose-body");
-  if (!visible.length) {
-    container.replaceChildren(el("p", { class: "quiet", text: "No loose ends. Work Herd can't link to a task shows up here." }));
-    return;
-  }
-  const tasks = openTasks();
-  const groups = groupByProject(visible, (le) => le.repo || "");
-  container.replaceChildren(...groups.map((g) => {
-    const cardEl = el("section", { class: "group-card" });
-    const removeAllBtn = confirmBtn(
-      `Remove all (${g.items.length})`,
-      `Confirm remove ${g.items.length}?`,
-      () => {
-        const fn = g.path
-          ? () => api("POST", "/v1/loose-ends/dismiss-repo", { repo: g.path })
-          : () => Promise.all(g.items.map((le) => api("POST", `/v1/loose-ends/${le.id}/dismiss`)));
-        act(`Removed ${g.items.length} loose end${g.items.length === 1 ? "" : "s"} in ${g.name}`, fn, { el: cardEl });
-      },
-    );
-    cardEl.append(
-      projHead(g, removeAllBtn),
-      el("ul", {}, ...g.items.map((le) => {
-        const what = leftoverLabels[le.kind] || (le.count === 1 ? "1 event" : `${le.count} events`);
-        const tier = ageTier(le.at);
-        const row = el("li", { class: "row-item", "data-age": tier || null });
-        const linkSelect = tasks.length ? el("select", { "aria-label": `Link ${le.subject || le.branch} to a task` },
-          el("option", { value: "", text: "Link to task…" }),
-          ...tasks.map((t) => el("option", { value: t.short_id, text: t.title }))) : null;
-        if (linkSelect) {
-          linkSelect.addEventListener("change", () => {
-            const task = linkSelect.value;
-            linkSelect.value = "";
-            if (task) act("Linked loose end", () => api("POST", `/v1/loose-ends/${le.id}/link`, { task }), { el: row });
-          });
-        }
-        const promoteBtn = el("button", {
-          type: "button",
-          title: "Create a new task and link this loose end to it",
-          text: "+ Task",
-          onclick: () => act("Created task from loose end", async () => {
-            const title = (le.subject || le.branch || `${what} in ${g.name}`).trim();
-            const links = {};
-            if (le.repo) links.repo = le.repo;
-            if (le.branch) links.branch = le.branch;
-            const created = await api("POST", "/v1/items", {
-              title,
-              spaces: state.space ? [state.space] : undefined,
-              links: Object.keys(links).length ? links : undefined,
-            });
-            await api("POST", `/v1/loose-ends/${le.id}/link`, { task: created.short_id });
-          }, { el: row }),
-        });
-        row.append(
-          el("div", { class: "main" },
-            le.branch ? el("span", { class: "branch-chip", title: le.branch, text: le.branch }) : null,
-            el("span", { class: "title", text: le.subject || "(no subject)" }),
-            el("span", { class: "badge", text: what }),
-            ago(le.at) ? el("span", { class: "age-pill", title: ageTitle(le.at), text: ago(le.at) }) : null),
-          el("div", { class: "row-actions" },
-            promoteBtn,
-            linkSelect,
-            el("button", {
-              type: "button", text: "Dismiss",
-              onclick: () => act("Dismissed", () => api("POST", `/v1/loose-ends/${le.id}/dismiss`), { el: row }),
-            })));
-        return row;
-      })));
-    return cardEl;
-  }));
+function parkItem(it) {
+  if (!it || it.type !== "task" || it.column === "done") return;
+  if (it.state === "parked") { move(it, "captured"); return; }
+  openPrompt({
+    title: `Park ${it.title}`,
+    label: "Bring it back on (optional)",
+    type: "date",
+    min: new Date(now() + 86400000).toISOString().slice(0, 10),
+    submit: "Park",
+    choices: [["In a week", 7], ["In a month", 30]],
+    run: async (date) => {
+      const ok = await move(it, "parked");
+      if (ok && date) await act(`Back on ${L.longDate(`${date}T00:00:00Z`)}`, () => api("PATCH", itemPath(it), { park_until: date }));
+    },
+  });
 }
 
-// Noticed (auto-recorded) view with per-group Keep all / Dismiss all
-function drawNoticed(cardData) {
-  const items = ((cardData && cardData.items) || []).filter((it) => (
-    (!state.space || (it.spaces || []).includes(state.space)) &&
-    !isHiddenProject(it.links && it.links.repo)
-  ));
-  const badge = $("#nav-noticed-count");
-  badge.textContent = items.length;
-  badge.hidden = !items.length;
-
-  $("#noticed-heading").textContent = items.length ? (items.length === 1 ? "Herd noticed 1 thing" : `Herd noticed ${items.length} things`) : "Noticed";
-  const container = $("#noticed-body");
-  if (!items.length) {
-    container.replaceChildren(el("p", { class: "quiet", text: "Nothing new. Auto-recorded work appears here for a quick keep or dismiss." }));
-    return;
-  }
-  const groups = groupByProject(items, (it) => (it.links && it.links.repo) || "");
-  container.replaceChildren(...groups.map((g) => {
-    const cardEl = el("section", { class: "group-card" });
-    const groupActions = g.items.length > 1 ? [
-      el("button", {
-        type: "button", class: "subtle", text: `Keep all (${g.items.length})`,
-        onclick: () => act(
-          `Kept ${g.items.length} tasks in ${g.name}`,
-          () => Promise.all(g.items.map((it) => api("POST", `/v1/items/${it.short_id}/keep`))),
-          { el: cardEl },
-        ),
-      }),
-      confirmBtn(
-        `Dismiss all (${g.items.length})`,
-        `Confirm dismiss ${g.items.length}?`,
-        () => act(
-          `Dismissed ${g.items.length} tasks in ${g.name}`,
-          () => Promise.all(g.items.map((it) => api("POST", `/v1/items/${it.short_id}/dismiss`))),
-          { el: cardEl },
-        ),
-      ),
-    ] : null;
-    cardEl.append(
-      projHead(g, groupActions),
-      el("ul", {}, ...g.items.map((it) => {
-        const tier = ageTier(it.updated);
-        const row = el("li", { class: `row-item ${it.state}`, "data-age": tier || null });
-        const titleEl = el("span", { class: "title", text: it.title });
-        const renameBtn = el("button", {
-          type: "button", text: "Rename",
-          onclick: () => {
-            const input = el("input", { class: "rename-input", value: it.title, autocomplete: "off" });
-            const save = () => {
-              const title = input.value.trim();
-              if (!title || title === it.title) { load(); return; }
-              act("Renamed", () => api("PATCH", `/v1/items/${it.short_id}`, { title }));
-            };
-            input.addEventListener("keydown", (ev) => {
-              if (ev.key === "Enter") { ev.preventDefault(); save(); }
-              if (ev.key === "Escape") load();
-            });
-            titleEl.replaceWith(input);
-            renameBtn.replaceWith(el("button", { type: "button", class: "primary", text: "Save", onclick: save }));
-            input.focus();
-            input.select();
-          },
-        });
-        row.append(
-          el("div", { class: "main" },
-            el("span", { class: "glyph", "aria-hidden": "true", text: glyphs[it.state] || "·" }),
-            titleEl,
-            it.links && it.links.branch ? el("span", { class: "branch-chip", title: it.links.branch, text: it.links.branch }) : null,
-            ago(it.updated) ? el("span", { class: "age-pill", title: ageTitle(it.updated), text: ago(it.updated) }) : null),
-          el("div", { class: "row-actions" },
-            el("button", {
-              type: "button", class: "primary", text: "Keep",
-              onclick: () => act(`Kept ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/keep`), { el: row }),
-            }),
-            renameBtn,
-            el("button", {
-              type: "button", text: "Dismiss",
-              onclick: () => act(`Dismissed ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/dismiss`), { el: row }),
-            })));
-        return row;
-      })));
-    return cardEl;
-  }));
+function editItem(it) {
+  if (!it) return;
+  openSheet(it.id, { editing: true });
 }
 
-// Recap view — never render empty summary cards.
-function recapToMarkdown(r) {
-  const from = r.from ? new Date(r.from).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
-  const lines = [`# Week of ${from}`, ""];
-  if (r.wins && r.wins.length) {
-    lines.push("## Wins", ...r.wins.map((w) => `- ${w}`), "");
-  }
-  if (r.let_go && r.let_go.length) {
-    lines.push("## Let go on purpose", ...r.let_go.map((w) => `- ${w}`), "");
-  }
-  if (r.went_cold && r.went_cold.length) {
-    lines.push("## Went cold", ...r.went_cold.map((w) => `- ${w}`), "");
-  }
-  if (r.rows && r.rows.length) {
-    lines.push(`## By ${r.by || "project"}`, "", "| Name | Moved | Done | Lines | Tokens |", "| --- | ---: | ---: | ---: | ---: |");
-    for (const row of r.rows) {
-      lines.push(`| ${row.name} | ${row.moved} | ${row.done} | +${row.added} −${row.removed} | ${row.tokens ? tokens(row.tokens) : "—"} |`);
-    }
-    if (r.total) {
-      lines.push(`| **${r.total.name || "Total"}** | ${r.total.moved} | ${r.total.done} | +${r.total.added} −${r.total.removed} | ${r.total.tokens ? tokens(r.total.tokens) : "—"} |`);
-    }
-    lines.push("");
-  }
-  return lines.join("\n");
+async function copyPlan(it) {
+  if (!it) return;
+  try {
+    const ex = await api("GET", itemPath(it, "/export"));
+    await copyText(ex.markdown);
+    toast(`Copied ${it.title} as Markdown`);
+  } catch (err) { toast(err.message); }
 }
 
-function drawRecap(r) {
-  state.lastRecap = r;
-  const container = $("#recap-body");
-  if (!r) {
-    container.replaceChildren(el("p", { class: "quiet", text: "No recap data yet." }));
-    return;
-  }
-  if (r.from) {
-    const label = new Date(r.from).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-    $("#recap-sub").textContent = `Week of ${label}`;
-  }
-
-  const summaryCards = [
-    ["Wins", r.wins],
-    ["Let go on purpose", r.let_go],
-    ["Went cold", r.went_cold],
-  ]
-    .filter(([, list]) => list && list.length)
-    .map(([title, list]) => el("section", { class: "card" },
-      el("h2", { text: `${title} (${list.length})` }),
-      el("ul", {}, ...list.map((x) => el("li", { text: x })))));
-
-  const rows = r.rows || [];
-  const tableCard = rows.length ? el("section", { class: "card" },
-    el("h2", { text: `By ${r.by || "project"}` }),
-    el("table", { class: "recap-table" },
-      el("thead", {}, el("tr", {},
-        el("th", { text: "Group" }),
-        el("th", { class: "num", text: "Moved" }),
-        el("th", { class: "num", text: "Done" }),
-        el("th", { class: "num", text: "Lines" }),
-        el("th", { class: "num", text: "Tokens" }))),
-      el("tbody", {},
-        ...rows.map((row) => el("tr", {},
-          el("td", { text: row.name }),
-          el("td", { class: "num", text: String(row.moved) }),
-          el("td", { class: "num", text: String(row.done) }),
-          el("td", { class: "num", text: row.added || row.removed ? `+${row.added} −${row.removed}` : "—" }),
-          el("td", { class: "num", text: row.tokens ? tokens(row.tokens) : "—" }))),
-        r.total ? el("tr", { class: "total" },
-          el("td", { text: r.total.name || "Total" }),
-          el("td", { class: "num", text: String(r.total.moved) }),
-          el("td", { class: "num", text: String(r.total.done) }),
-          el("td", { class: "num", text: r.total.added || r.total.removed ? `+${r.total.added} −${r.total.removed}` : "—" }),
-          el("td", { class: "num", text: r.total.tokens ? tokens(r.total.tokens) : "—" })) : null))) : null;
-
-  const footerBits = [];
-  if (r.loose_ends) footerBits.push(`${r.loose_ends} loose end${r.loose_ends === 1 ? "" : "s"} noticed this week.`);
-  if (r.across_machines && r.across_machines.length) footerBits.push(`Across machines: ${r.across_machines.join("; ")}`);
-
-  if (!summaryCards.length && !tableCard && !footerBits.length) {
-    container.replaceChildren(el("p", { class: "quiet", text: "A quiet week — nothing recorded yet." }));
-    return;
-  }
-
-  container.replaceChildren(
-    summaryCards.length ? el("div", { class: "recap-summary" }, ...summaryCards) : null,
-    tableCard,
-    footerBits.length ? el("p", { class: "quiet sub", text: footerBits.join(" · ") }) : null);
+async function copyPath(it) {
+  const p = it && (it.plan_source || it.file_path || (D.byId.get(it.id) || {}).file_path);
+  if (!p) { toast("No file for this one"); return; }
+  try { await copyText(p); toast(`Copied ${L.shortPath(p)}`); } catch (err) { toast(err.message); }
 }
 
-// Search panel & smart filter chips
-let searchTimer;
-function closeSearch() {
-  $("#search").value = "";
-  $("#search-panel").hidden = true;
+function boxOf(it) {
+  return it && S.snap ? S.snap.timeboxes.find((b) => b.item && b.item.id === it.id) : null;
 }
 
-function drawSearchChips(currentQuery) {
-  const tokensSet = new Set((currentQuery || "").toLowerCase().split(/\s+/).filter(Boolean));
-  $("#search-chips").replaceChildren(...searchFilterChips.map((chip) => {
-    const active = chip.endsWith(":")
-      ? [...tokensSet].some((t) => t.startsWith(chip))
-      : tokensSet.has(chip);
-    return el("button", {
-      type: "button",
-      class: `search-chip${active ? " active" : ""}`,
-      text: chip,
-      onclick: () => {
-        const input = $("#search");
-        const parts = input.value.trim().split(/\s+/).filter(Boolean);
-        if (!chip.endsWith(":") && parts.some((p) => p.toLowerCase() === chip)) {
-          input.value = parts.filter((p) => p.toLowerCase() !== chip).join(" ");
-        } else {
-          input.value = (parts.length ? `${parts.join(" ")} ` : "") + chip;
-        }
-        input.focus();
-        runSearch(input.value);
-      },
+function timebox(it, action, dur) {
+  if (!it || !mods().timebox) return;
+  const box = boxOf(it);
+  const a = action || (!box ? "start" : box.running ? "pause" : "resume");
+  const body = { action: a };
+  if (a === "start" || a === "extend") body.for = dur || (a === "start" ? "25m" : "10m");
+  const label = { start: `Time box started: ${body.for}`, pause: "Time box paused", resume: "Time box running", extend: `Added ${body.for}`, cancel: "Time box stopped" }[a];
+  return act(label, () => api("POST", itemPath(it, "/timebox"), body));
+}
+
+function addNote(it, title) {
+  return act("Note added", () => api("POST", "/v1/items", { type: "note", title, parent: it.id, spaces: it.spaces }));
+}
+
+// Notes, loose ends and noticed items.
+const promote = (n) => act(`Now a task: ${n.title}`, () => api("POST", itemPath(n, "/promote")));
+const clearNote = (n) => act(`Cleared ${n.title}`, () => api("DELETE", itemPath(n)));
+const keep = (it) => act(`Kept ${it.title}`, () => api("POST", itemPath(it, "/keep")));
+const dismissAuto = (it) => act(`Dismissed ${it.title}; Herd won't record it again`, () => api("POST", itemPath(it, "/dismiss")));
+const dismissLoose = (le) => act("Dismissed", () => api("POST", `/v1/loose-ends/${encodeURIComponent(le.id)}/dismiss`));
+
+function fileNote(n) {
+  pickTask(`File “${n.title}” under…`, (t) => act(`Filed under ${t.title}`, () => api("POST", itemPath(n, "/file"), { parent: t.id })));
+}
+
+function linkLoose(le) {
+  pickTask(`Link ${le.branch || le.subject || "this"} to…`,
+    (t) => act(`Linked to ${t.title}`, () => api("POST", `/v1/loose-ends/${encodeURIComponent(le.id)}/link`, { task: t.id })));
+}
+
+function looseToTask(le) {
+  const title = (le.subject || le.branch || `${L.leftoverLabel(le)} in ${L.projectName(le.repo)}`).trim();
+  return act(`New task: ${title}`, async () => {
+    const links = {};
+    if (le.repo) links.repo = le.repo;
+    if (le.branch) links.branch = le.branch;
+    const created = await api("POST", "/v1/items", {
+      title, spaces: S.space ? [S.space] : undefined, links: Object.keys(links).length ? links : undefined,
     });
-  }));
+    await api("POST", `/v1/loose-ends/${encodeURIComponent(le.id)}/link`, { task: created.id });
+  });
 }
 
-async function runSearch(query) {
-  const q = query.trim();
-  drawSearchChips(q);
-  if (!q) { $("#search-panel").hidden = true; return; }
-  const params = new URLSearchParams({ q, limit: "50" });
-  if (state.space) params.set("space", state.space);
-  try {
-    const items = await api("GET", `/v1/search?${params}`);
-    $("#search-title").textContent = `Search: ${q} (${items.length})`;
-    const container = $("#search-results");
-    if (!items.length) {
-      container.replaceChildren(el("p", { class: "quiet sub", text: "No matching tasks or notes. Try branch:, repo:, is:plan, or a partial word." }));
-    } else {
-      const groups = groupByProject(items, itemRepo);
-      container.replaceChildren(...groups.map((g) => el("div", { class: "proj-group" },
-        projHead(g),
-        el("ul", {}, ...g.items.map((it) => {
-          const branch = it.links && it.links.branch;
-          const tier = ageTier(it.updated, it.state === "done");
-          return el("li", {
-            class: `row-item clickable ${it.state || ""}`,
-            "data-age": tier || null,
-            onclick: () => {
-              if (it.type === "note") { closeSearch(); showView("notes"); load(); }
-              else { closeSearch(); openDrawer(it.short_id); }
-            },
-          },
-            el("div", { class: "main" },
-              el("span", { class: "glyph", "aria-hidden": "true", text: it.type === "note" ? "✎" : (glyphs[it.state] || "·") }),
-              el("span", { class: "title", text: it.title }),
-              branch ? el("span", { class: "branch-chip", title: branch, text: branch }) : null,
-              ...(it.tags || []).slice(0, 3).map((tg) => el("span", { class: "badge", text: `#${tg}` }))),
-            el("div", { class: "row-actions" },
-              ago(it.updated) ? el("span", { class: "age-pill", title: ageTitle(it.updated), text: ago(it.updated) }) : null,
-              el("span", { class: "age", text: it.short_id })));
-        })))));
-    }
-    $("#search-panel").hidden = false;
-  } catch (err) {
-    toast(err.message);
-  }
+function renameItem(it) {
+  openPrompt({
+    title: "Rename", label: "Title", value: it.title, submit: "Rename",
+    run: (title) => title && title !== it.title && act("Renamed", () => api("PATCH", itemPath(it), { title })),
+  });
 }
 
-// Daemon restart with spinning ASCII art 'herd' overlay + reconnect polling
-async function restartDaemon() {
-  showSpinner("Restarting herd…");
-  try {
-    await api("POST", "/v1/restart");
-  } catch (err) {
-    hideSpinner();
-    toast(err.message);
+function answer(a, extra = {}) {
+  const n = S.snap && S.snap.nudge && S.snap.nudge.nudge;
+  if (!n) return;
+  S.nudgeKeys = false;
+  if (a === "drop") {
+    openPrompt({
+      title: `Let ${n.item.title} go`, label: "Why? One line is plenty.", submit: "Drop",
+      run: (reason) => act("Let go", () => api("POST", itemPath(n.item, "/answer"), { answer: "drop", reason: reason || "let go" })),
+    });
     return;
   }
-  const deadline = Date.now() + 20000;
-  await new Promise((r) => setTimeout(r, 450));
-  while (Date.now() < deadline) {
-    try {
-      const info = await api("GET", "/v1/debug");
-      if (info) {
-        state.debugInfo = info;
-        await load({ refreshConfig: true });
-        hideSpinner();
-        toast("Herd restarted");
-        return;
-      }
-    } catch {
-      // Daemon is restarting; keep spinning calmly.
-    }
-    await new Promise((r) => setTimeout(r, 350));
-  }
-  hideSpinner();
-  toast("Daemon is taking a while to come back — refresh shortly.");
+  const body = { answer: a, ...extra };
+  return act(`Answered: ${a}`, () => api("POST", itemPath(n.item, "/answer"), body));
 }
 
-// Settings view (#view-settings) with 4 sub-tabs: General | Projects | Logs & Debug | Raw YAML
-const moduleMeta = [
-  { key: "quick_capture", label: "Quick capture", desc: "Capture notes, promote to tasks, file under tasks, or clear." },
-  { key: "timebox", label: "Time-boxing", desc: "Run focus timers on tasks with gentle time's-up nudges." },
-  { key: "session_resume", label: "Session resume", desc: "Show recent commits and uncommitted files in task details." },
-  { key: "auto_record", label: "Auto-recording", desc: "Notice unrecorded work and offer a quick Keep or Dismiss." },
-  { key: "handoff", label: "Copy plan & path", desc: "Show Copy plan and Copy path buttons on plans." },
-  { key: "churn", label: "Code churn", desc: "Weekly lines added and removed chart on the board." },
-  { key: "token_spend", label: "Token spend", desc: "Include AI tool token counts in churn and Friday recap." },
-  { key: "mcp", label: "MCP server", desc: "Accept plans and notes from connected tools over MCP." },
-  { key: "discovery", label: "Repo discovery", desc: "Scan folders to discover Git repositories automatically.", restart: true },
-  { key: "worktrees_and_stashes", label: "Loose ends scanner", desc: "Flag stale worktrees, old stashes, and unpushed commits.", restart: true },
-  { key: "file_save", label: "File-save detection", desc: "Count settled file saves as activity on linked tasks.", restart: true },
-  { key: "local_llm", label: "Local LLM titles", desc: "Use a local model to tidy auto-recorded task titles.", restart: true },
-  { key: "divergence", label: "Repo divergence", desc: "Warn when repos diverge across mesh machines." },
-  { key: "duplicate_repos", label: "Duplicate repos", desc: "Warn when the same repository appears twice on one machine." },
+const nudgeAnswers = [
+  { key: "k", answer: "keep", label: "Keep going" },
+  { key: "p", answer: "park", label: "Park" },
+  { key: "d", answer: "drop", label: "Let go" },
+  { key: "s", answer: "snooze", label: "Snooze a day", until: 1 },
+  { key: "w", answer: "snooze", label: "Snooze a week", until: 7 },
+  { key: "l", answer: "later", label: "Later" },
+  { key: "t", answer: "stop", label: "Stop" },
 ];
 
-function cloneConfig(c) {
-  return JSON.parse(JSON.stringify(c));
+function answerWith(a) {
+  answer(a.answer, a.until ? { until: new Date(now() + a.until * 86400000).toISOString() } : {});
 }
 
-function showSettingsBanner(kind, text) {
-  const b = $("#settings-banner");
-  if (!text) { b.hidden = true; return; }
-  b.className = `settings-banner ${kind}`;
-  b.textContent = text;
-  b.hidden = false;
-}
+// ─── Adding ─────────────────────────────────────────────────────────────────
 
-function linesToList(text) {
-  return (text || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-}
-
-function listToLines(arr) {
-  return (arr || []).join("\n");
-}
-
-function fieldInput(label, value, onChange, opts = {}) {
-  const input = opts.multiline
-    ? el("textarea", { value: value || "", placeholder: opts.placeholder || "", oninput: (e) => onChange(e.target.value) })
-    : el("input", {
-        type: opts.type || "text",
-        value: value ?? "",
-        placeholder: opts.placeholder || "",
-        autocomplete: opts.autocomplete || null,
-        min: opts.min,
-        oninput: (e) => onChange(opts.type === "number" ? Number(e.target.value) : e.target.value),
+function addTask() {
+  const sel = target();
+  const projects = S.snap ? S.snap.projects.filter((p) => !p.hidden) : [];
+  const preset = sel ? repoOf(sel) : "";
+  openPrompt({
+    title: "Add a task",
+    label: "What are you going to do?",
+    placeholder: "Wire up the health check",
+    submit: "Add",
+    select: projects.length ? {
+      label: "Project",
+      value: projects.some((p) => p.path === preset) ? preset : "",
+      options: [["", "No project"], ...projects.map((p) => [p.path, `${p.pinned ? "★ " : ""}${p.name}  ${L.shortPath(p.path)}`])],
+    } : null,
+    run: (title, repo) => title && act(`Added ${title}`, async () => {
+      const created = await api("POST", "/v1/items", {
+        title, spaces: S.space ? [S.space] : undefined, links: repo ? { repo } : undefined,
       });
-  return el("div", { class: "settings-field" }, el("label", { text: label }), input);
-}
-
-function toggleCard(title, desc, checked, onChange, restart) {
-  const box = el("input", { type: "checkbox", checked: !!checked, onchange: (e) => onChange(e.target.checked) });
-  return el("label", { class: "settings-toggle" },
-    box,
-    el("span", { class: "st-text" },
-      el("span", { class: "st-title" },
-        title,
-        restart ? el("span", { class: "st-tag", text: "restart" }) : null),
-      desc ? el("span", { class: "st-desc", text: desc }) : null));
-}
-
-function drawSettingsProjects(container) {
-  const editable = !!(state.cfgResp && state.cfgResp.editable);
-  const pathInput = el("input", {
-    placeholder: "~/code/my-project or /full/path/to/repo",
-    autocomplete: "off",
-    required: true,
-    disabled: !editable,
+      S.sel.board = created.id;
+      S.focusSel = true;
+      return created;
+    }),
   });
-  const watchCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Watch a project" }),
-    el("p", { class: "quiet sub", text: "Add any local Git repository path to watch explicitly. Herd only reads repos; it never edits your code." }),
-    el("form", {
-      class: "proj-watch-form",
-      onsubmit: (ev) => {
-        ev.preventDefault();
-        const p = pathInput.value.trim();
-        if (!p) return;
-        act(`Watching ${projectName(p)}`, () => api("POST", "/v1/projects/watch", { path: p }), { refreshConfig: true })
-          .then((ok) => { if (ok) pathInput.value = ""; });
-      },
-    }, pathInput, el("button", { type: "submit", class: "primary", text: "Watch project", disabled: !editable })));
+}
 
-  // Spaces manager: create, rename and delete spaces, all with cascades.
-  const spaces = state.spaces || [];
-  const spaceInput = el("input", {
-    placeholder: "new space name",
-    autocomplete: "off",
-    required: true,
-    disabled: !editable,
+function captureNote() {
+  const qc = mods().quick_capture;
+  openPrompt({
+    title: qc ? "Capture a half-thought" : "Add a note",
+    label: "It lands in your inbox; file it later.",
+    placeholder: "Try the new terminal font",
+    submit: "Capture",
+    run: (text) => text && act("Captured", () => (qc
+      ? api("POST", "/v1/capture", { text })
+      : api("POST", "/v1/items", { type: "note", title: text, spaces: S.space ? [S.space] : undefined }))),
   });
-  const spaceRow = (s) => {
-    const row = el("li", { class: "row-item" });
-    const main = el("div", { class: "main" },
-      el("span", { class: "title", text: s.name }),
-      el("span", { class: "badge", text: `${s.items} item${s.items === 1 ? "" : "s"}` }),
-      s.projects > 0
-        ? el("span", { class: "badge", text: `${s.projects} project${s.projects === 1 ? "" : "s"}` })
-        : null);
-    const actions = el("div", { class: "row-actions" },
-      el("button", {
-        type: "button",
-        text: "Rename",
-        disabled: !editable,
-        onclick: () => startRename(),
-      }),
-      el("button", {
-        type: "button",
-        title: "Delete this space and strip it from everything that uses it",
-        text: "Delete",
-        disabled: !editable,
-        onclick: () => {
-          const msg = `Delete space “${s.name}”?` +
-            (s.items > 0 ? ` ${s.items} item${s.items === 1 ? "" : "s"} will lose the tag.` : "");
-          if (!window.confirm(msg)) return;
-          act(`Deleted space ${s.name}`,
-            () => api("POST", "/v1/spaces/delete", { name: s.name }),
-            { el: row, refreshConfig: true });
-        },
-      }));
-    const restore = () => row.replaceChildren(main, actions);
-    const startRename = () => {
-      const input = el("input", { value: s.name, autocomplete: "off", class: "space-rename-input" });
-      const save = () => {
-        const to = input.value.trim();
-        if (!to || to === s.name) { restore(); return; }
-        const msg = `Rename space “${s.name}” to “${to}”?` +
-          (s.items > 0 ? ` ${s.items} item${s.items === 1 ? "" : "s"} will be retagged.` : "");
-        if (!window.confirm(msg)) return;
-        act(`Renamed space to ${to}`,
-          () => api("POST", "/v1/spaces/rename", { from: s.name, to }),
-          { refreshConfig: true });
-      };
-      input.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") { ev.preventDefault(); save(); }
-        if (ev.key === "Escape") restore();
-      });
-      row.replaceChildren(
-        el("div", { class: "main" }, input),
-        el("div", { class: "row-actions" },
-          el("button", { type: "button", class: "primary", text: "Save", onclick: () => save() }),
-          el("button", { type: "button", text: "Cancel", onclick: () => restore() })));
-      input.focus();
-      input.select();
-    };
-    restore();
-    return row;
-  };
-  const spacesCard = el("section", { class: "settings-card" },
-    el("h3", { text: `Spaces (${spaces.length})` }),
-    el("p", { class: "quiet sub", text: "Spaces group projects and items. Moving a project retags its items; renaming or deleting a space updates everything that uses it." }),
-    el("form", {
-      class: "proj-watch-form",
-      onsubmit: (ev) => {
-        ev.preventDefault();
-        const name = spaceInput.value.trim();
-        if (!name) return;
-        act(`Added space ${name}`, () => api("POST", "/v1/spaces", { name }), { refreshConfig: true })
-          .then((ok) => { if (ok) spaceInput.value = ""; });
-      },
-    }, spaceInput, el("button", { type: "submit", class: "primary", text: "Add space", disabled: !editable })),
-    spaces.length
-      ? el("ul", {}, ...spaces.map(spaceRow))
-      : el("p", { class: "quiet sub", text: "No spaces yet. Add one above, or tag an item to create one as you go." }));
-
-  const active = state.projects.filter((p) => !p.hidden);
-  const hidden = state.projects.filter((p) => p.hidden);
-
-  const projectRow = (p) => {
-    const row = el("li", { class: "row-item" });
-    const badges = [];
-    if (p.pinned) badges.push(el("span", { class: "badge pinned", text: "pinned" }));
-    if (p.hidden) badges.push(el("span", { class: "badge hidden-badge", text: "hidden" }));
-    else if (p.explicit) badges.push(el("span", { class: "badge", text: "watched" }));
-    else if (p.discovered) badges.push(el("span", { class: "badge", text: "discovered" }));
-    if (p.task_count > 0) badges.push(el("span", { class: "badge", text: `${p.task_count} item${p.task_count === 1 ? "" : "s"}` }));
-    if (p.space) badges.push(el("span", { class: "badge space-badge", text: p.space }));
-
-    const actions = [];
-    if (!p.hidden) {
-      // Move the project to a space: replaces the project's space and
-      // retags every item linked to it, so ask first.
-      const move = el("select", {
-        class: "space-move",
-        title: "Move this project to a space",
-        "aria-label": `Move ${p.name} to a space`,
-        disabled: !editable,
-        onchange: (ev) => {
-          const target = ev.target.value;
-          if (target === (p.space || "")) return;
-          const linked = state.items.filter((it) => itemRepo(it) === p.path).length;
-          const msg = target
-            ? `Move ${p.name} to “${target}”? ` +
-              (linked > 0 ? `${linked} linked item${linked === 1 ? "" : "s"} will be retagged.` : "")
-            : `Clear the space from ${p.name}?`;
-          if (!window.confirm(msg)) { ev.target.value = p.space || ""; return; }
-          act(target ? `Moved ${p.name} to ${target}` : `Cleared the space from ${p.name}`,
-            () => api("POST", "/v1/projects/space", { path: p.path, space: target }));
-        },
-      },
-        el("option", { value: "", text: "No space" }),
-        ...spaceNames().map((s) => el("option", { value: s, text: s })));
-      move.value = p.space || "";
-      actions.push(move);
-    }
-    if (!p.hidden) {
-      actions.push(el("button", {
-        type: "button",
-        text: p.pinned ? "Unpin" : "Pin",
-        disabled: !editable,
-        onclick: () => act(
-          p.pinned ? `Unpinned ${p.name}` : `Pinned ${p.name}`,
-          () => api("POST", "/v1/projects/pin", { path: p.path, pinned: !p.pinned }),
-          { refreshConfig: true },
-        ),
-      }));
-      if (!p.explicit) {
-        actions.push(el("button", {
-          type: "button",
-          text: "Watch",
-          disabled: !editable,
-          onclick: () => act(
-            `Watching ${p.name}`,
-            () => api("POST", "/v1/projects/watch", { path: p.path }),
-            { refreshConfig: true },
-          ),
-        }));
-      }
-      actions.push(el("button", {
-        type: "button",
-        title: "Unwatch and hide this project from Herd",
-        text: "Unwatch",
-        disabled: !editable,
-        onclick: () => act(
-          `Hidden ${p.name}`,
-          () => api("POST", "/v1/projects/unwatch", { path: p.path }),
-          { el: row, refreshConfig: true },
-        ),
-      }));
-    } else {
-      actions.push(el("button", {
-        type: "button",
-        class: "primary",
-        text: "Unhide",
-        disabled: !editable,
-        onclick: () => act(
-          `Unhid ${p.name}`,
-          () => api("POST", "/v1/projects/unhide", { path: p.path }),
-          { el: row, refreshConfig: true },
-        ),
-      }));
-      actions.push(el("button", {
-        type: "button",
-        text: "Watch",
-        disabled: !editable,
-        onclick: () => act(
-          `Watching ${p.name}`,
-          () => api("POST", "/v1/projects/watch", { path: p.path }),
-          { el: row, refreshConfig: true },
-        ),
-      }));
-    }
-
-    row.append(
-      el("div", { class: "main" },
-        el("span", { class: "title", text: p.name }),
-        el("span", { class: "proj-path", title: p.path, text: shortPath(p.path) }),
-        ...badges),
-      el("div", { class: "row-actions" }, ...actions));
-    return row;
-  };
-
-  const activeCard = el("section", { class: "settings-card" },
-    el("h3", { text: `Projects (${active.length})` }),
-    active.length
-      ? el("ul", {}, ...active.map(projectRow))
-      : el("p", { class: "quiet sub", text: "No watched projects yet. Add a folder above or set scan paths in General." }));
-
-  const hiddenCard = hidden.length ? el("section", { class: "settings-card" },
-    el("h3", { text: `Hidden projects (${hidden.length})` }),
-    el("p", { class: "quiet sub", text: "Hidden projects are ignored by Herd and excluded from views. Unhide one at any time." }),
-    el("ul", {}, ...hidden.map(projectRow))) : null;
-
-  container.replaceChildren(watchCard, spacesCard, activeCard, hiddenCard);
 }
 
-function formatLogTime(iso) {
-  if (!iso || iso.startsWith("0001")) return "        ";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "        ";
-  return d.toLocaleTimeString("en-GB", { hour12: false });
+// ─── Views and settings switches ───────────────────────────────────────────
+
+function viewEnabled(v) {
+  const m = mods();
+  if (v === "notes") return notesCfg().show;
+  if (v === "noticed") return Boolean(m.auto_record) || (D.counts.noticed || 0) > 0;
+  if (v === "loose") return Boolean(m.worktrees_and_stashes) || (D.counts.loose || 0) > 0;
+  return true;
 }
 
-function drawSettingsDebug(container) {
-  const d = state.debugInfo;
-  if (!d) {
-    container.replaceChildren(el("p", { class: "quiet", text: "Loading daemon info and logs…" }));
-    return;
-  }
+function showView(v) {
+  if (!views.includes(v) || !viewEnabled(v)) return;
+  S.view = v;
+  pref.set("view", v);
+  S.focusSel = true;
+  if (v === "settings" && !S.cfg) loadConfig(true);
+  if (v === "settings" && S.settingsTab === "debug") loadDebug().then(render);
+  if (v === "plans") loadGraph().then(() => { reconcileSelection(); render(); });
+  if (v === "recap") loadRecap().then(render);
+  render();
+}
 
-  const statsCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Daemon status" }),
-    el("div", { class: "debug-stats" },
-      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Version" }), el("span", { class: "v", text: d.version || "dev" })),
-      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "PID" }), el("span", { class: "v", text: String(d.pid || "—") })),
-      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Uptime" }), el("span", { class: "v", text: d.started ? ago(d.started) : "—" })),
-      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Home" }), el("span", { class: "v", title: d.home, text: shortPath(d.home) || "—" })),
-      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Web UI" }), el("span", { class: "v", text: d.web || "—" })),
-      el("div", { class: "debug-stat" }, el("span", { class: "k", text: "Tracked" }), el("span", { class: "v", text: `${d.items} items · ${d.repos} repos · ${d.loose_ends} loose` }))),
-    el("div", { class: "row" },
-      el("button", {
-        type: "button",
-        class: "primary",
-        disabled: !d.can_restart,
-        title: d.can_restart ? "Cleanly restart the Herd daemon in place" : "Restart not available on this server",
-        text: "Restart daemon",
-        onclick: () => restartDaemon(),
-      }),
-      el("button", {
-        type: "button",
-        text: "Rescan now",
-        onclick: () => act("Rescanned items and index", () => api("POST", "/v1/rescan")),
-      }),
-      el("button", {
-        type: "button",
-        text: "Refresh",
-        onclick: () => api("GET", "/v1/debug").then((info) => { state.debugInfo = info; drawSettings(false); }).catch((e) => toast(e.message)),
-      })));
+function setSpace(name) {
+  S.space = name;
+  pref.set("space", name);
+  toast(name ? `Space: ${name}` : "All spaces");
+  refresh();
+}
 
-  const logHeading = el("h3", { text: "Logs" });
-  const logWrap = el("div");
-  const allLogs = d.logs || [];
+function nextSpace() {
+  const all = ["", ...D.spaces];
+  setSpace(all[(all.indexOf(S.space) + 1) % all.length]);
+}
 
-  const filteredLogs = () => {
-    const q = state.logFilter.trim().toLowerCase();
-    return allLogs.filter((l) => !q || (l.message || "").toLowerCase().includes(q));
-  };
+function toggleParked() {
+  S.parked = !S.parked;
+  pref.set("parked", S.parked ? "1" : "0");
+  toast(S.parked ? "Showing parked tasks" : "Hiding parked tasks");
+  refresh();
+}
 
-  const renderLogLines = () => {
-    const entries = filteredLogs();
-    const reversed = [...entries].reverse();
-    logHeading.textContent = `Logs (${entries.length})`;
-    if (!reversed.length) {
-      logWrap.replaceChildren(el("p", {
-        class: "quiet sub",
-        text: state.logFilter.trim() ? "No log lines match that filter." : "No daemon log lines yet.",
-      }));
-      return;
-    }
-    logWrap.replaceChildren(el("div", { class: "log-viewer", role: "log" }, ...reversed.map((l) => el("div", { class: "log-line" },
-      el("span", { class: "log-ts", text: formatLogTime(l.at) }),
-      el("span", { class: "log-msg", text: l.message })))));
-  };
+// ─── Overlays: chooser (palette and pickers), prompt, help ─────────────────
 
-  const filterInput = el("input", {
-    type: "search",
-    placeholder: "Filter log lines…",
-    value: state.logFilter,
-    oninput: (e) => {
-      state.logFilter = e.target.value;
-      renderLogLines();
-    },
+function openOverlay(o) {
+  if (!S.overlay) S.returnFocus = document.activeElement;
+  S.overlay = o;
+  S.focusQuery = ".dialog [data-autofocus]";
+  render();
+}
+
+function closeOverlay() {
+  S.overlay = null;
+  const back = S.returnFocus;
+  S.returnFocus = null;
+  render();
+  requestAnimationFrame(() => {
+    if (back && back.isConnected) back.focus({ preventScroll: true });
+    else S.focusSel = true, render();
   });
-
-  renderLogLines();
-
-  const logsCard = el("section", { class: "settings-card" },
-    el("div", { class: "log-toolbar" },
-      logHeading,
-      filterInput,
-      el("button", {
-        type: "button",
-        text: "Copy logs",
-        onclick: () => {
-          const text = filteredLogs().map((l) => `${formatLogTime(l.at)} ${l.message}`).join("\n");
-          navigator.clipboard.writeText(text).then(() => toast("Copied daemon logs")).catch((e) => toast(e.message));
-        },
-      })),
-    logWrap);
-
-  container.replaceChildren(statsCard, logsCard);
 }
 
-function drawSettings(forceReset = false) {
-  const resp = state.cfgResp;
-  const container = $("#settings-body");
+function openPrompt(p) {
+  openOverlay({ type: "prompt", value: p.value || "", extra: p.select ? p.select.value : "", ...p });
+}
 
-  for (const b of document.querySelectorAll("#settings-tabs button")) {
-    if (b.dataset.stab === state.settingsTab) b.setAttribute("aria-current", "true");
-    else b.removeAttribute("aria-current");
-  }
+function openHelp() {
+  openOverlay({ type: "help" });
+}
 
-  const showSaveBar = state.settingsTab === "general" || state.settingsTab === "yaml";
-  $("#settings-actions").hidden = !showSaveBar;
+function openPalette(q = "") {
+  openOverlay({ type: "chooser", title: "Command palette", placeholder: "Search tasks, notes and commands…", q, sel: 0, source: paletteSource, server: [], chips: true });
+  if (q) searchServer(q);
+}
 
-  if (state.settingsTab === "projects") {
-    showSettingsBanner("", "");
-    drawSettingsProjects(container);
-    return;
-  }
-  if (state.settingsTab === "debug") {
-    showSettingsBanner("", "");
-    drawSettingsDebug(container);
-    return;
-  }
-
-  if (!resp || !resp.config) {
-    container.replaceChildren(el("p", { class: "quiet", text: "Loading configuration…" }));
-    return;
-  }
-  const editable = !!resp.editable;
-  $("#settings-path").textContent = resp.path ? `${shortPath(resp.path)}${editable ? "" : " (read-only)"}` : "Machine configuration";
-  $("#settings-save").disabled = !editable;
-  $("#settings-save-restart").disabled = !editable;
-  $("#settings-revert").disabled = !editable;
-
-  if (forceReset || !state.settingsDraft) {
-    state.settingsDraft = cloneConfig(resp.config);
-    state.settingsYamlDraft = resp.yaml || "";
-    state.llmKeyInput = "";
-    state.llmKeyClear = false;
-    state.settingsDirty = false;
-  }
-
-  if (state.settingsTab === "yaml") {
-    const area = el("textarea", {
-      class: "settings-yaml",
-      "aria-label": "Raw config.yaml",
-      value: state.settingsYamlDraft,
-      spellcheck: "false",
-      oninput: (e) => { state.settingsYamlDraft = e.target.value; state.settingsDirty = true; },
-    });
-    container.replaceChildren(area);
-    return;
-  }
-
-  const d = state.settingsDraft;
-  const markDirty = () => { state.settingsDirty = true; };
-
-  // 1. Modules
-  const modCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Modules" }),
-    el("p", { class: "quiet sub", text: "Disabled modules hide their buttons and tabs immediately. Items tagged restart apply on Save & Restart." }),
-    el("div", { class: "settings-grid" }, ...moduleMeta.map((m) => toggleCard(
-      m.label, m.desc, d.modules[m.key],
-      (val) => { d.modules[m.key] = val; markDirty(); },
-      m.restart,
-    ))));
-
-  // 2. Board & Notes
-  const boardNotesCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Board & Notes" }),
-    el("div", { class: "settings-grid" },
-      fieldInput("Doing timeout (e.g. 72h, 3d)", d.board.doing_timeout, (v) => { d.board.doing_timeout = v; markDirty(); }, { placeholder: "72h" }),
-      fieldInput("Cold nudge after (e.g. 14d)", d.board.cold_nudge_after, (v) => { d.board.cold_nudge_after = v; markDirty(); }, { placeholder: "14d" })),
-    el("div", { class: "settings-grid" },
-      toggleCard("Show notes", "Show the Notes tab and notes on tasks.", d.notes.show, (v) => { d.notes.show = v; markDirty(); }),
-      toggleCard("Nest under tasks", "Group task notes beneath their parent task.", d.notes.nest, (v) => { d.notes.nest = v; markDirty(); }),
-      toggleCard("Free-floating inbox", "Show unfiled notes in the Inbox section.", d.notes.free_floating, (v) => { d.notes.free_floating = v; markDirty(); }),
-      toggleCard("Notes from tools", "Show notes written by connected AI tools.", d.notes.from_tools, (v) => { d.notes.from_tools = v; markDirty(); })));
-
-  // 3. Nudges
-  const nudgesCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Nudges & quiet hours" }),
-    el("div", { class: "settings-grid" },
-      fieldInput("Daily digest time (24h, e.g. 09:00)", d.nudges.digest_time, (v) => { d.nudges.digest_time = v; markDirty(); }, { placeholder: "09:00" }),
-      fieldInput("Quiet hours (e.g. 18:00-08:30)", d.nudges.quiet_hours, (v) => { d.nudges.quiet_hours = v; markDirty(); }, { placeholder: "18:00-08:30" })));
-
-  // 4. Repositories & Discovery
-  const reposCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Repositories & Discovery" }),
-    el("div", { class: "settings-grid" },
-      fieldInput("Scan paths (one per line)", listToLines(d.scan.paths), (v) => { d.scan.paths = linesToList(v); markDirty(); }, { multiline: true, placeholder: "~/code" }),
-      fieldInput("Explicit watched repos (one per line)", listToLines(d.git.repos), (v) => { d.git.repos = linesToList(v); markDirty(); }, { multiline: true, placeholder: "~/code/herd" })),
-    el("div", { class: "settings-grid" },
-      fieldInput("Scan depth", d.scan.depth, (v) => { d.scan.depth = v; markDirty(); }, { type: "number", min: 0 }),
-      fieldInput("Scan interval (e.g. 10m)", d.scan.interval, (v) => { d.scan.interval = v; markDirty(); }, { placeholder: "10m" }),
-      fieldInput("Stale worktree age (e.g. 14d)", d.git.loose_ends.worktree_after, (v) => { d.git.loose_ends.worktree_after = v; markDirty(); }, { placeholder: "14d" }),
-      fieldInput("Old stash age (e.g. 30d)", d.git.loose_ends.stash_after, (v) => { d.git.loose_ends.stash_after = v; markDirty(); }, { placeholder: "30d" }),
-      fieldInput("Unpushed commit age (e.g. 2d)", d.git.loose_ends.unpushed_after, (v) => { d.git.loose_ends.unpushed_after = v; markDirty(); }, { placeholder: "2d" }),
-      toggleCard("Background git fetch", "Opt-in periodic fetch on watched repos.", d.git.fetch, (v) => { d.git.fetch = v; markDirty(); }, true)));
-
-  // 5. AI tools & Git hosts
-  const sourcesCard = el("section", { class: "settings-card" },
-    el("h3", { text: "AI tools & Git hosts" }),
-    el("div", { class: "settings-grid" },
-      toggleCard("Claude Code", "Read local plans, sessions and token usage (never transcripts).", d.sources.claude_code.enabled, (v) => { d.sources.claude_code.enabled = v; markDirty(); }, true),
-      fieldInput("Claude Code dir (optional)", d.sources.claude_code.dir, (v) => { d.sources.claude_code.dir = v; markDirty(); }, { placeholder: "~/.claude" }),
-      toggleCard("Codex", "Read local plans, sessions and token usage.", d.sources.codex.enabled, (v) => { d.sources.codex.enabled = v; markDirty(); }, true),
-      fieldInput("Codex dir (optional)", d.sources.codex.dir, (v) => { d.sources.codex.dir = v; markDirty(); }, { placeholder: "~/.codex" }),
-      toggleCard("Cursor", "Read local plans, sessions and token usage.", d.sources.cursor.enabled, (v) => { d.sources.cursor.enabled = v; markDirty(); }, true),
-      fieldInput("Cursor dir (optional)", d.sources.cursor.dir, (v) => { d.sources.cursor.dir = v; markDirty(); }, { placeholder: "~/.cursor" }),
-      toggleCard("GitHub reviews", "Read-only poll for PRs waiting on you (token via env).", d.sources.github.enabled, (v) => { d.sources.github.enabled = v; markDirty(); }, true),
-      fieldInput("GitHub token env var", d.sources.github.token_env, (v) => { d.sources.github.token_env = v; markDirty(); }, { placeholder: "GITHUB_TOKEN" }),
-      toggleCard("GitLab reviews", "Read-only poll for MRs waiting on you (token via env).", d.sources.gitlab.enabled, (v) => { d.sources.gitlab.enabled = v; markDirty(); }, true),
-      fieldInput("GitLab URL", d.sources.gitlab.url, (v) => { d.sources.gitlab.url = v; markDirty(); }, { placeholder: "https://gitlab.com" })));
-
-  // 6. Web UI & Local LLM (with safe 0600 local secret or env var API key)
-  const keySet = !!d.llm.api_key_set && !state.llmKeyClear;
-  const keySourceText = state.llmKeyClear
-    ? "Will clear saved key on save"
-    : keySet
-      ? (d.llm.api_key_source === "file" ? "Set (local 0600 secret)" : `Set (${d.llm.api_key_source})`)
-      : "Not set";
-
-  const keyInput = el("input", {
-    type: "password",
-    autocomplete: "new-password",
-    value: state.llmKeyInput,
-    placeholder: keySet ? "Enter a new key to replace…" : "Paste API key (saved with 0600 perms, never in config.yaml)",
-    oninput: (e) => {
-      state.llmKeyInput = e.target.value;
-      if (state.llmKeyInput) state.llmKeyClear = false;
-      markDirty();
-    },
+function pickTask(title, onPick) {
+  const tasks = D.openTasks;
+  if (!tasks.length) { toast("No open tasks to pick"); return; }
+  openOverlay({
+    type: "chooser", title, placeholder: "Find a task…", q: "", sel: 0, server: [],
+    source: (q) => [{ group: "Open tasks", entries: L.fuzzyFilter(tasks, q, taskText).slice(0, 60).map((t) => itemEntry(t, () => onPick(t))) }],
   });
-
-  const clearKeyBtn = (d.llm.api_key_source === "file" && !state.llmKeyClear)
-    ? el("button", {
-        type: "button",
-        text: "Clear key",
-        onclick: () => {
-          state.llmKeyInput = "";
-          state.llmKeyClear = true;
-          markDirty();
-          drawSettings(false);
-        },
-      })
-    : null;
-
-  const llmKeyField = el("div", { class: "settings-field" },
-    el("label", {},
-      "Local LLM API key",
-      el("span", { class: `key-badge ${keySet ? "set" : "unset"}`, text: keySourceText })),
-    el("div", { class: "key-row" }, keyInput, clearKeyBtn));
-
-  const netCard = el("section", { class: "settings-card" },
-    el("h3", { text: "Web UI & Local LLM" }),
-    el("div", { class: "settings-grid" },
-      toggleCard("Web UI enabled", "Serve this local web UI from the daemon.", d.web.enabled, (v) => { d.web.enabled = v; markDirty(); }, true),
-      fieldInput("Web address", d.web.addr, (v) => { d.web.addr = v; markDirty(); }, { placeholder: "127.0.0.1:7070" }),
-      fieldInput("Local LLM URL", d.llm.url, (v) => { d.llm.url = v; markDirty(); }, { placeholder: "http://127.0.0.1:11434" }),
-      fieldInput("Local LLM model", d.llm.model, (v) => { d.llm.model = v; markDirty(); }, { placeholder: "llama3.2" }),
-      fieldInput("API key env var (optional)", d.llm.api_key_env, (v) => { d.llm.api_key_env = v; markDirty(); }, { placeholder: "HERD_LLM_API_KEY" }),
-      llmKeyField));
-
-  container.replaceChildren(modCard, boardNotesCard, nudgesCard, reposCard, sourcesCard, netCard);
 }
 
-async function saveSettings(andRestart = false) {
-  if (!state.cfgResp || !state.cfgResp.editable) return;
-  showSettingsBanner("", "");
-  let payload;
-  if (state.settingsTab === "yaml") {
-    payload = { yaml: state.settingsYamlDraft };
-  } else {
-    const cfg = cloneConfig(state.settingsDraft);
-    delete cfg.llm.api_key_set;
-    delete cfg.llm.api_key_source;
-    if (state.llmKeyInput.trim()) cfg.llm.api_key = state.llmKeyInput.trim();
-    if (state.llmKeyClear) cfg.llm.clear_api_key = true;
-    payload = { config: cfg };
-  }
-  try {
-    const res = await api("PUT", "/v1/config", payload);
-    applyConfig(res);
-    drawSettings(true);
-    if (andRestart) {
-      await restartDaemon();
-      showSettingsBanner("ok", `Saved to ${shortPath(res.path)} and restarted daemon.`);
-      return;
-    }
-    if (res.restart_required) {
-      showSettingsBanner("warn", `Saved to ${shortPath(res.path)}. UI switches updated now; click Save & Restart to apply background watcher changes.`);
-    } else {
-      showSettingsBanner("ok", `Saved to ${shortPath(res.path)} and applied live.`);
-    }
-    toast("Settings saved");
-    await load();
-  } catch (err) {
-    showSettingsBanner("warn", `Could not save settings: ${err.message}`);
-    toast(err.message);
-  }
+const taskText = (it) => [it.title, L.projectName(repoOf(it)), it.links && it.links.branch, it.short_id, ...(it.tags || []).map((t) => `#${t}`)].filter(Boolean).join(" ");
+
+function itemEntry(it, run) {
+  const proj = L.projectName(repoOf(it));
+  return {
+    id: `item:${it.id}`,
+    glyph: it.type === "note" ? "✎" : glyphs[it.state] || "·",
+    state: it.type === "note" ? "note" : it.state,
+    label: it.title,
+    hint: [proj, it.links && it.links.branch].filter(Boolean).join(" · "),
+    meta: it.short_id,
+    run: run || (() => openItem(it)),
+  };
 }
 
-// Slide-over Detail & Resume Drawer
-function closeDrawer() {
-  state.drawerRef = null;
-  state.drawerEditing = false;
-  $("#drawer").hidden = true;
-  $("#drawer-backdrop").hidden = true;
+function openItem(it) {
+  if (it.type === "note") {
+    showView("notes");
+    if ((D.order.notes || []).includes(it.id)) selectIn("notes", it.id);
+    return;
+  }
+  openSheet(it.id);
 }
 
-async function openDrawer(ref) {
-  state.drawerRef = ref;
-  state.drawerEditing = false;
-  $("#drawer-backdrop").hidden = false;
-  $("#drawer").hidden = false;
-  $("#drawer-title").textContent = "Loading…";
-  $("#drawer-meta").textContent = "";
-  $("#drawer-content").replaceChildren();
-
-  try {
-    const fetchResume = cfgModules().session_resume
-      ? api("GET", `/v1/items/${ref}/resume`).catch(() => null)
-      : Promise.resolve(null);
-    const [it, res] = await Promise.all([api("GET", `/v1/items/${ref}`), fetchResume]);
-    if (state.drawerRef !== ref) return;
-    renderDrawer(it, res);
-  } catch (err) {
-    toast(err.message);
-    closeDrawer();
-  }
-}
-
-function renderDrawer(it, res) {
-  const g = $("#drawer-glyph");
-  g.className = `glyph ${it.state || ""}`;
-  g.textContent = glyphs[it.state] || "·";
-  $("#drawer-title").textContent = it.title;
-  $("#drawer-meta").textContent = [
-    stateLabels[it.state] || it.state,
-    it.short_id,
-    it.updated ? `updated ${ago(it.updated)} ago` : "",
-    it.spaces && it.spaces.length ? it.spaces.join(", ") : "",
-    it.tags && it.tags.length ? it.tags.map((t) => `#${t}`).join(" ") : "",
-  ].filter(Boolean).join(" · ");
-
-  const content = $("#drawer-content");
-  const blocks = [];
-
-  const repo = (it.links && it.links.repo) || (res && res.repo) || "";
-  const branch = (it.links && it.links.branch) || (res && res.branch) || "";
-  const worktree = (it.links && it.links.worktree) || (res && res.worktree) || "";
-  const planPath = it.plan_source || it.file_path || "";
-  if (repo || branch || worktree || planPath) {
-    const dl = el("dl", { class: "detail-kv" });
-    if (repo) dl.append(el("dt", { text: "Project" }), el("dd", { title: repo, text: shortPath(repo) }));
-    if (branch) dl.append(el("dt", { text: "Branch" }), el("dd", { text: branch }));
-    if (worktree) dl.append(el("dt", { text: "Worktree" }), el("dd", { title: worktree, text: shortPath(worktree) }));
-    if (planPath) dl.append(el("dt", { text: it.plan_source ? "Plan file" : "Item file" }), el("dd", { title: planPath, text: shortPath(planPath) }));
-    blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Details" }), dl));
-  }
-
-  const dropWrap = el("div", { hidden: true });
-  const editWrap = el("div", { hidden: !state.drawerEditing });
-  const refreshDrawer = () => openDrawer(it.short_id);
-  const actRow = el("div", { class: "row" });
-  if (left[it.column]) {
-    actRow.append(el("button", {
-      type: "button", text: `← ${stateLabels[left[it.column]] || left[it.column]}`,
-      onclick: () => act("Moved", () => api("POST", `/v1/items/${it.short_id}/move`, { state: left[it.column] })).then(refreshDrawer),
-    }));
-  }
-  if (right[it.column]) {
-    actRow.append(el("button", {
-      type: "button", class: "primary", text: `→ ${stateLabels[right[it.column]] || right[it.column]}`,
-      onclick: () => act("Moved", () => api("POST", `/v1/items/${it.short_id}/move`, { state: right[it.column] })).then(refreshDrawer),
-    }));
-  }
-  actRow.append(el("button", {
-    type: "button", text: it.pinned ? "Unpin Today" : "Pin to Today",
-    onclick: () => act(it.pinned ? "Unpinned" : "Pinned", () => api("PATCH", `/v1/items/${it.short_id}`, { pinned: !it.pinned })).then(refreshDrawer),
-  }));
-  actRow.append(el("button", {
-    type: "button", text: state.drawerEditing ? "Cancel edit" : "Edit",
-    onclick: () => { state.drawerEditing = !state.drawerEditing; renderDrawer(it, res); },
-  }));
-  if (it.origin === "auto") {
-    actRow.append(el("button", {
-      type: "button", text: "Keep",
-      onclick: () => act(`Kept ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/keep`)).then(refreshDrawer),
-    }));
-    actRow.append(el("button", {
-      type: "button", text: "Dismiss",
-      onclick: () => act(`Dismissed ${it.title}`, () => api("POST", `/v1/items/${it.short_id}/dismiss`), { closeDrawer: true }),
-    }));
-  }
-  if (it.state !== "needs_you" && it.column !== "done") {
-    actRow.append(el("button", {
-      type: "button", text: "! Needs you",
-      onclick: () => act("Marked needs you", () => api("POST", `/v1/items/${it.short_id}/move`, { state: "needs_you" })).then(refreshDrawer),
-    }));
-  }
-  if (it.state === "going_cold") {
-    actRow.append(el("button", {
-      type: "button", text: "Undo cold",
-      onclick: () => act("Back in Doing", () => api("POST", `/v1/items/${it.short_id}/undo`)).then(refreshDrawer),
-    }));
-  }
-  if (it.state !== "parked" && it.column !== "done") {
-    actRow.append(el("button", {
-      type: "button", text: "Park",
-      onclick: () => act("Parked", () => api("POST", `/v1/items/${it.short_id}/move`, { state: "parked" })).then(refreshDrawer),
-    }));
-  }
-  if (it.column !== "done") {
-    actRow.append(el("button", {
-      type: "button", text: "Drop…",
-      onclick: () => {
-        const input = el("input", { placeholder: "Why drop this task?", autocomplete: "off", required: true });
-        const form = el("form", {
-          class: "inline-form",
-          onsubmit: (ev) => {
-            ev.preventDefault();
-            const reason = input.value.trim();
-            if (!reason) return;
-            act("Dropped", () => api("POST", `/v1/items/${it.short_id}/move`, { state: "dropped", reason })).then(refreshDrawer);
-          },
-        }, input, el("button", { type: "submit", text: "Drop" }));
-        dropWrap.replaceChildren(form);
-        dropWrap.hidden = false;
-        input.focus();
-      },
-    }));
-  }
-  if (it.plan || planPath) {
-    const copyBtns = planCopyButtons(it, { compact: false });
-    if (copyBtns) actRow.append(copyBtns);
-  }
-
-  if (state.drawerEditing) {
-    const titleIn = el("input", { value: it.title || "", required: true });
-    const crumbIn = el("input", { value: it.breadcrumb || "", placeholder: "Short note on where you got to…" });
-    const branchIn = el("input", { value: branch, placeholder: "feat/branch-name" });
-    const tagsIn = el("input", { value: (it.tags || []).join(", "), placeholder: "tag1, tag2" });
-    const bodyIn = el("textarea", { value: it.body || "" });
-    const editForm = el("form", {
-      class: "edit-form",
-      onsubmit: (ev) => {
-        ev.preventDefault();
-        const links = { ...(it.links || {}) };
-        if (branchIn.value.trim()) links.branch = branchIn.value.trim();
-        else delete links.branch;
-        const tags = tagsIn.value.split(",").map((s) => s.trim().replace(/^#/, "")).filter(Boolean);
-        const patch = {
-          title: titleIn.value.trim(),
-          breadcrumb: crumbIn.value.trim(),
-          body: bodyIn.value,
-          tags,
-          links,
-        };
-        act("Updated task", () => api("PATCH", `/v1/items/${it.short_id}`, patch)).then(() => {
-          state.drawerEditing = false;
-          refreshDrawer();
-        });
-      },
-    },
-      el("label", {}, "Title", titleIn),
-      el("label", {}, "Where you got to", crumbIn),
-      el("label", {}, "Branch", branchIn),
-      el("label", {}, "Tags (comma-separated)", tagsIn),
-      el("label", {}, "Body", bodyIn),
-      el("div", { class: "row" },
-        el("button", { type: "submit", class: "primary", text: "Save changes" }),
-        el("button", { type: "button", text: "Cancel", onclick: () => { state.drawerEditing = false; renderDrawer(it, res); } })));
-    editWrap.replaceChildren(editForm);
-  }
-
-  blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Actions" }), actRow, dropWrap, editWrap));
-
-  if (cfgModules().timebox) {
-    const box = state.boxes.find((b) => b.item && b.item.id === it.id);
-    const tbRow = el("div", { class: "row" });
-    if (!box) {
-      tbRow.append(el("button", {
-        type: "button", text: "Start 25m time box",
-        onclick: () => act("Time box started", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "start", for: "25m" })).then(refreshDrawer),
-      }));
-    } else {
-      tbRow.append(
-        el("button", {
-          type: "button", text: box.running ? "Pause box" : "Resume box",
-          onclick: () => act("Updated time box", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: box.running ? "pause" : "resume" })).then(refreshDrawer),
-        }),
-        el("button", {
-          type: "button", text: "+10m",
-          onclick: () => act("Extended 10m", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "extend", for: "10m" })).then(refreshDrawer),
-        }),
-        el("button", {
-          type: "button", text: "Cancel box",
-          onclick: () => act("Time box cancelled", () => api("POST", `/v1/items/${it.short_id}/timebox`, { action: "cancel" })).then(refreshDrawer),
-        }));
-    }
-    blocks.push(el("section", { class: "detail-block" }, el("h2", { text: "Time box" }), tbRow));
-  }
-
-  if (!state.drawerEditing) {
-    if (it.breadcrumb || (res && res.breadcrumb)) {
-      blocks.push(el("section", { class: "detail-block" },
-        el("h2", { text: "Where you got to" }),
-        el("p", { text: it.breadcrumb || res.breadcrumb })));
-    }
-    if (it.body && it.body.trim()) {
-      blocks.push(el("section", { class: "detail-block" },
-        el("h2", { text: "Body" }),
-        el("pre", { class: "detail-body", text: it.body.trim() })));
-    }
-  }
-
-  if (res && ((res.commits && res.commits.length) || (res.changes && res.changes.length) || res.repo_error)) {
-    const resumeBlock = el("section", { class: "detail-block" }, el("h2", { text: "Pick up where you left off" }));
-    if (res.commits && res.commits.length) {
-      resumeBlock.append(el("ul", { class: "commit-list" }, ...res.commits.map((c) => el("li", {},
-        el("span", { class: "commit-hash", text: (c.hash || "").slice(0, 7) }),
-        el("span", { text: c.subject })))));
-    }
-    if (res.changes && res.changes.length) {
-      resumeBlock.append(el("ul", { class: "commit-list" }, ...res.changes.map((c) => el("li", {},
-        el("span", { class: "change-code", text: c.code }),
-        el("span", { text: c.path })))));
-    }
-    if (res.repo_error) resumeBlock.append(el("p", { class: "quiet sub", text: `Couldn't read the repo: ${res.repo_error}` }));
-    blocks.push(resumeBlock);
-  }
-
-  const ncfg = cfgNotes();
-  if (ncfg.show && ncfg.nest) {
-    const childNotes = state.items.filter((n) => n.type === "note" && n.parent === it.id);
-    const noteInput = el("input", { placeholder: "Add a note to this task…", autocomplete: "off", required: true });
-    const noteForm = el("form", {
-      class: "inline-form",
-      onsubmit: (ev) => {
-        ev.preventDefault();
-        const title = noteInput.value.trim();
-        if (!title) return;
-        act("Added note", () => api("POST", "/v1/items", { type: "note", title, parent: it.id, spaces: it.spaces })).then(() => {
-          noteInput.value = "";
-          refreshDrawer();
-        });
-      },
-    }, noteInput, el("button", { type: "submit", text: "Add" }));
-
-    blocks.push(el("section", { class: "detail-block" },
-      el("h2", { text: `Notes (${childNotes.length})` }),
-      childNotes.length
-        ? el("ul", {}, ...childNotes.map((n) => el("li", { class: "row-item" },
-            el("span", { class: "title", text: n.title }),
-            el("span", { class: "age", text: ago(n.updated) }))))
-        : el("p", { class: "quiet sub", text: "No notes on this task yet." }),
-      noteForm));
-  }
-
-  content.replaceChildren(...blocks);
-}
-
-// View switching & shortcuts modal
-function showView(view) {
-  state.view = validViews.includes(view) ? view : "board";
-  localStorage.setItem("herd.view", state.view);
-  for (const v of validViews) {
-    $(`#view-${v}`).hidden = v !== state.view;
-  }
-  for (const b of document.querySelectorAll(".views button")) {
-    if (b.dataset.view === state.view) b.setAttribute("aria-current", "page");
-    else b.removeAttribute("aria-current");
-  }
-  if (state.view === "settings") drawSettings(false);
-}
-
-function showSettingsTab(tab) {
-  state.settingsTab = validSettingsTabs.includes(tab) ? tab : "general";
-  localStorage.setItem("herd.stab", state.settingsTab);
-  drawSettings(false);
-  if (state.settingsTab === "debug") {
-    api("GET", "/v1/debug").then((info) => { state.debugInfo = info; drawSettings(false); }).catch((e) => toast(e.message));
-  } else if (state.settingsTab === "projects") {
-    Promise.all([
-      api("GET", "/v1/projects"),
-      api("GET", "/v1/spaces").catch(() => []),
-    ]).then(([ps, sp]) => {
-      state.projects = ps || [];
-      state.spaces = sp || [];
-      drawProjectPicker();
-      drawSettings(false);
-    }).catch((e) => toast(e.message));
-  }
-}
-
-function toggleShortcuts(open) {
-  const show = open === undefined ? $("#shortcuts").hidden : open;
-  $("#shortcuts").hidden = !show;
-  $("#shortcuts-backdrop").hidden = !show;
-}
-
-// spaceNames merges the space registry with names seen on items, so a
-// freshly created space is selectable before anything is tagged with it.
-function spaceNames() {
-  const names = new Set();
-  for (const s of state.spaces || []) names.add(s.name);
-  for (const it of state.items) for (const s of it.spaces || []) names.add(s);
-  return [...names].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
-}
-
-function drawSpaces(items) {
-  const names = new Set(spaceNames());
-  const select = $("#space");
-  const keep = state.space;
-  select.replaceChildren(el("option", { value: "", text: "All" }), ...[...names].sort().map((s) => el("option", { value: s, text: s })));
-  select.value = keep;
-}
-
-// Load all state from /v1/* with queued reload so back-to-back mutations
-// never drop a refresh.
-let loading = null;
-let reloadQueued = false;
-async function load(opts = {}) {
-  if (loading) {
-    reloadQueued = true;
-    return loading;
-  }
-  const sp = encodeURIComponent(state.space);
-  const bq = `?space=${sp}${state.parked ? "&parked=1" : ""}`;
-  const q = `?space=${sp}`;
-
-  loading = (async () => {
+let serverTimer = null;
+function searchServer(q) {
+  clearTimeout(serverTimer);
+  const o = S.overlay;
+  if (!o || o.source !== paletteSource) return;
+  const query = q.trim();
+  if (query.length < 2) { o.server = []; render(); return; }
+  serverTimer = setTimeout(async () => {
     try {
-      if (!state.config || opts.refreshConfig) {
-        const cfgResp = await api("GET", "/v1/config").catch(() => null);
-        if (cfgResp) {
-          applyConfig(cfgResp);
-          if (state.view === "settings" && !state.settingsDirty) drawSettings(true);
-        }
-      }
-      const mods = cfgModules();
-      const [items, projects, spaces] = await Promise.all([
-        api("GET", "/v1/items"),
-        api("GET", "/v1/projects").catch(() => []),
-        api("GET", "/v1/spaces").catch(() => []),
-      ]);
-      state.items = items || [];
-      state.projects = projects || [];
-      state.spaces = spaces || [];
-      drawSpaces(state.items);
-      drawProjectPicker();
-      drawPlans(state.items);
-      drawNotes(state.items);
-
-      const tasks = [
-        api("GET", `/v1/board${bq}`).then(drawBoard),
-        api("GET", `/v1/nudge${q}`).then(drawNudge),
-        api("GET", "/v1/loose-ends").then((les) => drawLoose(les || [])),
-        mods.auto_record
-          ? api("GET", "/v1/auto").then(drawNoticed, () => drawNoticed(null))
-          : Promise.resolve(drawNoticed(null)),
-        mods.timebox
-          ? api("GET", "/v1/timeboxes").then(drawTimeboxes, () => drawTimeboxes([]))
-          : Promise.resolve(drawTimeboxes([])),
-        mods.churn
-          ? api("GET", "/v1/churn").then(drawChurn, () => drawChurn(null))
-          : Promise.resolve(drawChurn(null)),
-        cfgMeshOn()
-          ? api("GET", "/v1/conflicts").then(drawConflicts, () => drawConflicts(null))
-          : Promise.resolve(drawConflicts(null)),
-        mods.divergence || mods.duplicate_repos
-          ? api("GET", "/v1/drift").then(drawDrift, () => drawDrift(null))
-          : Promise.resolve(drawDrift(null)),
-      ];
-      if (state.view === "graph") {
-        tasks.push(api("GET", `/v1/graph${q}&by=${encodeURIComponent(state.by)}`).then(drawGraph));
-      }
-      if (state.view === "recap") {
-        tasks.push(api("GET", `/v1/recap${q}&by=${encodeURIComponent(state.recapBy)}&back=${state.recapBack}`).then(drawRecap));
-      }
-      if (state.view === "settings" && state.settingsTab === "debug") {
-        tasks.push(api("GET", "/v1/debug").then((info) => { state.debugInfo = info; }, () => {}));
-      }
-      await Promise.all(tasks);
-      if (state.view === "settings" && !state.settingsDirty && !(document.activeElement && $("#settings-body").contains(document.activeElement))) {
-        drawSettings(false);
-      }
-    } catch (err) {
-      toast(err.message);
-    }
-  })().finally(() => {
-    loading = null;
-    if (reloadQueued) {
-      reloadQueued = false;
-      load();
-    }
-  });
-  return loading;
+      const qs = new URLSearchParams({ q: query, limit: "40" });
+      if (S.space) qs.set("space", S.space);
+      const items = await api("GET", `/v1/search?${qs}`);
+      if (S.overlay === o && o.q.trim() === query) { o.server = items || []; render(); }
+    } catch { /* the local matches still stand */ }
+  }, 140);
 }
 
-// Redraw at most a few times a second, however busy the feed is.
-let pending = false;
-let pendingConfig = false;
-function soon(refreshConfig = false) {
-  if (refreshConfig) pendingConfig = true;
-  if (pending) return;
-  pending = true;
-  setTimeout(() => {
-    const rc = pendingConfig;
-    pending = false;
-    pendingConfig = false;
-    load({ refreshConfig: rc });
-  }, 180);
+function paletteSource(q) {
+  const filter = L.isFilterQuery(q);
+  const query = q.startsWith(">") ? q.slice(1) : q;
+  const groups = [];
+  const cmds = commands().filter((c) => !c.when || c.when());
+  const actions = L.fuzzyFilter(cmds, query, (c) => `${c.label} ${c.group}`).map((c) => ({
+    id: `cmd:${c.id}`, glyph: "›", label: c.label, hint: c.group, keys: c.keys, run: c.run,
+  }));
+  if (!filter && !q.startsWith(">") && S.snap) {
+    const items = S.snap.items.filter((it) => inSpace(it) && !isHidden(repoOf(it)));
+    const local = query.trim() ? L.fuzzyFilter(items, query, taskText).slice(0, 30) : recent(items);
+    if (local.length) groups.push({ group: query.trim() ? "Tasks and notes" : "Recently touched", entries: local.map((it) => itemEntry(it)) });
+  }
+  if (actions.length) groups.push({ group: "Commands", entries: actions.slice(0, query.trim() ? 12 : 40) });
+  const shown = new Set(groups.flatMap((g) => g.entries.map((e) => e.id)));
+  const server = (S.overlay && S.overlay.server || []).map((it) => itemEntry(D.byId.get(it.id) || it)).filter((e) => !shown.has(e.id));
+  if (server.length) groups.push({ group: filter ? "Search" : "Also mentions it", entries: server });
+  if (!query.trim() && groups.length === 1 && !S.snap) return [];
+  return q.startsWith(">") ? groups.filter((g) => g.group === "Commands") : groups;
 }
+
+function recent(items) {
+  return [...items]
+    .filter((it) => it.type === "task" && it.column !== "done")
+    .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated))
+    .slice(0, 6);
+}
+
+// ─── The keymap: one table drives dispatch, the palette and the help ──────
+
+function commands() {
+  const t = () => target();
+  const isTask = () => { const x = t(); return x && x.type === "task"; };
+  const open = () => isTask() && t().column !== "done";
+  const listIs = (v) => () => !S.sheet && S.view === v && cur(v);
+  const m = mods();
+  return [
+    // Global
+    { id: "palette", group: "Anywhere", keys: ["mod+k", "/"], label: "Command palette and search", run: () => openPalette() },
+    { id: "help", group: "Anywhere", keys: ["?"], label: "Keyboard shortcuts", run: openHelp },
+    { id: "add", group: "Anywhere", keys: ["a"], label: "Add a task", run: addTask },
+    { id: "capture", group: "Anywhere", keys: ["c"], label: "Capture a note", run: captureNote },
+    { id: "space", group: "Anywhere", keys: ["s"], label: "Next space", run: nextSpace },
+    { id: "parked", group: "Anywhere", keys: ["P"], label: "Show or hide parked tasks", run: toggleParked },
+    { id: "nudge", group: "Anywhere", keys: ["n"], label: "Answer the nudge", when: () => Boolean(S.snap && S.snap.nudge && S.snap.nudge.nudge), run: () => { S.nudgeKeys = true; S.focusQuery = ".nudge button"; render(); } },
+    ...views.map((v, i) => ({
+      id: `view-${v}`, group: "Go to", keys: [v === "settings" ? "," : String(i + 1)], label: viewLabels[v],
+      when: () => viewEnabled(v), run: () => showView(v),
+    })),
+    // Moving around
+    { id: "down", group: "Move around", keys: ["j", "ArrowDown"], label: "Next", palette: false, run: () => moveSel("down") },
+    { id: "up", group: "Move around", keys: ["k", "ArrowUp"], label: "Previous", palette: false, run: () => moveSel("up") },
+    { id: "left", group: "Move around", keys: ["h", "ArrowLeft"], label: "Column to the left", palette: false, when: () => S.view === "board", run: () => moveSel("left") },
+    { id: "right", group: "Move around", keys: ["l", "ArrowRight"], label: "Column to the right", palette: false, when: () => S.view === "board", run: () => moveSel("right") },
+    { id: "top", group: "Move around", keys: ["g", "Home"], label: "First", palette: false, run: () => moveSel("home") },
+    { id: "bottom", group: "Move around", keys: ["G", "End"], label: "Last", palette: false, run: () => moveSel("end") },
+    { id: "open", group: "Move around", keys: ["Enter", "o"], label: "Open", palette: false, when: () => !S.sheet && (S.view === "board" || S.view === "plans"), run: () => { const x = t(); if (x) openSheet(x.id); } },
+    // The task under the cursor, or in the open sheet
+    { id: "right-move", group: "Task", keys: [">", "shift+ArrowRight"], label: "Move right (start, finish)", when: open, run: () => shift(t(), 1) },
+    { id: "left-move", group: "Task", keys: ["<", "shift+ArrowLeft"], label: "Move left (back to Todo, reopen)", when: isTask, run: () => shift(t(), -1) },
+    { id: "needs", group: "Task", keys: ["!"], label: "Needs you", when: open, run: () => needsYou(t()) },
+    { id: "pin", group: "Task", keys: ["t"], label: "Pin to Today or unpin", when: isTask, run: () => pin(t()) },
+    { id: "park", group: "Task", keys: ["z"], label: "Park, with a return date", when: open, run: () => parkItem(t()) },
+    { id: "drop", group: "Task", keys: ["D"], label: "Let it go (drop)", when: open, run: () => dropItem(t()) },
+    { id: "undo", group: "Task", keys: ["u"], label: "Undo Herd's last move", when: isTask, run: () => undoHerd(t()) },
+    { id: "box", group: "Task", keys: ["b"], label: "Time box: start 25m, pause or resume", when: () => open() && m.timebox, run: () => timebox(t()) },
+    { id: "box-stop", group: "Task", keys: ["B"], label: "Stop the time box", when: () => Boolean(boxOf(t())), run: () => timebox(t(), "cancel") },
+    { id: "resume", group: "Task", keys: ["r"], label: "Pick up where you left off", when: isTask, run: () => openSheet(t().id, { focus: "resume" }) },
+    { id: "edit", group: "Task", keys: ["e"], label: "Edit", when: () => Boolean(t()) && !listIs("noticed")(), run: () => editItem(t()) },
+    { id: "copy", group: "Task", keys: ["y"], label: "Copy as Markdown", when: () => Boolean(t()) && m.handoff, run: () => copyPlan(t()) },
+    { id: "copy-path", group: "Task", keys: ["Y"], label: "Copy its file path", when: () => Boolean(t()), run: () => copyPath(t()) },
+    // Lists
+    { id: "note-promote", group: "Notes", keys: ["p"], label: "Make it a task", when: listIs("notes"), run: () => promote(cur("notes")) },
+    { id: "note-file", group: "Notes", keys: ["f"], label: "File under a task", when: listIs("notes"), run: () => fileNote(cur("notes")) },
+    { id: "note-clear", group: "Notes", keys: ["x"], label: "Clear", when: listIs("notes"), run: () => clearNote(cur("notes")) },
+    { id: "loose-link", group: "Loose ends", keys: ["Enter"], label: "Link to a task", when: listIs("loose"), run: () => linkLoose(cur("loose")) },
+    { id: "loose-task", group: "Loose ends", keys: ["p"], label: "Make it a task", when: listIs("loose"), run: () => looseToTask(cur("loose")) },
+    { id: "loose-dismiss", group: "Loose ends", keys: ["x"], label: "Dismiss", when: listIs("loose"), run: () => dismissLoose(cur("loose")) },
+    { id: "auto-keep", group: "Noticed", keys: ["Enter"], label: "Keep", when: listIs("noticed"), run: () => keep(cur("noticed")) },
+    { id: "auto-rename", group: "Noticed", keys: ["e"], label: "Rename", when: listIs("noticed"), run: () => renameItem(cur("noticed")) },
+    { id: "auto-dismiss", group: "Noticed", keys: ["x"], label: "Dismiss", when: listIs("noticed"), run: () => dismissAuto(cur("noticed")) },
+    // Housekeeping, palette only
+    { id: "rescan", group: "Herd", keys: [], label: "Rescan items and repos", run: () => act("Rescanned", () => api("POST", "/v1/rescan")) },
+    { id: "restart", group: "Herd", keys: [], label: "Restart the daemon", run: restartDaemon },
+    { id: "copy-recap", group: "Herd", keys: [], label: "Copy this week's recap as Markdown", run: copyRecap },
+    ...D.spaces.map((sp) => ({ id: `space-${sp}`, group: "Spaces", keys: [], label: `Switch to ${sp}`, when: () => S.space !== sp, run: () => setSpace(sp) })),
+    { id: "space-all", group: "Spaces", keys: [], label: "Show all spaces", when: () => Boolean(S.space), run: () => setSpace("") },
+  ];
+}
+
+function cur(view) {
+  const id = S.sel[view];
+  if (!id) return null;
+  if (view === "loose") return (S.snap.loose_ends || []).find((le) => le.id === id) || null;
+  return D.byId.get(id) || null;
+}
+
+const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
+document.addEventListener("keydown", (ev) => {
+  const k = L.keyName(ev);
+  if (S.restarting) return;
+  if (k === "mod+k") { ev.preventDefault(); if (S.overlay && S.overlay.source === paletteSource) closeOverlay(); else openPalette(); return; }
+  if (S.overlay) { overlayKey(ev, k); return; }
+  if (k === "Escape") {
+    if (S.nudgeKeys) { S.nudgeKeys = false; render(); return; }
+    if (S.sheet && S.sheet.mode) { S.sheet.mode = null; render(); return; }
+    if (S.sheet && S.sheet.editing && typing(ev.target)) { S.sheet.editing = false; render(); return; }
+    if (S.sheet) { closeSheet(); return; }
+    if (typing(ev.target)) { ev.target.blur(); return; }
+    return;
+  }
+  if (S.sheet && k === "Tab") { trapTab(ev, document.querySelector(".sheet")); return; }
+  if (typing(ev.target) || ev.isComposing) return;
+  if (ev.altKey || (k.startsWith("mod+") && k !== "mod+k")) return;
+  if (S.nudgeKeys) {
+    const n = S.snap && S.snap.nudge && S.snap.nudge.nudge;
+    const a = n && nudgeAnswers.find((x) => x.key === k && n.answers.includes(x.answer));
+    if (a) { ev.preventDefault(); answerWith(a); return; }
+  }
+  // Buttons keep Enter and Space for themselves, except the list rows.
+  const onButton = ev.target && ev.target.tagName === "BUTTON" && !ev.target.hasAttribute("data-main");
+  if (onButton && (k === "Enter" || k === " ")) return;
+  const cmd = commands().find((c) => c.keys.includes(k) && (!c.when || c.when()));
+  if (!cmd) return;
+  ev.preventDefault();
+  cmd.run();
+});
+
+function overlayKey(ev, k) {
+  const o = S.overlay;
+  if (k === "Escape") { ev.preventDefault(); closeOverlay(); return; }
+  if (k === "Tab" || k === "shift+Tab") { trapTab(ev, document.querySelector(".dialog")); return; }
+  if (o.type !== "chooser") return;
+  const flat = chooserEntries(o).flatMap((g) => g.entries);
+  if (k === "ArrowDown" || (k === "n" && ev.ctrlKey)) { ev.preventDefault(); o.sel = Math.min(o.sel + 1, flat.length - 1); render(); return; }
+  if (k === "ArrowUp" || (k === "p" && ev.ctrlKey)) { ev.preventDefault(); o.sel = Math.max(o.sel - 1, 0); render(); return; }
+  if (k === "PageDown") { ev.preventDefault(); o.sel = Math.min(o.sel + 8, flat.length - 1); render(); return; }
+  if (k === "PageUp") { ev.preventDefault(); o.sel = Math.max(o.sel - 8, 0); render(); return; }
+  if (k === "Enter") {
+    ev.preventDefault();
+    const e = flat[o.sel];
+    if (e) { closeOverlay(); e.run(); }
+  }
+}
+
+function trapTab(ev, box) {
+  if (!box) return;
+  const focusable = [...box.querySelectorAll("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex='0']")]
+    .filter((el) => el.offsetParent !== null);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (ev.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) { ev.preventDefault(); last.focus(); }
+  else if (!ev.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) { ev.preventDefault(); first.focus(); }
+}
+
+let chooserCache = { o: null, q: null, server: null, out: [] };
+function chooserEntries(o) {
+  if (chooserCache.o === o && chooserCache.q === o.q && chooserCache.server === o.server && chooserCache.snap === S.snap) return chooserCache.out;
+  const out = o.source(o.q).filter((g) => g.entries.length);
+  chooserCache = { o, q: o.q, server: o.server, snap: S.snap, out };
+  return out;
+}
+
+// ─── The detail sheet ───────────────────────────────────────────────────────
+
+async function openSheet(id, opts = {}) {
+  const known = D.byId.get(id);
+  if (!S.sheet) S.returnFocus = document.activeElement;
+  S.sheet = { id, item: known || null, resume: null, editing: Boolean(opts.editing), mode: null, focus: opts.focus || null };
+  S.focusQuery = opts.editing ? ".sheet [name=title]" : ".sheet [data-autofocus]";
+  render();
+  try {
+    const [it, res] = await Promise.all([
+      api("GET", `/v1/items/${encodeURIComponent(id)}`),
+      mods().session_resume && (!known || known.type === "task")
+        ? api("GET", `/v1/items/${encodeURIComponent(id)}/resume`).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (!S.sheet || S.sheet.id !== id) return;
+    S.sheet.item = it;
+    S.sheet.resume = res;
+    if (opts.focus === "resume") S.focusQuery = "#sheet-resume";
+    render();
+  } catch (err) {
+    toast(err.message);
+    if (!known) closeSheet();
+  }
+}
+
+function closeSheet() {
+  S.sheet = null;
+  const back = S.returnFocus;
+  S.returnFocus = null;
+  S.focusSel = !back || !back.isConnected;
+  render();
+  if (back && back.isConnected) requestAnimationFrame(() => back.focus({ preventScroll: true }));
+}
+
+// ─── Live updates ───────────────────────────────────────────────────────────
 
 function follow() {
   const es = new EventSource("/v1/events");
-  es.onopen = () => { $("#live").classList.add("on"); $("#live").title = "Live updates connected"; };
-  es.onerror = () => { $("#live").classList.remove("on"); $("#live").title = "Reconnecting…"; };
-  es.onmessage = () => soon(false);
-  for (const kind of [
-    "item.changed", "item.removed", "item.touched", "item.auto_recorded",
-    "nudge.changed", "loose_end.added", "loose_end.removed", "timebox.changed",
-  ]) {
-    es.addEventListener(kind, () => soon(false));
-  }
-  es.addEventListener("config.changed", () => soon(true));
-  es.addEventListener("item.swept", (m) => {
-    soon(false);
-    const ev = JSON.parse(m.data);
-    toast("A quiet task went cold.", { label: "Undo", run: () => act("Back in Doing", () => api("POST", `/v1/items/${ev.id}/undo`)) });
+  es.onopen = () => { if (!S.live) { S.live = true; render(); refresh(); } };
+  es.onerror = () => { if (S.live) { S.live = false; render(); } };
+  es.onmessage = soon;
+  const plain = ["item.changed", "item.removed", "item.touched", "item.auto_recorded", "nudge.changed",
+    "loose_end.added", "loose_end.removed", "timebox.changed", "repo.added", "repo.removed"];
+  for (const kind of plain) es.addEventListener(kind, soon);
+  es.addEventListener("config.changed", () => { soon(); if (S.view === "settings" && !S.dirty) loadConfig(true); });
+  const withItem = (fn) => (m) => { soon(); try { const ev = JSON.parse(m.data); if (ev.item) fn(ev); } catch { /* ignore */ } };
+  es.addEventListener("item.started", withItem((ev) => toast(
+    `Started ${ev.item.title}${ev.branch ? ` — ${ev.cause || "work"} on ${ev.branch}` : ""}`,
+    { label: "Undo", run: () => undoHerd(ev.item) })));
+  es.addEventListener("item.swept", withItem((ev) => toast(
+    `${ev.item.title} went quiet, so it's back in Todo`, { label: "Undo", run: () => undoHerd(ev.item) })));
+  es.addEventListener("item.returned", withItem((ev) => toast(`${ev.item.title} is back from parking`)));
+  es.addEventListener("digest.ready", (m) => {
+    try {
+      const d = JSON.parse(m.data).digest;
+      const lines = [d.win, d.waiting, d.cold].filter(Boolean);
+      if (lines.length) toast(lines.join(" · "));
+    } catch { /* ignore */ }
   });
 }
 
-function showCol(col) {
-  state.col = col;
-  document.body.dataset.col = col;
-  for (const b of document.querySelectorAll(".col-tabs button")) {
-    if (b.dataset.col === col) b.setAttribute("aria-current", "true");
-    else b.removeAttribute("aria-current");
+// Time boxes count down here, between snapshots.
+setInterval(() => { if (S.snap && S.snap.timeboxes.some((b) => b.running)) render(); }, 1000);
+
+// ─── Restart ────────────────────────────────────────────────────────────────
+
+const spinnerFrames = [
+  "╭────────────────╮\n│  h  e  r  d    │\n│  ━  ━  ━  ━    │\n╰────────────────╯",
+  " ╭──────────────╮ \n │  h e r d    ╱│ \n │  ━ ━ ━ ━   ╱ │ \n ╰──────────────╯ ",
+  "   ╭──────────╮   \n   │ h e r d ││   \n   │ ─ ─ ─ ─ ││   \n   ╰──────────╯   ",
+  "     ╭──────╮     \n     │ herd││     \n     │ ────││     \n     ╰──────╯     ",
+  "       ╭──╮       \n       │hd│       \n       │──│       \n       ╰──╯       ",
+  "        ╭╮        \n        ││        \n        ││        \n        ╰╯        ",
+  "       ╭──╮       \n       │dh│       \n       │··│       \n       ╰──╯       ",
+  "     ╭──────╮     \n     ││dreh │     \n     ││···· │     \n     ╰──────╯     ",
+  "   ╭──────────╮   \n   ││ d r e h │   \n   ││ · · · · │   \n   ╰──────────╯   ",
+  "╭────────────────╮\n│    d  r  e  h  │\n│    ·  ·  ·  ·  │\n╰────────────────╯",
+];
+let spinIdx = 0;
+let spinTimer = null;
+
+async function restartDaemon() {
+  S.restarting = true;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduced) spinTimer = setInterval(() => { spinIdx = (spinIdx + 1) % spinnerFrames.length; render(); }, 90);
+  render();
+  const done = (msg) => { clearInterval(spinTimer); S.restarting = false; toast(msg); render(); };
+  try { await api("POST", "/v1/restart"); } catch (err) { done(err.message); return; }
+  const deadline = now() + 20000;
+  await new Promise((r) => setTimeout(r, 400));
+  while (now() < deadline) {
+    try {
+      S.debug = await api("GET", "/v1/debug");
+      await loadConfig(true);
+      await refresh();
+      done("Herd restarted");
+      return;
+    } catch { await new Promise((r) => setTimeout(r, 300)); }
+  }
+  done("Herd is taking a while to come back. Refresh in a moment.");
+}
+
+async function copyRecap() {
+  if (!S.recap) await loadRecap();
+  if (!S.recap) return;
+  try { await copyText(L.recapToMarkdown(S.recap)); toast("Copied the recap as Markdown"); } catch (err) { toast(err.message); }
+}
+
+// ═══ Components ═════════════════════════════════════════════════════════════
+
+const Kbd = (k) => h("kbd", { key: k }, k.replace("mod+", isMac() ? "⌘" : "Ctrl+").replace("shift+", "⇧").replace("Arrow", "").replace("Escape", "Esc"));
+const isMac = () => /Mac|iP(hone|ad)/.test(navigator.platform || navigator.userAgent);
+const Glyph = (state, label) => h("span", { class: ["glyph", `s-${state}`], "aria-hidden": label ? null : "true", title: label || null }, glyphs[state] || (state === "note" ? "✎" : "·"));
+const Age = (iso, skip) => {
+  const a = L.ago(iso, now());
+  return a ? h("time", { class: "age", datetime: iso, title: L.longDate(iso), "data-age": L.ageTier(iso, now(), skip) || null }, a) : null;
+};
+const Branch = (b) => (b ? h("span", { class: "chip branch", title: b }, b) : null);
+const Path = (p) => {
+  const sp = L.shortPath(p);
+  // The marks keep a path's slashes in place in the right-to-left box that
+  // makes it truncate from the start.
+  return sp && sp !== L.projectName(p) ? h("span", { class: "path", title: p }, `\u200e${sp}\u200e`) : null;
+};
+const Btn = (label, onclick, props = {}) => h("button", { type: "button", onclick, ...props }, label);
+
+function App() {
+  if (!S.snap) {
+    return h("div", { class: "boot", key: "boot" }, S.error ? [h("p", {}, "Herd's daemon isn't answering."), h("p", { class: "muted" }, S.error), Btn("Try again", refresh)] : "herd");
+  }
+  const dialogOpen = Boolean(S.overlay || S.sheet || S.restarting);
+  return [
+    h("div", { key: "shell", class: "shell", inert: dialogOpen ? "" : null, "aria-hidden": dialogOpen ? "true" : null },
+      TopBar(),
+      h("main", { id: "main", class: ["main", `v-${S.view}`], tabindex: "-1", key: `main-${S.view}` }, View())),
+    S.sheet ? Sheet() : null,
+    S.overlay ? Overlay() : null,
+    S.restarting ? h("div", { key: "restart", class: "restart", role: "alertdialog", "aria-label": "Restarting Herd" },
+      h("pre", { "aria-hidden": "true" }, spinnerFrames[spinIdx]), h("p", {}, "Restarting herd…")) : null,
+    Toasts(),
+  ];
+}
+
+function TopBar() {
+  const count = (v) => (v === "loose" ? D.counts.loose : v === "noticed" ? D.counts.noticed : 0);
+  return h("header", { class: "top" },
+    h("div", { class: "brand" },
+      h("span", { class: "word" }, "herd"),
+      h("span", { class: ["live", S.live && "on"], role: "img", "aria-label": S.live ? "Live" : "Reconnecting", title: S.live ? "Live updates on" : "Reconnecting…" })),
+    h("nav", { class: "tabs", "aria-label": "Views" },
+      views.filter((v) => v !== "settings" && viewEnabled(v)).map((v) => h("button", {
+        key: v, type: "button", class: "tab", "aria-current": S.view === v ? "page" : null,
+        "aria-keyshortcuts": String(views.indexOf(v) + 1), onclick: () => showView(v),
+      }, viewLabels[v], count(v) ? h("span", { class: "count" }, String(count(v))) : null))),
+    h("div", { class: "top-right" },
+      TimeboxPill(),
+      h("button", { type: "button", class: "search", onclick: () => openPalette(), "aria-keyshortcuts": "Meta+K Control+K /" },
+        h("span", { class: "search-icon", "aria-hidden": "true" }, "⌕"),
+        h("span", { class: "search-text" }, "Search or run a command"), Kbd("mod+k")),
+      SpacePicker(),
+      h("button", { type: "button", class: ["icon", S.view === "settings" && "on"], title: "Settings (,)", "aria-label": "Settings", "aria-current": S.view === "settings" ? "page" : null, onclick: () => showView("settings") }, "⚙"),
+      h("button", { type: "button", class: "icon", title: "Keyboard shortcuts (?)", "aria-label": "Keyboard shortcuts", onclick: openHelp }, "?")));
+}
+
+function SpacePicker() {
+  if (!D.spaces.length) return null;
+  return h("label", { class: "space" },
+    h("span", { class: "sr-only" }, "Space"),
+    h("select", { value: S.space, onchange: (e) => setSpace(e.target.value), title: "Space (s cycles)" },
+      h("option", { value: "" }, "All spaces"),
+      D.spaces.map((s) => h("option", { key: s, value: s, selected: s === S.space }, s))));
+}
+
+function TimeboxPill() {
+  if (!mods().timebox || !S.snap.timeboxes.length) return null;
+  const b = S.snap.timeboxes.find((x) => x.running) || S.snap.timeboxes[0];
+  const secs = b.running && b.ends_at ? (Date.parse(b.ends_at) - now()) / 1000 : b.remaining_seconds;
+  const pct = b.budget_seconds ? Math.max(0, Math.min(1, 1 - secs / b.budget_seconds)) : 0;
+  return h("div", { class: ["timebox", b.running ? "running" : "paused", secs <= 0 && "up"], role: "timer", "aria-label": `Time box for ${b.item.title}` },
+    h("span", { class: "tb-ring", style: { "--p": pct.toFixed(3) }, "aria-hidden": "true" }),
+    h("button", { type: "button", class: "tb-title", onclick: () => openSheet(b.item.id), title: b.item.title }, b.item.title),
+    h("span", { class: "tb-time" }, L.countdown(secs)),
+    Btn(b.running ? "Pause" : "Resume", () => timebox(b.item, b.running ? "pause" : "resume"), { class: "ghost xs" }),
+    Btn("Stop", () => timebox(b.item, "cancel"), { class: "ghost xs" }));
+}
+
+function View() {
+  switch (S.view) {
+    case "plans": return PlansView();
+    case "notes": return NotesView();
+    case "loose": return LooseView();
+    case "noticed": return NoticedView();
+    case "recap": return RecapView();
+    case "settings": return SettingsView();
+    default: return BoardView();
   }
 }
 
-// Event wiring
-for (const b of document.querySelectorAll(".views button")) {
-  b.addEventListener("click", () => { showView(b.dataset.view); load(); });
+// ─── Board ──────────────────────────────────────────────────────────────────
+
+function BoardView() {
+  const empty = D.cols.every((c) => !c.length);
+  const rail = Rail();
+  return h("div", { class: ["board-wrap", rail.length && "has-rail"] },
+    Today(),
+    empty ? EmptyBoard() : Board(),
+    rail.length ? h("aside", { class: "rail", "aria-label": "Needs a look" }, rail) : null);
 }
-for (const b of document.querySelectorAll(".col-tabs button")) {
-  b.addEventListener("click", () => showCol(b.dataset.col));
+
+function Today() {
+  if (!D.today.length) return null;
+  return h("section", { class: "today", "aria-label": "Today" },
+    h("h2", { class: "label" }, "Today"),
+    h("ol", {}, D.today.map((e) => h("li", { key: e.id },
+      h("button", { type: "button", class: ["today-item", `s-${e.state}`], onclick: () => openSheet(e.id) },
+        Glyph(e.state), h("span", { class: "t" }, e.title),
+        repoOf(e) ? h("span", { class: "proj" }, L.projectName(repoOf(e))) : null)))));
 }
-for (const b of document.querySelectorAll("#add-kind-seg button")) {
-  b.addEventListener("click", () => {
-    state.addKind = b.dataset.kind;
-    for (const x of document.querySelectorAll("#add-kind-seg button")) {
-      x.setAttribute("aria-pressed", String(x.dataset.kind === state.addKind));
+
+function EmptyBoard() {
+  return h("section", { class: "empty" },
+    h("p", { class: "empty-title" }, S.space ? `Nothing in ${S.space} yet.` : "A clear board."),
+    h("p", { class: "muted" }, "Press ", Kbd("a"), " to add a task, ", Kbd("c"), " to capture a thought, or ", Kbd("mod+k"), " to find anything."));
+}
+
+function Board() {
+  return h("div", { class: "board", "data-mobile": S.mobileCol },
+    h("div", { class: "col-tabs", role: "tablist", "aria-label": "Columns" },
+      L.columns.map((col, i) => h("button", {
+        key: col, type: "button", role: "tab", "aria-selected": S.mobileCol === col ? "true" : "false",
+        onclick: () => { S.mobileCol = col; if (D.cols[i].length) selectBoard({ col: i, row: 0 }, false); else render(); },
+      }, L.columnLabels[col], h("span", { class: "count" }, String(D.cols[i].length))))),
+    L.columns.map((col, i) => Column(col, i)));
+}
+
+function Column(col, i) {
+  const groups = D.groups[i];
+  const n = D.cols[i].length;
+  const grouped = groups.some((g) => g.path);
+  const dragFrom = S.dragId && D.byId.get(S.dragId);
+  const canDrop = dragFrom && L.dropTarget(dragFrom.column, col);
+  return h("section", {
+    key: col, class: ["col", `c-${col}`, canDrop && "can-drop", S.mobileCol === col && "mobile-on"], "aria-labelledby": `col-${col}`,
+    ondragover: (e) => { if (canDrop) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } },
+    ondrop: (e) => { e.preventDefault(); const it = D.byId.get(S.dragId); S.dragId = null; if (it && canDrop) move(it, canDrop); else render(); },
+  },
+    h("h2", { id: `col-${col}`, class: "col-head" }, L.columnLabels[col], h("span", { class: "count" }, n ? String(n) : "")),
+    n ? h("div", { class: "col-body" }, groups.map((g) => h("div", { key: g.path || "general", class: "group" },
+      grouped ? GroupHead(g) : null,
+      h("ul", { class: "cards", "aria-label": grouped ? `${L.columnLabels[col]}, ${g.name}` : L.columnLabels[col] },
+        g.items.map((e) => Card(D.byId.get(e.id) || e, col)))))) : h("p", { class: "col-empty" }, col === "doing" ? "Nothing in progress." : col === "done" ? "Nothing finished this week yet." : "Nothing waiting."));
+}
+
+function GroupHead(g, actions) {
+  return h("div", { class: "group-head" },
+    g.path ? PinStar(g.path) : null,
+    h("span", { class: "gname" }, g.name),
+    g.path ? Path(g.path) : null,
+    actions ? h("span", { class: "gactions" }, actions) : null);
+}
+
+function PinStar(path) {
+  const pinned = isPinned(path);
+  return h("button", {
+    type: "button", class: ["star", pinned && "on"], tabindex: "-1",
+    title: pinned ? "Unpin project" : "Pin project to the top", "aria-label": `${pinned ? "Unpin" : "Pin"} ${L.projectName(path)}`, "aria-pressed": String(pinned),
+    onclick: (e) => { e.stopPropagation(); act(pinned ? `Unpinned ${L.projectName(path)}` : `Pinned ${L.projectName(path)}`, () => api("POST", "/v1/projects/pin", { path, pinned: !pinned })); },
+  }, pinned ? "★" : "☆");
+}
+
+function Card(e, col) {
+  const sel = S.sel.board === e.id;
+  const stamp = e.last_activity || e.updated;
+  const box = boxOf(e);
+  const label = [e.title, stateLabels[e.state], L.projectName(repoOf(e)), e.links && e.links.branch && `branch ${e.links.branch}`, L.agoText(stamp, now())].filter(Boolean).join(", ");
+  return h("li", {
+    key: e.id, class: ["card", `s-${e.state}`, sel && "is-sel", e.origin === "auto" && "auto", S.dragId === e.id && "dragging"],
+    draggable: "true",
+    ondragstart: (ev) => { S.dragId = e.id; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", e.short_id); render(); },
+    ondragend: () => { S.dragId = null; render(); },
+  },
+    h("button", {
+      type: "button", class: "card-main", "data-main": "", tabindex: sel ? "0" : "-1", "aria-label": label,
+      onclick: () => { selectBoard(posOf(e.id), false); openSheet(e.id); },
+      onfocus: () => { if (!sel) { S.sel.board = e.id; S.pos = posOf(e.id); render(); } },
+    },
+      Glyph(e.state),
+      h("span", { class: "card-title" }, e.title),
+      h("span", { class: "card-meta" },
+        e.pinned ? h("span", { class: "chip pin", title: "Pinned to Today" }, "today") : null,
+        e.origin === "auto" ? h("span", { class: "chip auto" }, "auto") : null,
+        box ? h("span", { class: "chip box" }, "⏱") : null,
+        Branch(e.links && e.links.branch),
+        Age(stamp, col === "done")),
+      e.breadcrumb && col !== "done" ? h("span", { class: "crumb" }, e.breadcrumb) : null),
+    h("span", { class: "card-moves" },
+      L.moveTarget(col, -1) ? Btn("‹", () => shift(e, -1), { class: "ghost xs", tabindex: sel ? "0" : "-1", "aria-label": `Move ${e.title} left`, title: "Move left (<)" }) : null,
+      L.moveTarget(col, 1) ? Btn("›", () => shift(e, 1), { class: "ghost xs", tabindex: sel ? "0" : "-1", "aria-label": `Move ${e.title} right`, title: "Move right (>)" }) : null));
+}
+
+function posOf(id) {
+  for (let c = 0; c < D.cols.length; c++) {
+    const r = D.cols[c].indexOf(id);
+    if (r >= 0) return { col: c, row: r };
+  }
+  return S.pos;
+}
+
+function Rail() {
+  const out = [];
+  const n = S.snap.nudge && S.snap.nudge.nudge;
+  if (n) out.push(NudgeCard(n));
+  if (S.snap.conflicts.length) out.push(Conflicts());
+  if (S.snap.drift.length) out.push(Drift());
+  const c = S.snap.churn;
+  if (c && mods().churn && (c.added || c.removed || c.tokens)) out.push(Churn(c));
+  return out;
+}
+
+function NudgeCard(n) {
+  const answers = nudgeAnswers.filter((a) => n.answers.includes(a.answer));
+  return h("section", { key: "nudge", class: ["panel", "nudge", `k-${n.kind}`, S.nudgeKeys && "keys"], "aria-label": "Nudge" },
+    h("p", { class: "q" }, h("button", { type: "button", class: "link", onclick: () => openSheet(n.item.id) }, n.question)),
+    h("div", { class: "answers" }, answers.map((a) => h("button", { key: a.key + a.answer, type: "button", class: "ghost sm", onclick: () => answerWith(a) },
+      S.nudgeKeys ? Kbd(a.key) : null, a.label))),
+    S.nudgeKeys ? null : h("p", { class: "hint" }, Kbd("n"), " to answer from the keyboard"));
+}
+
+function Conflicts() {
+  const cs = S.snap.conflicts;
+  return h("section", { key: "conflicts", class: "panel" },
+    h("h2", { class: "label" }, cs.length === 1 ? "Edited on two machines" : `${cs.length} edited on two machines`),
+    cs.map((c) => h("details", { key: c.id || c.short_id, class: "conflict" },
+      h("summary", {}, c.title),
+      h("p", { class: "muted" }, "Kept, the later edit:"), h("pre", {}, c.body),
+      h("p", { class: "muted" }, `Set aside, from ${c.from}:`), h("pre", {}, c.other),
+      h("div", { class: "row" },
+        Btn("Keep the later", () => act("Settled", () => api("POST", `/v1/items/${encodeURIComponent(c.id)}/resolve`, { body: c.body })), { class: "sm" }),
+        Btn("Use the other", () => act("Settled", () => api("POST", `/v1/items/${encodeURIComponent(c.id)}/resolve`, { body: c.other })), { class: "sm" }),
+        Btn("Merge…", () => openPrompt({
+          title: `Merge ${c.title}`, label: "Merged text", multiline: true, value: `${c.body.trimEnd()}\n\n${c.other.trimEnd()}\n`, submit: "Save the merge",
+          run: (body) => act("Settled", () => api("POST", `/v1/items/${encodeURIComponent(c.id)}/resolve`, { body })),
+        }), { class: "sm" })))));
+}
+
+function Drift() {
+  return h("section", { key: "drift", class: "panel" },
+    h("h2", { class: "label" }, "Across machines"),
+    h("ul", { class: "plain" }, S.snap.drift.map((w) => h("li", { key: w.name },
+      h("strong", {}, w.name), " ", h("span", {}, w.summary),
+      h("div", { class: "muted small" }, w.copies.map((c) => `${c.machine}: ${L.shortPath(c.path)}${c.unpushed ? ` (${c.unpushed} unpushed)` : ""}`).join(" · "))))));
+}
+
+function Churn(w) {
+  const top = Math.max(1, ...w.days.map((d) => d.added + d.removed));
+  const names = ["M", "T", "W", "T", "F", "S", "S"];
+  return h("section", { key: "churn", class: "panel churn" },
+    h("h2", { class: "label" }, "This week"),
+    h("div", { class: "bars", role: "img", "aria-label": `Lines per day: ${w.days.map((d, i) => `${names[i]} +${d.added} −${d.removed}`).join(", ")}` },
+      w.days.map((d, i) => h("div", { key: String(i), class: "day", title: `+${d.added} −${d.removed}` },
+        h("div", { class: "bar" },
+          h("span", { class: "add", style: { height: `${(100 * d.added) / top}%` } }),
+          h("span", { class: "del", style: { height: `${(100 * d.removed) / top}%` } })),
+        h("span", { class: "dl" }, names[i])))),
+    h("p", { class: "small" }, `+${w.added} −${w.removed} lines`, w.tokens ? ` · ${L.tokens(w.tokens)} tokens` : ""),
+    (w.tools || []).length ? h("ul", { class: "plain small" }, w.tools.map((t) => h("li", { key: t.name },
+      h("span", {}, t.name), " ", h("span", { class: "muted" }, [t.added || t.removed ? `+${t.added} −${t.removed}` : "", t.tokens ? `${L.tokens(t.tokens)} tokens` : ""].filter(Boolean).join(" · "))))) : null,
+    h("p", { class: "muted small" }, "Lines per tool are approximate: Git doesn't record who typed a line."));
+}
+
+// ─── Lists (plans, notes, loose ends, noticed) ──────────────────────────────
+
+function PageHead(title, sub, ...right) {
+  return h("div", { class: "page-head" },
+    h("div", {}, h("h1", {}, title), sub ? h("p", { class: "muted" }, sub) : null),
+    right.length ? h("div", { class: "row" }, right) : null);
+}
+
+/** Row is a selectable list entry: a focusable main button plus actions. */
+function Row(view, id, { main, actions, cls, onopen }) {
+  const sel = S.sel[view] === id;
+  return h("li", { key: id, class: ["row-item", sel && "is-sel", cls] },
+    h("button", {
+      type: "button", class: "row-main", "data-main": "", tabindex: sel ? "0" : "-1",
+      onclick: () => { selectIn(view, id, false); if (onopen) onopen(); },
+      onfocus: () => { if (!sel) { S.sel[view] = id; render(); } },
+    }, main),
+    actions ? h("span", { class: "row-actions" }, actions.filter(Boolean).map((a) => ({ ...a, props: { ...a.props, tabindex: sel ? "0" : "-1" } }))) : null);
+}
+
+function Empty(text) {
+  return h("div", { class: "empty" }, h("p", { class: "muted" }, text));
+}
+
+function PlansView() {
+  const by = h("label", { class: "inline" }, "Made by ",
+    h("select", { value: S.graphBy, onchange: (e) => { S.graphBy = e.target.value; pref.set("graphBy", S.graphBy); loadGraph().then(() => { reconcileSelection(); render(); }); } },
+      h("option", { value: "", selected: S.graphBy === "" }, "people and tools"),
+      h("option", { value: "people", selected: S.graphBy === "people" }, "people"),
+      h("option", { value: "tools", selected: S.graphBy === "tools" }, "tools")));
+  const head = PageHead("Plans", "Every open task by repo, with who made it and who else worked on it.", by);
+  if (!S.graph) return [head, Empty("Loading…")];
+  if (!D.plans.length) return [head, Empty("No open plans here.")];
+  return [head, h("div", { class: "groups" }, D.plans.map((g) => h("section", { key: g.key, class: "group-card" },
+    GroupHead(g),
+    h("ul", { class: "rows" }, g.items.map((n) => {
+      const it = D.byId.get(n.id);
+      const folded = [
+        n.commits && L.plural(n.commits, "commit"), n.sessions && L.plural(n.sessions, "session"),
+        n.handoffs && `sent ${n.handoffs}×`, n.tokens && `${L.tokens(n.tokens)} tokens`,
+      ].filter(Boolean).join(" · ");
+      const who = L.shortAuthor(n.created_by);
+      return Row("plans", n.id, {
+        onopen: () => openSheet(n.id),
+        main: [Glyph(n.state, stateLabels[n.state]), h("span", { class: "title" }, n.title),
+          h("span", { class: ["chip", n.created_by === "you" ? "person" : "tool"] }, who),
+          n.worked_on && n.worked_on.length ? h("span", { class: "muted small" }, `also ${n.worked_on.map(L.shortAuthor).join(", ")}`) : null,
+          folded ? h("span", { class: "muted small" }, folded) : null,
+          n.notesOn.length ? h("span", { class: "muted small" }, L.plural(n.notesOn.length, "note")) : null,
+          it ? Age(it.updated) : null],
+        actions: n.plan && mods().handoff ? [Btn("Copy", () => copyPlan(n), { class: "ghost xs", title: "Copy as Markdown (y)" })] : null,
+      });
+    }))))), Legend([["Enter", "open"], ["y", "copy"], [">", "move right"]])];
+}
+
+function NotesView() {
+  const nc = notesCfg();
+  const qc = mods().quick_capture;
+  const head = PageHead("Notes", qc ? "Half-thoughts land in the inbox. Make them tasks, file them, or clear them." : "Notes on your tasks.",
+    Btn(qc ? "Capture" : "Add note", captureNote, { class: "primary sm", title: "c" }));
+  if (!nc.show) return [head, Empty("Notes are switched off in Settings.")];
+  if (!D.notes.length) return [head, Empty(qc ? "No notes yet. Press c to capture one." : "No notes yet.")];
+  return [head, h("div", { class: "groups" }, D.notes.map((g) => h("section", { key: g.key, class: "group-card" },
+    h("div", { class: "group-head" },
+      g.parent ? Glyph(g.parent.state) : null,
+      g.parent ? h("button", { type: "button", class: "link gname", tabindex: "-1", onclick: () => openSheet(g.parent.id) }, g.name) : h("span", { class: "gname" }, `${g.name} `, h("span", { class: "count" }, String(g.items.length))),
+      g.path ? Path(g.path) : null),
+    h("ul", { class: "rows" }, g.items.map((n) => Row("notes", n.id, {
+      main: [h("span", { class: "title" }, n.title), !n.parent && n.links && n.links.repo ? Path(n.links.repo) : null,
+        n.author && n.author !== "you" ? h("span", { class: "chip tool" }, L.shortAuthor(n.author)) : null, Age(n.updated)],
+      actions: qc ? [
+        Btn("Task", () => promote(n), { class: "ghost xs", title: "Make it a task (p)" }),
+        D.openTasks.length ? Btn("File", () => fileNote(n), { class: "ghost xs", title: "File under a task (f)" }) : null,
+        Btn("Clear", () => clearNote(n), { class: "ghost xs", title: "Clear (x)" }),
+      ] : null,
+    })))))), qc ? Legend([["p", "make task"], ["f", "file"], ["x", "clear"]]) : null];
+}
+
+function LooseView() {
+  const head = PageHead("Loose ends", "Work Herd couldn't link to a task, and work left lying around. Herd never touches it.");
+  if (!D.loose.length) return [head, Empty("No loose ends. Everything is accounted for.")];
+  return [head, h("div", { class: "groups" }, D.loose.map((g) => h("section", { key: g.path || "general", class: "group-card" },
+    GroupHead(g, [ConfirmBtn(`Dismiss all ${g.items.length}`, `Dismiss ${g.items.length}?`, () => act(`Dismissed ${L.plural(g.items.length, "loose end")} in ${g.name}`,
+      () => (g.path ? api("POST", "/v1/loose-ends/dismiss-repo", { repo: g.path }) : Promise.all(g.items.map((le) => api("POST", `/v1/loose-ends/${encodeURIComponent(le.id)}/dismiss`))))))]),
+    h("ul", { class: "rows" }, g.items.map((le) => Row("loose", le.id, {
+      onopen: null,
+      main: [Branch(le.branch), h("span", { class: "title" }, le.subject || "(no subject)"), h("span", { class: "chip" }, L.leftoverLabel(le)),
+        le.worktree ? Path(le.worktree) : null, Age(le.at)],
+      actions: [
+        Btn("Task", () => looseToTask(le), { class: "ghost xs", title: "Make it a task (p)" }),
+        D.openTasks.length ? Btn("Link", () => linkLoose(le), { class: "ghost xs", title: "Link to a task (Enter)" }) : null,
+        Btn("Dismiss", () => dismissLoose(le), { class: "ghost xs", title: "Dismiss (x)" }),
+      ],
+    })))))), Legend([["Enter", "link"], ["p", "make task"], ["x", "dismiss"]])];
+}
+
+function NoticedView() {
+  const n = D.counts.noticed;
+  const head = PageHead(n ? `Herd noticed ${L.plural(n, "thing")}` : "Noticed", "Work you didn't write down. Keep what's real; dismiss the rest and Herd won't record it again.");
+  if (!n) return [head, Empty(mods().auto_record ? "Nothing new." : "Auto-recording is off. Switch it on in Settings.")];
+  return [head, h("div", { class: "groups" }, D.noticed.map((g) => h("section", { key: g.path || "general", class: "group-card" },
+    GroupHead(g, g.items.length > 1 ? [
+      Btn(`Keep all ${g.items.length}`, () => act(`Kept ${L.plural(g.items.length, "task")}`, () => Promise.all(g.items.map((it) => api("POST", itemPath(it, "/keep"))))), { class: "ghost xs" }),
+      ConfirmBtn(`Dismiss all ${g.items.length}`, `Dismiss ${g.items.length}?`, () => act(`Dismissed ${L.plural(g.items.length, "task")}`, () => Promise.all(g.items.map((it) => api("POST", itemPath(it, "/dismiss")))))),
+    ] : null),
+    h("ul", { class: "rows" }, g.items.map((it) => Row("noticed", it.id, {
+      main: [Glyph(it.state, stateLabels[it.state]), h("span", { class: "title" }, it.title), Branch(it.links && it.links.branch),
+        it.author && it.author !== "you" ? h("span", { class: "chip tool" }, L.shortAuthor(it.author)) : null, Age(it.updated)],
+      actions: [
+        Btn("Keep", () => keep(it), { class: "ghost xs", title: "Keep (Enter)" }),
+        Btn("Rename", () => renameItem(it), { class: "ghost xs", title: "Rename (e)" }),
+        Btn("Dismiss", () => dismissAuto(it), { class: "ghost xs", title: "Dismiss (x)" }),
+      ],
+    })))))), Legend([["Enter", "keep"], ["e", "rename"], ["x", "dismiss"]])];
+}
+
+function Legend(pairs) {
+  return h("p", { class: "legend", "aria-hidden": "true" }, pairs.map(([k, what]) => h("span", { key: k }, Kbd(k), " ", what)), h("span", { key: "more" }, Kbd("?"), " all keys"));
+}
+
+const armed = new Map();
+function ConfirmBtn(label, confirm, run) {
+  const key = label;
+  const on = armed.has(key);
+  return h("button", {
+    key, type: "button", class: ["ghost", "xs", on && "armed"],
+    onclick: () => {
+      if (on) { clearTimeout(armed.get(key)); armed.delete(key); run(); render(); return; }
+      armed.set(key, setTimeout(() => { armed.delete(key); render(); }, 4000));
+      render();
+    },
+  }, on ? confirm : label);
+}
+
+// ─── Recap ──────────────────────────────────────────────────────────────────
+
+function RecapView() {
+  const r = S.recap;
+  const sel = (value, options, onchange) => h("select", { value, onchange }, options.map(([v, l]) => h("option", { key: v, value: v, selected: String(value) === v }, l)));
+  const controls = [
+    h("label", { class: "inline" }, "By ", sel(S.recapBy, [["project", "project"], ["day", "day"], ["tool", "tool"]],
+      (e) => { S.recapBy = e.target.value; pref.set("recapBy", S.recapBy); loadRecap().then(render); })),
+    h("label", { class: "inline" }, "Week ", sel(String(S.recapBack), [["0", "this week"], ["1", "last week"], ["2", "2 weeks ago"], ["3", "3 weeks ago"]],
+      (e) => { S.recapBack = Number(e.target.value); pref.set("recapBack", e.target.value); loadRecap().then(render); })),
+    Btn("Copy Markdown", copyRecap, { class: "sm", disabled: !r }),
+  ];
+  const head = PageHead("Recap", r && r.from ? `Week of ${L.longDate(r.from)}` : "A calm look back at the week.", ...controls);
+  if (!r) return [head, Empty("Loading…")];
+  const lists = [["Wins", r.wins], ["Let go on purpose", r.let_go], ["Went cold", r.went_cold]].filter(([, xs]) => xs && xs.length);
+  const rows = r.rows || [];
+  const cell = (x) => [h("td", { class: "num" }, String(x.moved)), h("td", { class: "num" }, String(x.done)),
+    h("td", { class: "num" }, x.added || x.removed ? `+${x.added} −${x.removed}` : "—"), h("td", { class: "num" }, x.tokens ? L.tokens(x.tokens) : "—")];
+  const foot = [r.loose_ends ? `${L.plural(r.loose_ends, "loose end")} noticed this week.` : "", r.across_machines && r.across_machines.length ? `Across machines: ${r.across_machines.join("; ")}` : ""].filter(Boolean);
+  if (!lists.length && !rows.length && !foot.length) return [head, Empty("A quiet week. Nothing recorded yet.")];
+  return [head,
+    lists.length ? h("div", { class: "recap-lists" }, lists.map(([title, xs]) => h("section", { key: title, class: "group-card pad" },
+      h("h2", { class: "label" }, `${title} · ${xs.length}`), h("ul", { class: "plain" }, xs.map((x, i) => h("li", { key: String(i) }, x)))))) : null,
+    rows.length ? h("section", { class: "group-card pad" },
+      h("table", { class: "table" },
+        h("thead", {}, h("tr", {}, h("th", {}, r.by || "project"), ["Moved", "Done", "Lines", "Tokens"].map((t) => h("th", { key: t, class: "num" }, t)))),
+        h("tbody", {}, rows.map((x) => h("tr", { key: x.name }, h("td", {}, x.name), cell(x))),
+          r.total ? h("tr", { class: "total" }, h("td", {}, r.total.name || "Total"), cell(r.total)) : null))) : null,
+    foot.length ? h("p", { class: "muted" }, foot.join(" · ")) : null];
+}
+
+// ─── Detail sheet ───────────────────────────────────────────────────────────
+
+function Sheet() {
+  const sh = S.sheet;
+  const it = sh.item;
+  const res = sh.resume;
+  const close = Btn("×", closeSheet, { class: "icon", "aria-label": "Close", title: "Close (Esc)" });
+  if (!it) {
+    return [h("div", { key: "scrim", class: "scrim", onclick: closeSheet }),
+      h("aside", { key: "sheet", class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": "Loading" }, h("div", { class: "sheet-head" }, h("p", { class: "muted" }, "Loading…"), close))];
+  }
+  const isTask = it.type === "task";
+  const repo = (it.links && it.links.repo) || (res && res.repo) || "";
+  const branch = (it.links && it.links.branch) || (res && res.branch) || "";
+  const wt = (it.links && it.links.worktree) || (res && res.worktree) || "";
+  // A repo's main checkout is its own worktree; only show a separate one.
+  const worktree = wt && wt.replace(/^\/private(?=\/)/, "").replace(/\/+$/, "") !== repo.replace(/\/+$/, "") ? wt : "";
+  const file = it.plan_source || it.file_path || "";
+  const open = isTask && it.column !== "done";
+  const box = boxOf(it);
+  const a = (label, key, run, props = {}) => h("button", { key: label, type: "button", class: ["sm", props.primary ? "primary" : "ghost"], onclick: run, "aria-keyshortcuts": key || null, title: key ? `${label} (${key})` : label }, label, key ? Kbd(key) : null);
+  const kids = S.snap.items.filter((n) => n.type === "note" && n.parent === it.id);
+
+  return [
+    h("div", { key: "scrim", class: "scrim", onclick: closeSheet }),
+    h("aside", { key: "sheet", class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "sheet-title" },
+      h("div", { class: "sheet-head" },
+        h("div", { class: "sheet-title" },
+          Glyph(it.type === "note" ? "note" : it.state, stateLabels[it.state]),
+          h("div", {},
+            h("h2", { id: "sheet-title", tabindex: "-1", "data-autofocus": "" }, it.title),
+            h("p", { class: "muted small" }, [isTask ? stateLabels[it.state] : "Note", it.short_id, it.origin === "auto" ? "recorded by Herd" : "",
+              it.author && it.author !== "you" ? `by ${L.shortAuthor(it.author)}` : "", it.updated ? `updated ${L.agoText(it.updated, now())}` : "",
+              (it.spaces || []).join(", "), (it.tags || []).map((t) => `#${t}`).join(" ")].filter(Boolean).join(" · ")))),
+        close),
+      h("div", { class: "sheet-body" },
+        sh.editing ? EditForm(it) : null,
+        !sh.editing && isTask ? h("div", { class: "actions", role: "toolbar", "aria-label": "Actions" },
+          L.moveTarget(it.column, 1) ? a(`→ ${stateLabels[L.moveTarget(it.column, 1)]}`, ">", () => shift(it, 1), { primary: true }) : null,
+          L.moveTarget(it.column, -1) ? a(`← ${stateLabels[L.moveTarget(it.column, -1)]}`, "<", () => shift(it, -1)) : null,
+          open ? a(it.state === "needs_you" ? "Not waiting" : "Needs you", "!", () => needsYou(it)) : null,
+          a(it.pinned ? "Unpin Today" : "Pin to Today", "t", () => pin(it)),
+          open ? a(it.state === "parked" ? "Unpark" : "Park", "z", () => parkItem(it)) : null,
+          open ? a("Let go", "D", () => dropItem(it)) : null,
+          a("Edit", "e", () => { sh.editing = true; S.focusQuery = ".sheet [name=title]"; render(); }),
+          it.origin === "auto" ? a("Keep", "", () => keep(it)) : null,
+          it.origin === "auto" ? a("Dismiss", "", () => dismissAuto(it).then(closeSheet)) : null,
+          mods().handoff ? a("Copy", "y", () => copyPlan(it)) : null,
+          a("Undo Herd's move", "u", () => undoHerd(it))) : null,
+        !sh.editing && !isTask ? h("div", { class: "actions" },
+          a("Edit", "e", () => { sh.editing = true; render(); }),
+          mods().quick_capture ? a("Make task", "", () => promote(it).then(closeSheet)) : null) : null,
+        open && mods().timebox ? h("section", { class: "block" },
+          h("h3", { class: "label" }, "Time box"),
+          h("div", { class: "row" }, !box
+            ? [a("Start 25m", "b", () => timebox(it, "start", "25m")), a("50m", "", () => timebox(it, "start", "50m")), a("90m", "", () => timebox(it, "start", "90m"))]
+            : [h("span", { class: "tb-time big" }, L.countdown(box.running && box.ends_at ? (Date.parse(box.ends_at) - now()) / 1000 : box.remaining_seconds)),
+              a(box.running ? "Pause" : "Resume", "b", () => timebox(it)), a("+10m", "", () => timebox(it, "extend", "10m")), a("Stop", "B", () => timebox(it, "cancel"))])) : null,
+        repo || branch || worktree || file ? h("dl", { class: "kv" },
+          repo ? [h("dt", {}, "Project"), h("dd", { title: repo }, L.shortPath(repo))] : null,
+          branch ? [h("dt", {}, "Branch"), h("dd", {}, h("span", { class: "chip branch" }, branch))] : null,
+          worktree ? [h("dt", {}, "Worktree"), h("dd", { title: worktree }, L.shortPath(worktree))] : null,
+          file ? [h("dt", {}, it.plan_source ? "Plan file" : "File"), h("dd", { title: file }, h("button", { type: "button", class: "link mono", onclick: () => copyPath(it), title: "Copy the path (Y)" }, L.shortPath(file)))] : null) : null,
+        !sh.editing && (it.breadcrumb || (res && res.breadcrumb)) ? h("section", { class: "block" },
+          h("h3", { class: "label" }, "Where you got to"), h("p", { class: "crumb-big" }, it.breadcrumb || res.breadcrumb)) : null,
+        res && ((res.commits && res.commits.length) || (res.changes && res.changes.length) || res.repo_error || res.last_note) ? h("section", { class: "block", id: "sheet-resume", tabindex: "-1" },
+          h("h3", { class: "label" }, "Pick up where you left off"),
+          res.commits && res.commits.length ? h("ul", { class: "mono-list" }, res.commits.map((c) => h("li", { key: c.hash }, h("span", { class: "hash" }, (c.hash || "").slice(0, 7)), " ", c.subject, c.time ? h("span", { class: "muted" }, ` · ${L.agoText(c.time, now())}`) : null))) : null,
+          res.changes && res.changes.length ? h("ul", { class: "mono-list" }, res.changes.map((c) => h("li", { key: c.path }, h("span", { class: "code" }, c.code), " ", c.path))) : null,
+          res.last_note ? h("p", { class: "small" }, h("span", { class: "muted" }, "Last note: "), res.last_note.title) : null,
+          res.repo_error ? h("p", { class: "muted small" }, `Couldn't read the repo: ${res.repo_error}`) : null) : null,
+        !sh.editing && it.body && it.body.trim() ? h("section", { class: "block" }, h("h3", { class: "label" }, it.plan ? "Plan" : "Body"), h("pre", { class: "body" }, it.body.trim())) : null,
+        it.drop_reason ? h("section", { class: "block" }, h("h3", { class: "label" }, "Why it was let go"), h("p", {}, it.drop_reason)) : null,
+        it.park_until ? h("p", { class: "muted small" }, `Parked until ${L.longDate(`${it.park_until}T00:00:00Z`)}`) : null,
+        isTask && notesCfg().show ? h("section", { class: "block" },
+          h("h3", { class: "label" }, `Notes · ${kids.length}`),
+          kids.length ? h("ul", { class: "plain notes" }, kids.map((n) => h("li", { key: n.id }, n.title, " ", h("span", { class: "muted small" }, [L.shortAuthor(n.author) !== "you" ? L.shortAuthor(n.author) : "", L.agoText(n.updated, now())].filter(Boolean).join(" · "))))) : null,
+          h("form", { class: "inline-form", onsubmit: (e) => { e.preventDefault(); const f = e.target.elements.note; const v = f.value.trim(); if (v) addNote(it, v).then(() => { f.value = ""; }); } },
+            h("input", { name: "note", autocomplete: "off", placeholder: "Add a note…", "aria-label": `Add a note to ${it.title}` }),
+            h("button", { type: "submit", class: "sm" }, "Add"))) : null)),
+  ];
+}
+
+function EditForm(it) {
+  const branch = (it.links && it.links.branch) || "";
+  return h("form", {
+    class: "edit", key: `edit-${it.id}`,
+    onsubmit: (e) => {
+      e.preventDefault();
+      const f = e.target.elements;
+      const patchBody = {
+        title: f.title.value.trim(),
+        breadcrumb: f.breadcrumb ? f.breadcrumb.value.trim() : undefined,
+        body: f.body.value,
+        tags: f.tags.value.split(",").map((s) => s.trim().replace(/^#/, "")).filter(Boolean),
+      };
+      if (f.branch && f.branch.value.trim() !== branch) patchBody.links = { branch: f.branch.value.trim() };
+      if (!patchBody.title) return;
+      act("Saved", () => api("PATCH", itemPath(it), patchBody)).then((ok) => {
+        if (ok && S.sheet) { S.sheet.editing = false; openSheet(it.id); }
+      });
+    },
+    onkeydown: (e) => { if (L.keyName(e) === "mod+Enter") { e.preventDefault(); e.currentTarget.requestSubmit(); } },
+  },
+    h("label", {}, "Title", h("input", { name: "title", value: it.title, required: true, autocomplete: "off" })),
+    it.type === "task" ? h("label", {}, "Where you got to", h("input", { name: "breadcrumb", value: it.breadcrumb || "", placeholder: "Next step is…", autocomplete: "off" })) : null,
+    it.type === "task" ? h("label", {}, "Branch", h("input", { name: "branch", value: branch, placeholder: "feat/branch-name", autocomplete: "off", class: "mono" })) : null,
+    h("label", {}, "Tags", h("input", { name: "tags", value: (it.tags || []).join(", "), placeholder: "comma, separated", autocomplete: "off" })),
+    h("label", {}, "Body", h("textarea", { name: "body", value: it.body || "", rows: "10", class: "mono" })),
+    h("div", { class: "row" },
+      h("button", { type: "submit", class: "primary sm" }, "Save ", Kbd("mod+Enter")),
+      Btn("Cancel", () => { S.sheet.editing = false; render(); }, { class: "ghost sm" })));
+}
+
+// ─── Overlays ───────────────────────────────────────────────────────────────
+
+function Overlay() {
+  const o = S.overlay;
+  const body = o.type === "chooser" ? Chooser(o) : o.type === "prompt" ? Prompt(o) : Help();
+  return [
+    h("div", { key: "ov-scrim", class: "scrim center", onclick: closeOverlay }),
+    h("div", { key: `ov-${o.type}`, class: ["dialog", `d-${o.type}`], role: "dialog", "aria-modal": "true", "aria-label": o.title || "Keyboard shortcuts" }, body),
+  ];
+}
+
+function Chooser(o) {
+  const groups = chooserEntries(o);
+  const flat = groups.flatMap((g) => g.entries);
+  if (o.sel >= flat.length) o.sel = Math.max(0, flat.length - 1);
+  let i = -1;
+  const active = flat[o.sel];
+  return [
+    h("div", { class: "chooser-input" },
+      h("span", { class: "search-icon", "aria-hidden": "true" }, "⌕"),
+      h("input", {
+        "data-autofocus": "", value: o.q, placeholder: o.placeholder, autocomplete: "off", spellcheck: "false",
+        role: "combobox", "aria-expanded": "true", "aria-controls": "chooser-list", "aria-activedescendant": active ? `opt-${o.sel}` : null, "aria-label": o.title,
+        oninput: (e) => { o.q = e.target.value; o.sel = 0; if (o.source === paletteSource) searchServer(o.q); render(); },
+      }),
+      h("kbd", {}, "Esc")),
+    o.chips && !o.q ? h("div", { class: "chips" }, L.searchChips.map((c) => h("button", {
+      key: c, type: "button", class: "chip-btn", tabindex: "-1",
+      onclick: () => { o.q = L.toggleToken(o.q, c); o.sel = 0; searchServer(o.q); S.focusQuery = ".chooser-input input"; render(); },
+    }, c))) : null,
+    h("div", { class: "chooser-list", id: "chooser-list", role: "listbox", "aria-label": o.title },
+      flat.length ? groups.map((g) => h("div", { key: g.group, role: "group", "aria-label": g.group },
+        h("p", { class: "label", "aria-hidden": "true" }, g.group),
+        g.entries.map((e) => {
+          i += 1;
+          const idx = i;
+          return h("div", {
+            key: e.id, id: `opt-${idx}`, role: "option", "aria-selected": idx === o.sel ? "true" : "false",
+            class: ["opt", idx === o.sel && "on"],
+            ref: idx === o.sel ? (el) => el.scrollIntoView({ block: "nearest" }) : null,
+            onmousemove: () => { if (o.sel !== idx) { o.sel = idx; render(); } },
+            onclick: () => { closeOverlay(); e.run(); },
+          },
+            h("span", { class: ["glyph", e.state && `s-${e.state}`], "aria-hidden": "true" }, e.glyph),
+            h("span", { class: "opt-label" }, e.label),
+            e.hint ? h("span", { class: "opt-hint" }, e.hint) : null,
+            e.keys && e.keys.length ? h("span", { class: "opt-keys" }, Kbd(e.keys[0])) : e.meta ? h("span", { class: "opt-meta" }, e.meta) : null);
+        }))) : h("p", { class: "muted pad" }, o.q ? "Nothing matches." : "Start typing.")),
+    h("div", { class: "chooser-foot", "aria-hidden": "true" }, Kbd("↑"), Kbd("↓"), " move ", Kbd("Enter"), " open ", o.source === paletteSource ? [Kbd(">"), " commands only"] : null),
+  ];
+}
+
+function Prompt(o) {
+  const submit = (e) => {
+    e.preventDefault();
+    const v = (o.value || "").trim();
+    if (!v && !o.type) return;
+    closeOverlay();
+    o.run(v, o.extra);
+  };
+  const field = o.multiline
+    ? h("textarea", { "data-autofocus": "", value: o.value, rows: "10", oninput: (e) => { o.value = e.target.value; }, "aria-label": o.label })
+    : h("input", {
+      "data-autofocus": "", type: o.type || "text", min: o.min || null, value: o.value, placeholder: o.placeholder || "", autocomplete: "off",
+      required: !o.type, "aria-label": o.label, oninput: (e) => { o.value = e.target.value; },
+    });
+  return h("form", { class: "prompt", onsubmit: submit, key: o.title },
+    h("h2", {}, o.title),
+    h("label", { class: "muted small" }, o.label),
+    field,
+    o.choices ? h("div", { class: "row" }, o.choices.map(([label, days]) => Btn(label, () => {
+      o.value = new Date(now() + days * 86400000).toISOString().slice(0, 10); render();
+    }, { class: "ghost xs", key: label }))) : null,
+    o.select ? h("label", { class: "inline" }, o.select.label, " ",
+      h("select", { value: o.extra, onchange: (e) => { o.extra = e.target.value; } },
+        o.select.options.map(([v, l]) => h("option", { key: v || "none", value: v, selected: o.extra === v }, l)))) : null,
+    h("div", { class: "row end" },
+      Btn("Cancel", closeOverlay, { class: "ghost sm" }),
+      h("button", { type: "submit", class: "primary sm" }, o.submit || "OK", " ", Kbd("Enter"))));
+}
+
+function Help() {
+  const groups = new Map();
+  for (const c of commands()) {
+    if (!c.keys.length) continue;
+    if (!groups.has(c.group)) groups.set(c.group, []);
+    groups.get(c.group).push(c);
+  }
+  groups.set("Dialogs", [
+    { id: "d1", keys: ["Escape"], label: "Close, go back" },
+    { id: "d2", keys: ["mod+Enter"], label: "Save an edit" },
+    { id: "d3", keys: ["Tab"], label: "Next control (focus stays in the dialog)" },
+  ]);
+  return [
+    h("div", { class: "help-head" }, h("h2", {}, "Keyboard"), Btn("×", closeOverlay, { class: "icon", "aria-label": "Close", "data-autofocus": "" })),
+    h("div", { class: "help-grid" }, [...groups].map(([g, cs]) => h("section", { key: g },
+      h("h3", { class: "label" }, g),
+      h("dl", {}, cs.map((c) => [h("dt", { key: `${c.id}-k` }, c.keys.slice(0, 2).map(Kbd)), h("dd", { key: `${c.id}-d` }, c.label)]))))),
+    h("p", { class: "muted small" }, "The same keys work in the TUI (herd tui). Task keys act on the selected card, or on the open task."),
+  ];
+}
+
+function Toasts() {
+  return h("div", { key: "toasts", class: "toasts" }, S.toasts.map((t) => h("div", { key: String(t.id), class: "toast" },
+    h("span", {}, t.text),
+    t.action ? Btn(t.action.label, () => { dismissToast(t.id); t.action.run(); }, { class: "ghost xs" }) : null,
+    Btn("×", () => dismissToast(t.id), { class: "ghost xs", "aria-label": "Dismiss" }))));
+}
+
+// ─── Settings ───────────────────────────────────────────────────────────────
+
+const moduleMeta = [
+  ["quick_capture", "Quick capture", "Capture notes, then promote, file or clear them."],
+  ["timebox", "Time-boxing", "Focus timers on tasks with a gentle time's-up question."],
+  ["session_resume", "Session resume", "Recent commits and uncommitted files on each task."],
+  ["auto_record", "Auto-recording", "Notice unrecorded work and offer Keep or Dismiss."],
+  ["handoff", "Copy plans", "Copy plans as Markdown, or their file paths."],
+  ["churn", "Code churn", "Lines added and removed this week, on the board."],
+  ["token_spend", "Token spend", "AI tool token counts in churn and the recap."],
+  ["mcp", "MCP server", "Let tools report plans and notes through herd mcp."],
+  ["discovery", "Repo discovery", "Find Git repos under your scan paths.", true],
+  ["worktrees_and_stashes", "Loose ends", "Stale worktrees, old stashes and unpushed commits.", true],
+  ["file_save", "File saves", "Settled saves count as activity on linked tasks.", true],
+  ["local_llm", "Local LLM titles", "A local model tidies auto-recorded titles.", true],
+  ["divergence", "Repo divergence", "Repos that differ across your mesh machines."],
+  ["duplicate_repos", "Duplicate repos", "The same repo on more than one machine."],
+];
+
+function SettingsView() {
+  const tabs = [["general", "General"], ["projects", "Projects & spaces"], ["debug", "Logs & debug"], ["yaml", "Raw YAML"]];
+  const editable = Boolean(S.cfg && S.cfg.editable);
+  const saveBar = (S.settingsTab === "general" || S.settingsTab === "yaml") && S.cfg ? [
+    Btn("Revert", () => { resetDraft(); S.banner = null; render(); }, { class: "ghost sm", disabled: !editable || !S.dirty }),
+    Btn("Save", () => saveSettings(false), { class: "sm", disabled: !editable || !S.dirty }),
+    Btn("Save & restart", () => saveSettings(true), { class: "primary sm", disabled: !editable }),
+  ] : [];
+  return [
+    PageHead("Settings", S.cfg ? `${L.shortPath(S.cfg.path)}${editable ? "" : " (read-only)"}` : "Machine configuration", ...saveBar),
+    h("nav", { class: "subtabs", "aria-label": "Settings sections" }, tabs.map(([k, l]) => h("button", {
+      key: k, type: "button", "aria-current": S.settingsTab === k ? "page" : null,
+      onclick: () => { S.settingsTab = k; pref.set("settingsTab", k); if (k === "debug") loadDebug().then(render); render(); },
+    }, l))),
+    S.banner ? h("p", { class: ["banner", S.banner.kind], role: "status" }, S.banner.text) : null,
+    !S.cfg ? Empty("Loading configuration…")
+      : S.settingsTab === "projects" ? SettingsProjects(editable)
+        : S.settingsTab === "debug" ? SettingsDebug()
+          : S.settingsTab === "yaml" ? h("textarea", { class: "yaml mono", value: S.yaml, spellcheck: "false", "aria-label": "config.yaml", readonly: editable ? null : "", oninput: (e) => { S.yaml = e.target.value; S.dirty = true; render(); } })
+            : SettingsGeneral(),
+  ];
+}
+
+function Toggle(label, desc, value, set, restart) {
+  return h("label", { class: "toggle", key: label },
+    h("input", { type: "checkbox", role: "switch", checked: Boolean(value), onchange: (e) => { set(e.target.checked); S.dirty = true; render(); } }),
+    h("span", { class: "switch", "aria-hidden": "true" }),
+    h("span", { class: "tt" }, h("span", { class: "tl" }, label, restart ? h("span", { class: "chip" }, "restart") : null), desc ? h("span", { class: "td" }, desc) : null));
+}
+
+function Field(label, value, set, opts = {}) {
+  const props = { value: value ?? "", placeholder: opts.placeholder || "", autocomplete: "off", oninput: (e) => { set(opts.number ? Number(e.target.value) : e.target.value); S.dirty = true; } };
+  return h("label", { class: "field", key: label }, h("span", {}, label),
+    opts.multiline ? h("textarea", { ...props, rows: "3", class: "mono" }) : h("input", { ...props, type: opts.number ? "number" : opts.type || "text", min: opts.number ? "0" : null, class: opts.mono ? "mono" : null }));
+}
+
+const lines = (s) => (s || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+
+function SettingsGeneral() {
+  const d = S.draft;
+  if (!d) return Empty("Loading…");
+  const card = (title, ...kids) => h("section", { class: "group-card pad", key: title }, h("h2", { class: "label" }, title), kids);
+  const keySet = Boolean(d.llm.api_key_set) && !S.keyClear;
+  return h("div", { class: "settings" },
+    card("Modules", h("p", { class: "muted small" }, "Switching a module off hides its views and buttons straight away. Ones marked restart apply after Save & restart."),
+      h("div", { class: "grid" }, moduleMeta.map(([k, l, desc, restart]) => Toggle(l, desc, d.modules[k], (v) => { d.modules[k] = v; }, restart)))),
+    card("Board and notes",
+      h("div", { class: "grid" },
+        Field("Doing timeout", d.board.doing_timeout, (v) => { d.board.doing_timeout = v; }, { placeholder: "3d" }),
+        Field("Cold nudge after", d.board.cold_nudge_after, (v) => { d.board.cold_nudge_after = v; }, { placeholder: "14d" })),
+      h("div", { class: "grid" },
+        Toggle("Show notes", "The Notes view and notes on tasks.", d.notes.show, (v) => { d.notes.show = v; }),
+        Toggle("Nest under tasks", "Group notes beneath their task.", d.notes.nest, (v) => { d.notes.nest = v; }),
+        Toggle("Inbox", "Show unfiled notes.", d.notes.free_floating, (v) => { d.notes.free_floating = v; }),
+        Toggle("Notes from tools", "Show notes AI tools wrote.", d.notes.from_tools, (v) => { d.notes.from_tools = v; }))),
+    card("Nudges",
+      h("div", { class: "grid" },
+        Field("Daily digest at", d.nudges.digest_time, (v) => { d.nudges.digest_time = v; }, { placeholder: "09:00" }),
+        Field("Quiet hours", d.nudges.quiet_hours, (v) => { d.nudges.quiet_hours = v; }, { placeholder: "18:00-08:30" }))),
+    card("Repos",
+      h("div", { class: "grid" },
+        Field("Scan paths, one per line", (d.scan.paths || []).join("\n"), (v) => { d.scan.paths = lines(v); }, { multiline: true, placeholder: "~/code" }),
+        Field("Always watch, one per line", (d.git.repos || []).join("\n"), (v) => { d.git.repos = lines(v); }, { multiline: true, placeholder: "~/code/herd" }),
+        Field("Scan depth", d.scan.depth, (v) => { d.scan.depth = v; }, { number: true }),
+        Field("Rescan every", d.scan.interval, (v) => { d.scan.interval = v; }, { placeholder: "10m" }),
+        Field("Stale worktree after", d.git.loose_ends.worktree_after, (v) => { d.git.loose_ends.worktree_after = v; }, { placeholder: "14d" }),
+        Field("Old stash after", d.git.loose_ends.stash_after, (v) => { d.git.loose_ends.stash_after = v; }, { placeholder: "30d" }),
+        Field("Unpushed after", d.git.loose_ends.unpushed_after, (v) => { d.git.loose_ends.unpushed_after = v; }, { placeholder: "2d" }),
+        Toggle("Background fetch", "Off by default: Herd never fetches unless you say so.", d.git.fetch, (v) => { d.git.fetch = v; }, true))),
+    card("AI tools and Git hosts", h("p", { class: "muted small" }, "Herd reads plan text, sessions and token counts. Never transcripts."),
+      h("div", { class: "grid" },
+        ...[["claude_code", "Claude Code", "~/.claude"], ["codex", "Codex", "~/.codex"], ["cursor", "Cursor", "~/.cursor"]].flatMap(([k, l, ph]) => [
+          Toggle(l, "Plans, sessions and tokens.", d.sources[k].enabled, (v) => { d.sources[k].enabled = v; }, true),
+          Field(`${l} folder`, d.sources[k].dir, (v) => { d.sources[k].dir = v; }, { placeholder: ph, mono: true })]),
+        Toggle("GitHub reviews", "Pull requests waiting on you, read-only.", d.sources.github.enabled, (v) => { d.sources.github.enabled = v; }, true),
+        Field("GitHub token variable", d.sources.github.token_env, (v) => { d.sources.github.token_env = v; }, { placeholder: "GITHUB_TOKEN", mono: true }),
+        Toggle("GitLab reviews", "Merge requests waiting on you, read-only.", d.sources.gitlab.enabled, (v) => { d.sources.gitlab.enabled = v; }, true),
+        Field("GitLab URL", d.sources.gitlab.url, (v) => { d.sources.gitlab.url = v; }, { placeholder: "https://gitlab.example.com", mono: true }))),
+    card("Web UI and local LLM",
+      h("div", { class: "grid" },
+        Toggle("Web UI", "Serve this page from the daemon.", d.web.enabled, (v) => { d.web.enabled = v; }, true),
+        Field("Web address", d.web.addr, (v) => { d.web.addr = v; }, { placeholder: "127.0.0.1:7070", mono: true }),
+        Field("LLM URL", d.llm.url, (v) => { d.llm.url = v; }, { placeholder: "http://127.0.0.1:11434", mono: true }),
+        Field("LLM model", d.llm.model, (v) => { d.llm.model = v; }, { placeholder: "llama3.2", mono: true }),
+        Field("API key variable", d.llm.api_key_env, (v) => { d.llm.api_key_env = v; }, { placeholder: "HERD_LLM_API_KEY", mono: true }),
+        h("label", { class: "field", key: "key" },
+          h("span", {}, "API key ", h("span", { class: ["chip", keySet && "ok"] }, S.keyClear ? "clears on save" : keySet ? (d.llm.api_key_source === "file" ? "saved, 0600" : `from ${d.llm.api_key_source}`) : "not set")),
+          h("span", { class: "row" },
+            h("input", { type: "password", autocomplete: "new-password", value: S.keyInput, placeholder: keySet ? "Replace the key…" : "Saved with 0600 permissions, never in config.yaml", oninput: (e) => { S.keyInput = e.target.value; if (S.keyInput) S.keyClear = false; S.dirty = true; } }),
+            d.llm.api_key_source === "file" && !S.keyClear ? Btn("Clear", () => { S.keyInput = ""; S.keyClear = true; S.dirty = true; render(); }, { class: "ghost xs" }) : null)))));
+}
+
+async function saveSettings(andRestart) {
+  if (!S.cfg || !S.cfg.editable) return;
+  S.banner = null;
+  let payload;
+  if (S.settingsTab === "yaml") payload = { yaml: S.yaml };
+  else {
+    const c = structuredClone(S.draft);
+    delete c.llm.api_key_set;
+    delete c.llm.api_key_source;
+    if (S.keyInput.trim()) c.llm.api_key = S.keyInput.trim();
+    if (S.keyClear) c.llm.clear_api_key = true;
+    payload = { config: c };
+  }
+  try {
+    const res = await api("PUT", "/v1/config", payload);
+    S.cfg = res;
+    resetDraft();
+    if (andRestart) {
+      await restartDaemon();
+      S.banner = { kind: "ok", text: `Saved to ${L.shortPath(res.path)} and restarted.` };
+    } else {
+      S.banner = res.restart_required
+        ? { kind: "warn", text: "Saved. Some changes apply after Save & restart." }
+        : { kind: "ok", text: "Saved and applied." };
+      toast("Settings saved");
     }
-    $("#add-title").placeholder = state.addKind === "note" ? "Capture a half-thought…" : "What are you going to do?";
-    $("#add-repo-wrap").hidden = state.addKind === "note";
-  });
+    await refresh();
+  } catch (err) {
+    S.banner = { kind: "warn", text: `Couldn't save: ${err.message}` };
+    render();
+  }
 }
-for (const b of document.querySelectorAll("#settings-tabs button")) {
-  b.addEventListener("click", () => showSettingsTab(b.dataset.stab));
+
+function SettingsProjects(editable) {
+  const projects = S.snap.projects;
+  const active = projects.filter((p) => !p.hidden);
+  const hidden = projects.filter((p) => p.hidden);
+  const spaces = S.snap.spaces || [];
+  const form = (name, placeholder, submit, run) => h("form", {
+    class: "inline-form",
+    onsubmit: (e) => { e.preventDefault(); const f = e.target.elements[name]; const v = f.value.trim(); if (v) run(v).then((ok) => { if (ok) f.value = ""; }); },
+  }, h("input", { name, placeholder, autocomplete: "off", disabled: !editable, "aria-label": placeholder }), h("button", { type: "submit", class: "sm", disabled: !editable }, submit));
+  const projRow = (p) => h("li", { key: p.path, class: "row-item static" },
+    h("span", { class: "row-main" },
+      h("span", { class: "title" }, p.name), Path(p.path) || h("span", { class: "path" }, `\u200e${p.path}\u200e`),
+      p.pinned ? h("span", { class: "chip" }, "pinned") : null,
+      p.explicit ? h("span", { class: "chip" }, "watched") : p.discovered ? h("span", { class: "chip" }, "discovered") : null,
+      p.task_count ? h("span", { class: "chip" }, L.plural(p.task_count, "item")) : null),
+    h("span", { class: "row-actions show" },
+      !p.hidden ? h("select", {
+        value: p.space || "", disabled: !editable, "aria-label": `Space for ${p.name}`,
+        onchange: (e) => act(e.target.value ? `${p.name} is in ${e.target.value}` : `${p.name} has no space`, () => api("POST", "/v1/projects/space", { path: p.path, space: e.target.value })),
+      }, h("option", { value: "" }, "No space"), D.spaces.map((s) => h("option", { key: s, value: s, selected: p.space === s }, s))) : null,
+      !p.hidden ? Btn(p.pinned ? "Unpin" : "Pin", () => act(p.pinned ? `Unpinned ${p.name}` : `Pinned ${p.name}`, () => api("POST", "/v1/projects/pin", { path: p.path, pinned: !p.pinned })), { class: "ghost xs", disabled: !editable }) : null,
+      !p.explicit ? Btn("Watch", () => act(`Watching ${p.name}`, () => api("POST", "/v1/projects/watch", { path: p.path })), { class: "ghost xs", disabled: !editable }) : null,
+      p.hidden
+        ? Btn("Unhide", () => act(`Unhid ${p.name}`, () => api("POST", "/v1/projects/unhide", { path: p.path })), { class: "ghost xs", disabled: !editable })
+        : ConfirmBtn(`Hide ${p.name}`, "Hide it?", () => act(`Hid ${p.name}`, () => api("POST", "/v1/projects/unwatch", { path: p.path })))));
+  const spaceRow = (s) => h("li", { key: s.name, class: "row-item static" },
+    h("span", { class: "row-main" }, h("span", { class: "title" }, s.name), h("span", { class: "chip" }, L.plural(s.items, "item")),
+      s.projects ? h("span", { class: "chip" }, L.plural(s.projects, "project")) : null, s.registered ? null : h("span", { class: "muted small" }, "only on items")),
+    h("span", { class: "row-actions show" },
+      Btn("Rename", () => openPrompt({ title: `Rename ${s.name}`, label: `Everything tagged ${s.name} is retagged.`, value: s.name, submit: "Rename",
+        run: (to) => to && to !== s.name && act(`Renamed to ${to}`, () => api("POST", "/v1/spaces/rename", { from: s.name, to })) }), { class: "ghost xs", disabled: !editable }),
+      ConfirmBtn(`Delete ${s.name}`, s.items ? `Untag ${L.plural(s.items, "item")}?` : "Delete it?", () => act(`Deleted ${s.name}`, () => api("POST", "/v1/spaces/delete", { name: s.name })))));
+  return h("div", { class: "settings" },
+    h("section", { class: "group-card pad" }, h("h2", { class: "label" }, "Watch a repo"),
+      h("p", { class: "muted small" }, "Herd only reads repos. It never edits, commits, fetches or deletes."),
+      form("path", "~/code/my-project", "Watch", (p) => act(`Watching ${L.projectName(p)}`, () => api("POST", "/v1/projects/watch", { path: p })))),
+    h("section", { class: "group-card pad" }, h("h2", { class: "label" }, `Spaces · ${spaces.length}`),
+      h("p", { class: "muted small" }, "Areas of work and life. Put a project in a space and its tasks follow."),
+      form("space", "New space name", "Add", (name) => act(`Added ${name}`, () => api("POST", "/v1/spaces", { name }))),
+      spaces.length ? h("ul", { class: "rows" }, spaces.map(spaceRow)) : null),
+    h("section", { class: "group-card pad" }, h("h2", { class: "label" }, `Projects · ${active.length}`),
+      active.length ? h("ul", { class: "rows" }, active.map(projRow)) : h("p", { class: "muted" }, "No projects yet. Watch one above, or add scan paths in General.")),
+    hidden.length ? h("section", { class: "group-card pad" }, h("h2", { class: "label" }, `Hidden · ${hidden.length}`), h("ul", { class: "rows" }, hidden.map(projRow))) : null);
 }
 
-$("#settings-save").addEventListener("click", () => saveSettings(false));
-$("#settings-save-restart").addEventListener("click", () => saveSettings(true));
-$("#settings-revert").addEventListener("click", () => {
-  showSettingsBanner("", "");
-  load({ refreshConfig: true }).then(() => drawSettings(true));
-});
+function SettingsDebug() {
+  const d = S.debug;
+  if (!d) return Empty("Loading…");
+  const q = S.logFilter.trim().toLowerCase();
+  const logs = (d.logs || []).filter((l) => !q || (l.message || "").toLowerCase().includes(q)).reverse();
+  const time = (iso) => { const t = Date.parse(iso); return Number.isNaN(t) ? "" : new Date(t).toLocaleTimeString("en-GB", { hour12: false }); };
+  const stat = (k, v, title) => h("div", { class: "stat", key: k }, h("span", { class: "muted small" }, k), h("span", { class: "mono", title: title || null }, v));
+  return h("div", { class: "settings" },
+    h("section", { class: "group-card pad" }, h("h2", { class: "label" }, "Daemon"),
+      h("div", { class: "stats" },
+        stat("Version", d.version || "dev"), stat("PID", String(d.pid || "—")), stat("Up", d.started ? L.ago(d.started, now()) : "—"),
+        stat("Home", L.shortPath(d.home) || "—", d.home), stat("Web", d.web || "—"),
+        stat("Tracking", `${d.items} items · ${d.repos} repos · ${d.loose_ends} loose`)),
+      h("div", { class: "row" },
+        Btn("Restart daemon", restartDaemon, { class: "primary sm", disabled: !d.can_restart }),
+        Btn("Rescan", () => act("Rescanned", () => api("POST", "/v1/rescan")), { class: "sm" }),
+        Btn("Refresh", () => loadDebug().then(render), { class: "ghost sm" }))),
+    h("section", { class: "group-card pad" },
+      h("div", { class: "row spread" }, h("h2", { class: "label" }, `Logs · ${logs.length}`),
+        h("input", { type: "search", value: S.logFilter, placeholder: "Filter…", "aria-label": "Filter logs", oninput: (e) => { S.logFilter = e.target.value; render(); } }),
+        Btn("Copy", () => copyText(logs.slice().reverse().map((l) => `${time(l.at)} ${l.message}`).join("\n")).then(() => toast("Copied the logs"), (e) => toast(e.message)), { class: "ghost sm" })),
+      logs.length ? h("div", { class: "logs mono", role: "log", tabindex: "0" }, logs.map((l, i) => h("div", { key: String(i) }, h("span", { class: "muted" }, time(l.at)), " ", l.message)))
+        : h("p", { class: "muted" }, q ? "No lines match." : "No log lines yet.")));
+}
 
-$("#add").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const input = $("#add-title");
-  const title = input.value.trim();
-  if (!title) return;
-  if (state.addKind === "note" && cfgModules().quick_capture) {
-    act("Captured note", () => api("POST", "/v1/capture", { text: title })).then(() => { input.value = ""; });
-    return;
-  }
-  const spaces = state.space ? [state.space] : undefined;
-  const repo = $("#add-repo").value;
-  const links = repo ? { repo } : undefined;
-  act(`Added ${title}`, () => api("POST", "/v1/items", { title, spaces, links })).then(() => { input.value = ""; });
-});
+// ─── Phone: swipe between columns ───────────────────────────────────────────
 
-$("#note-capture").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const input = $("#note-text");
-  const text = input.value.trim();
-  if (!text) return;
-  act("Captured note", () => api("POST", "/v1/capture", { text })).then(() => { input.value = ""; });
-});
-
-$("#search").addEventListener("focus", () => {
-  drawSearchChips($("#search").value);
-  if (!$("#search").value.trim()) {
-    $("#search-title").textContent = "Search — type a title, branch, project, or pick a filter";
-    $("#search-results").replaceChildren();
-  }
-  $("#search-panel").hidden = false;
-});
-$("#search").addEventListener("input", (e) => {
-  clearTimeout(searchTimer);
-  const val = e.target.value;
-  if (!val.trim()) { $("#search-panel").hidden = true; return; }
-  searchTimer = setTimeout(() => runSearch(val), 180);
-});
-$("#search").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { clearTimeout(searchTimer); runSearch(e.target.value); }
-  if (e.key === "Escape") { closeSearch(); e.target.blur(); }
-});
-$("#search-close").addEventListener("click", closeSearch);
-
-$("#parked").checked = state.parked;
-$("#parked").addEventListener("change", (e) => {
-  state.parked = e.target.checked;
-  localStorage.setItem("herd.parked", state.parked ? "1" : "0");
-  load();
-});
-$("#space").addEventListener("change", (e) => {
-  state.space = e.target.value;
-  localStorage.setItem("herd.space", state.space);
-  load();
-  if (!$("#search-panel").hidden) runSearch($("#search").value);
-});
-$("#graph-by").value = state.by;
-$("#graph-by").addEventListener("change", (e) => {
-  state.by = e.target.value;
-  localStorage.setItem("herd.by", state.by);
-  load();
-});
-$("#recap-by").value = state.recapBy;
-$("#recap-by").addEventListener("change", (e) => {
-  state.recapBy = e.target.value;
-  localStorage.setItem("herd.recapBy", state.recapBy);
-  load();
-});
-$("#recap-back").value = String(state.recapBack);
-$("#recap-back").addEventListener("change", (e) => {
-  state.recapBack = Number(e.target.value);
-  localStorage.setItem("herd.recapBack", String(state.recapBack));
-  load();
-});
-$("#recap-copy").addEventListener("click", () => {
-  if (!state.lastRecap) return;
-  navigator.clipboard.writeText(recapToMarkdown(state.lastRecap))
-    .then(() => toast("Copied Friday recap Markdown"))
-    .catch((err) => toast(err.message));
-});
-
-$("#drawer-close").addEventListener("click", closeDrawer);
-$("#drawer-backdrop").addEventListener("click", closeDrawer);
-$("#shortcuts-btn").addEventListener("click", () => toggleShortcuts());
-$("#shortcuts-close").addEventListener("click", () => toggleShortcuts(false));
-$("#shortcuts-backdrop").addEventListener("click", () => toggleShortcuts(false));
-
-// Keyboard shortcuts when not typing in a field
-document.addEventListener("keydown", (e) => {
-  const tag = (e.target && e.target.tagName) || "";
-  const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-  if (e.key === "Escape") {
-    if (!$("#shortcuts").hidden) { toggleShortcuts(false); return; }
-    if (!$("#drawer").hidden) { closeDrawer(); return; }
-    if (!$("#search-panel").hidden || $("#search").value) { closeSearch(); $("#search").blur(); return; }
-  }
-  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === "/") { e.preventDefault(); $("#search").focus(); return; }
-  if (e.key === "?") { e.preventDefault(); toggleShortcuts(); return; }
-  const idx = Number(e.key) - 1;
-  if (idx >= 0 && idx < validViews.length) {
-    const btn = document.querySelector(`.views button[data-view="${validViews[idx]}"]`);
-    if (btn && !btn.hidden) {
-      showView(validViews[idx]);
-      load();
-    }
-  }
-});
-
-// Swipe between columns on a phone.
-let startX = null;
-$("#board").addEventListener("touchstart", (e) => { startX = e.touches[0].clientX; }, { passive: true });
-$("#board").addEventListener("touchend", (e) => {
-  if (startX === null) return;
-  const dx = e.changedTouches[0].clientX - startX;
-  startX = null;
+let touchX = null;
+root.addEventListener("touchstart", (e) => { if (e.target.closest && e.target.closest(".board")) touchX = e.touches[0].clientX; }, { passive: true });
+root.addEventListener("touchend", (e) => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  touchX = null;
   if (Math.abs(dx) < 60) return;
-  const visibleCols = ["todo", "doing", "done"].filter((c) => !document.querySelector(`.col[data-col="${c}"]`).hidden);
-  const i = visibleCols.indexOf(state.col) + (dx < 0 ? 1 : -1);
-  if (i >= 0 && i < visibleCols.length) showCol(visibleCols[i]);
+  const i = L.columns.indexOf(S.mobileCol) + (dx < 0 ? 1 : -1);
+  if (i >= 0 && i < L.columns.length) { S.mobileCol = L.columns[i]; render(); }
 });
 
-// Initial boot with ASCII art spinning 'herd' loader
-drawSearchChips("");
-showCol(state.col);
-showView(state.view);
-showSpinner("Loading herd…");
-Promise.all([
-  load(),
-  new Promise((r) => setTimeout(r, 320)),
-]).finally(hideSpinner);
+// ─── Start ──────────────────────────────────────────────────────────────────
+
+refresh().then(() => { S.focusSel = true; render(); if (S.view === "settings") loadConfig(true); if (S.view === "plans") loadGraph().then(render); if (S.view === "recap") loadRecap().then(render); });
 follow();

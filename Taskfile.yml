@@ -147,6 +147,14 @@ tasks:
     cmds:
       - WG=1 {{.TASK_EXE}} test:e2e
 
+  test:browser:
+    desc: Drive the web UI in headless Chrome against a real daemon (SHOTS=dir saves screenshots; CHROME=path picks the browser)
+    dir: test/browser
+    env:
+      HERD_SHOTS: '{{.SHOTS}}'
+    cmds:
+      - go test -count=1 ./...
+
   cover:
     desc: Coverage report (coverage.html)
     cmds:
