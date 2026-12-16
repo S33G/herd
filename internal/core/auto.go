@@ -157,11 +157,9 @@ func (c *Core) DismissAuto(ctx context.Context, ref string) error {
 		c.mu.Unlock()
 		return err
 	}
+	// The store's change feed announces the removal.
 	err = c.index.Delete(ctx, it.ID)
 	c.mu.Unlock()
-	if err == nil {
-		c.subs.publish(Event{Kind: ItemRemoved, ID: it.ID})
-	}
 	return err
 }
 

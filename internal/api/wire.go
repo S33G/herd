@@ -100,11 +100,16 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// Event is one change on the live feed.
+// Event is one change on the live feed. ID is the item's id for item,
+// nudge and time box events, and the loose end's id for loose end events;
+// it is empty when no single item or loose end changed. Item is the item
+// as it now stands, when the change has one. Repo is the repo path for
+// repo events and for loose ends dismissed by repo.
 type Event struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 	Item *Item  `json:"item,omitempty"`
+	Repo string `json:"repo,omitempty"`
 	// Digest comes with digest.ready.
 	Digest *Digest `json:"digest,omitempty"`
 }

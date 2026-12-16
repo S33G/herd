@@ -310,35 +310,34 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprint(w, ": herd\n\n")
 	flusher.Flush()
 	for ev := range ch {
-		out := Event{Kind: string(ev.Kind), ID: ev.ID.String()}
-		switch ev.Kind {
-		case core.ItemChanged, core.ItemTouched, core.NudgeChanged:
-			if !ev.Item.ID.IsZero() {
-				it := FromItem(ev.Item)
-				out.Item = &it
-			} else {
-				out.ID = ""
-			}
-		case core.LooseEndAdded:
-			out.ID = ev.LooseEnd
-		case core.LooseEndRemoved:
-			out.ID = ev.LooseEnd
-			if out.ID == "" {
-				out.ID = ev.Repo
-			}
-		case core.RepoAdded, core.RepoRemoved:
-			out.ID = ev.Repo
-		case core.ConfigChanged:
-			out.ID = ""
-		case core.DigestReady:
-			out.ID, out.Digest = "", ev.Digest
-		}
-		data, _ := json.Marshal(out)
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", out.Kind, data); err != nil {
+		data, _ := json.Marshal(s.wireEvent(ev))
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Kind, data); err != nil {
 			return
 		}
 		flusher.Flush()
 	}
+}
+
+// wireEvent turns a core event into its live-feed shape.
+func (s *Server) wireEvent(ev core.Event) Event {
+	out := Event{Kind: string(ev.Kind)}
+	if !ev.ID.IsZero() {
+		out.ID = ev.ID.String()
+	}
+	if !ev.Item.ID.IsZero() {
+		it := s.fromItem(ev.Item)
+		out.Item = &it
+	}
+	switch ev.Kind {
+	case core.LooseEndAdded, core.LooseEndRemoved:
+		out.ID, out.Repo = ev.LooseEnd, ev.Repo
+	case core.RepoAdded, core.RepoRemoved:
+		// The path stays in ID too, for clients written before Repo.
+		out.ID, out.Repo = ev.Repo, ev.Repo
+	case core.DigestReady:
+		out.Digest = ev.Digest
+	}
+	return out
 }
 
 func (s *Server) fromItem(it item.Item) Item {

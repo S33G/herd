@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	"herd/internal/item"
 	"herd/internal/lifecycle"
 	"herd/internal/nudge"
@@ -75,8 +77,14 @@ func (c *Core) putBox(ctx context.Context, b state.Timebox) error {
 	if err := c.state.PutTimebox(ctx, b); err != nil {
 		return err
 	}
-	c.subs.publish(Event{Kind: TimeboxChanged})
+	c.subs.publish(Event{Kind: TimeboxChanged, ID: boxID(b.ID)})
 	return nil
+}
+
+// boxID is the task id a time box is keyed by, or zero if it won't parse.
+func boxID(id string) ulid.ULID {
+	u, _ := ulid.ParseStrict(id)
+	return u
 }
 
 // box finds a task's time box.
@@ -150,7 +158,7 @@ func (c *Core) CancelTimebox(ctx context.Context, ref string) error {
 	if err := c.state.DeleteTimebox(ctx, b.ID); err != nil {
 		return err
 	}
-	c.subs.publish(Event{Kind: TimeboxChanged})
+	c.subs.publish(Event{Kind: TimeboxChanged, ID: boxID(b.ID)})
 	return nil
 }
 

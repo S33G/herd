@@ -147,12 +147,21 @@ func TestDismissAutoPublishesRemovedEvent(t *testing.T) {
 	if err := r.core.DismissAuto(ctx, rec.Item.ShortID()); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case ev := <-events:
-		if ev.Kind != core.ItemRemoved || ev.ID != rec.Item.ID {
-			t.Fatalf("got %+v, want item.removed for %s", ev, rec.Item.ID)
+	// The store's change feed announces the removal; earlier changes may
+	// still be on their way, so skip them.
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Kind != core.ItemRemoved {
+				continue
+			}
+			if ev.ID != rec.Item.ID {
+				t.Fatalf("got %+v, want item.removed for %s", ev, rec.Item.ID)
+			}
+			return
+		case <-deadline:
+			t.Fatal("no item.removed event after DismissAuto")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("no item.removed event after DismissAuto")
 	}
 }
