@@ -6,14 +6,19 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"herd/internal/handoff"
@@ -402,8 +407,26 @@ func fail(w http.ResponseWriter, err error) {
 		code = http.StatusConflict
 	case errors.Is(err, core.ErrBadAnswer):
 		code = http.StatusUnprocessableEntity
+	case internalError(err):
+		code = http.StatusInternalServerError
 	}
 	reply(w, code, Error{Error: err.Error()})
+}
+
+// internalError reports whether err is Herd's own storage failing, rather
+// than the request being wrong: a file, socket or database error. Anything
+// else that reaches fail is taken as a request Herd can't carry out.
+func internalError(err error) bool {
+	var (
+		pathErr *fs.PathError
+		linkErr *os.LinkError
+		sysErr  *os.SyscallError
+		errno   syscall.Errno
+		dbErr   interface{ Code() int } // modernc.org/sqlite's *Error
+	)
+	return errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &sysErr) ||
+		errors.As(err, &errno) || errors.As(err, &dbErr) ||
+		errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone) || errors.Is(err, driver.ErrBadConn)
 }
 
 func (s *Server) looseEnds(w http.ResponseWriter, r *http.Request) {

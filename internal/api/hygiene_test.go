@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,5 +121,27 @@ func TestProjectsReportsStoreErrors(t *testing.T) {
 	}
 	if code, body := getBody(t, ts, "/v1/projects"); code < 400 {
 		t.Fatalf("projects with a broken state db = %d %s", code, body)
+	}
+}
+
+func TestStorageFailuresAreServerErrors(t *testing.T) {
+	co := newCoreWith(t, nil)
+	ts := newTestServer(t, api.NewServer(co, clock.NewFake(time.Time{}), "test"))
+	c := api.NewClient(ts.URL, ts.Client())
+	ctx := t.Context()
+	// A user mistake is still the client's fault.
+	if _, err := c.Add(ctx, api.AddRequest{Title: "  "}); statusOf(err) != http.StatusUnprocessableEntity {
+		t.Fatalf("empty title = %v, want 422", err)
+	}
+	it, err := c.Add(ctx, api.AddRequest{Title: "Saved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Take the item's folder away, so the next save can't be written.
+	if err := os.RemoveAll(filepath.Dir(it.FilePath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Add(ctx, api.AddRequest{Title: "Can't be saved"}); statusOf(err) != http.StatusInternalServerError {
+		t.Fatalf("add with no folder to write to = %v, want 500", err)
 	}
 }
