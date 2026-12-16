@@ -4,10 +4,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	"herd/internal/contract"
 	"herd/internal/core"
 	"herd/internal/lifecycle"
 	"herd/internal/linker"
+	"herd/internal/store/fsstore"
 )
 
 func commitOn(repo, branch string, at time.Time) contract.Event {
@@ -124,5 +127,23 @@ func TestUnlinkedSavesAreNotLooseEnds(t *testing.T) {
 	}
 	if les, _ := r.core.LooseEnds(ctx); len(les) != 0 {
 		t.Fatalf("a save became a loose end: %+v", les)
+	}
+}
+
+// repoStore is a store whose items all live in one repo's .herd folder.
+type repoStore struct {
+	*fsstore.Dir
+	repo string
+}
+
+func (s repoStore) RepoOf(ulid.ULID) string { return s.repo }
+
+func TestATaskInARepoFolderGetsThatRepoBranchWork(t *testing.T) {
+	r := newRigWith(t, func(o *core.Options) { o.Store = repoStore{Dir: o.Store.(*fsstore.Dir), repo: "/code/gantry"} })
+	ctx := t.Context()
+	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops", Links: map[string]string{"branch": "feat/ops"}})
+	got, err := r.core.Record(ctx, commitOn("/code/gantry", "feat/ops", r.clock.Now()))
+	if err != nil || got.Item == nil || got.Item.ID != it.ID || got.Rule != linker.BranchLink {
+		t.Fatalf("recorded = %+v, %v", got, err)
 	}
 }

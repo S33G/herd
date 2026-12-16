@@ -112,6 +112,13 @@ type Event struct {
 	Repo string `json:"repo,omitempty"`
 	// Digest comes with digest.ready.
 	Digest *Digest `json:"digest,omitempty"`
+	// From is the state Herd moved the item out of, with item.started,
+	// item.returned and item.swept.
+	From string `json:"from,omitempty"`
+	// Cause ("commit" or "push"), Repo and Branch say what started the
+	// item, with item.started.
+	Cause  string `json:"cause,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 // EditRequest changes an item. Absent fields are left alone; a link set
@@ -276,6 +283,9 @@ type ReportReply struct {
 	Item    Item `json:"item"`
 	Created bool `json:"created"`
 	Kept    bool `json:"kept"` // a person's edit was kept; the update is a note under it
+	// Matched is true when a task was already open on the plan's repo and
+	// branch, so the plan became a note under it.
+	Matched bool `json:"matched,omitempty"`
 }
 
 // AutoCard is the one "Herd noticed" card: every auto-recorded task not

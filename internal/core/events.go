@@ -7,6 +7,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"herd/internal/item"
+	"herd/internal/lifecycle"
 	"herd/internal/nudge"
 )
 
@@ -19,6 +20,11 @@ const (
 	ItemRemoved EventKind = "item.removed"
 	// ItemSwept is a quiet Doing task moved to Going cold; it can be undone.
 	ItemSwept EventKind = "item.swept"
+	// ItemStarted is a task Herd moved to Moving because a commit or push
+	// landed on its branch; From holds where it was, and Undo puts it back.
+	ItemStarted EventKind = "item.started"
+	// ItemReturned is a parked task back in Moving on its return date.
+	ItemReturned EventKind = "item.returned"
 	// ItemTouched is outside work, such as a commit, linked to an item.
 	ItemTouched EventKind = "item.touched"
 	// DigestReady is the daily digest, in Digest.
@@ -48,6 +54,13 @@ type Event struct {
 	LooseEnd string             `json:"loose_end,omitempty"`
 	Repo     string             `json:"repo,omitempty"`
 	Digest   *nudge.DigestLines `json:"digest,omitempty"`
+	// From is the state Herd moved the item out of, for item.started and
+	// item.returned.
+	From lifecycle.State `json:"from,omitempty"`
+	// Cause is the kind of work that started the item ("commit", "push"),
+	// and Branch the branch it landed on, for item.started.
+	Cause  string `json:"cause,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 type subscribers struct {

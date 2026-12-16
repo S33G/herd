@@ -37,7 +37,9 @@ var activitySource = map[contract.EventKind]string{
 // counts it as activity, and keeps it for the Friday recap. Work that matches nothing becomes a loose
 // end, or an auto-recorded task when that module is on. When a branch name or worktree gave the match, the task gains repo
 // and branch links so later work goes straight to it; links someone set by
-// hand are never replaced.
+// hand are never replaced. A commit or push linked by a sure rule (not
+// repo focus) starts a Captured, Planned or Going cold task, which Undo
+// can take back.
 func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) {
 	r, err := c.record(ctx, ev)
 	if err != nil || ev.Kind == contract.EventSave || ev.Kind == contract.EventRepoCreated {
@@ -85,7 +87,7 @@ func (c *Core) record(ctx context.Context, ev contract.Event) (Recorded, error) 
 	if err != nil {
 		return Recorded{}, err
 	}
-	task, rule, ok := linker.Link(ev, tasks)
+	task, rule, ok := linker.LinkWith(ev, tasks, c.repoOf)
 	if !ok {
 		// A save on its own isn't work worth a loose end; commits will be.
 		if ev.Repo == "" || ev.Kind == contract.EventSave {
@@ -110,6 +112,9 @@ func (c *Core) record(ctx context.Context, ev contract.Event) (Recorded, error) 
 		if task, err = c.fillLinks(ctx, task.ID.String(), ev.Repo, ev.Branch); err != nil {
 			return Recorded{}, err
 		}
+	}
+	if task, err = c.autoStart(ctx, task, rule, ev); err != nil {
+		return Recorded{}, err
 	}
 	c.subs.publish(Event{Kind: ItemTouched, ID: task.ID, Item: task})
 	return Recorded{Item: &task, Rule: rule}, nil

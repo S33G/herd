@@ -346,6 +346,12 @@ func (s *Server) wireEvent(ev core.Event) Event {
 	case core.RepoAdded, core.RepoRemoved:
 		// The path stays in ID too, for clients written before Repo.
 		out.ID, out.Repo = ev.Repo, ev.Repo
+	case core.ItemStarted, core.ItemReturned, core.ItemSwept:
+		out.From = string(ev.From)
+		out.Cause, out.Branch = ev.Cause, ev.Branch
+		if ev.Repo != "" {
+			out.Repo = ev.Repo
+		}
 	case core.DigestReady:
 		out.Digest = ev.Digest
 	}
@@ -847,7 +853,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, ReportReply{Item: s.fromItem(got.Item), Created: got.Created, Kept: got.Kept})
+	reply(w, http.StatusOK, ReportReply{Item: s.fromItem(got.Item), Created: got.Created, Kept: got.Kept, Matched: got.Matched})
 }
 
 func (s *Server) meshStatus(w http.ResponseWriter, r *http.Request) {

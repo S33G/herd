@@ -54,6 +54,12 @@ func (c *Core) Resume(ctx context.Context, ref string) (Resume, error) {
 	if it.Type != item.Task {
 		return Resume{}, fmt.Errorf("%q is a %s; only tasks are resumed", it.Title, it.Type)
 	}
+	return c.gather(ctx, it)
+}
+
+// gather reads where a task was left, for Resume and for breadcrumbs. It
+// only reads: the item store, and the repo through read-only git.
+func (c *Core) gather(ctx context.Context, it item.Item) (Resume, error) {
 	res := Resume{Task: it, Breadcrumb: it.Breadcrumb, Repo: c.repoOf(it), Branch: it.Links["branch"], Worktree: it.Links["worktree"]}
 	if n, ok, err := c.lastNote(ctx, it); err != nil {
 		return res, err

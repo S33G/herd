@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"herd/internal/autorecord"
 	"herd/internal/contract"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
@@ -22,6 +24,9 @@ type Reported struct {
 	// reported: their version stays, and the tool's update became a note
 	// under it.
 	Kept bool
+	// Matched is true when a task was already open on the plan's repo and
+	// branch: the plan became the tool's note under it, not a second task.
+	Matched bool
 }
 
 // draft is the item a report asks for.
@@ -151,6 +156,18 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 			return Reported{}, err // recorded before and since dismissed or deleted
 		}
 	}
+	matched := false
+	if d.typ == item.Task && d.parent == "" {
+		owner, ok, err := c.branchOwner(ctx, author, d.repo, d.branch)
+		if err != nil {
+			return Reported{}, err
+		}
+		if ok {
+			// Match before creating: the plan is the tool's note under the
+			// task already there, which stays exactly as its author left it.
+			d.typ, d.parent, d.origin, matched = item.Note, owner.ID.String(), item.Manual, true
+		}
+	}
 	var fresh item.Item
 	fillLink(&fresh, "repo", d.repo)
 	fillLink(&fresh, "branch", d.branch)
@@ -172,12 +189,37 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 		return Reported{}, err
 	}
 	if d.autoKey != "" {
+		// Known from now on, so it stays gone once deleted or dismissed.
 		if err := c.state.AddAutoRecord(ctx, d.autoKey, it.ID.String(), c.clock.Now()); err != nil {
 			return Reported{}, err
 		}
-		c.subs.publish(Event{Kind: AutoRecorded, ID: it.ID, Item: it})
+		if !matched {
+			c.subs.publish(Event{Kind: AutoRecorded, ID: it.ID, Item: it})
+		}
 	}
-	return Reported{Item: it, Created: true}, c.remember(ctx, tool, key, it, d.quiet)
+	return Reported{Item: it, Created: true, Matched: matched}, c.remember(ctx, tool, key, it, d.quiet)
+}
+
+// branchOwner finds the open task, not authored by the reporting tool,
+// already linked to repo and branch. A shared branch such as main belongs
+// to no one task.
+func (c *Core) branchOwner(ctx context.Context, author, repo, branch string) (item.Item, bool, error) {
+	if repo == "" || branch == "" || autorecord.MainBranch(branch) {
+		return item.Item{}, false, nil
+	}
+	tasks, err := c.store.List(ctx, contract.Filter{Type: item.Task})
+	if err != nil {
+		return item.Item{}, false, err
+	}
+	for _, t := range tasks {
+		if t.Author == author || t.State.Column() == lifecycle.DoneColumn || t.Links["branch"] != branch {
+			continue
+		}
+		if r := c.repoOf(t); r != "" && filepath.Clean(r) == filepath.Clean(repo) {
+			return t, true, nil
+		}
+	}
+	return item.Item{}, false, nil
 }
 
 // remember records what Herd wrote for a tool, and logs it as the tool's

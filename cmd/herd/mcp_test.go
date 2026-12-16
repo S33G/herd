@@ -29,20 +29,3 @@ func TestMCPCommandReportsAPlan(t *testing.T) {
 		t.Fatalf("plan not on the board: %q", shown)
 	}
 }
-
-func TestRepoOf(t *testing.T) {
-	repo := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	deep := filepath.Join(repo, "a", "b")
-	if err := os.MkdirAll(deep, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if got := repoOf(deep); got != repo {
-		t.Fatalf("repoOf = %q, want %q", got, repo)
-	}
-	if got := repoOf(t.TempDir()); got != "" {
-		t.Fatalf("outside a repo = %q", got)
-	}
-}

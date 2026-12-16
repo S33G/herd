@@ -64,7 +64,15 @@ func withDaemonAt(t *testing.T, home string) string {
 func herd(t *testing.T, home string, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code := run(append([]string{"--home", home}, args...), &out, &errOut)
+	code := runIn(t.TempDir(), append([]string{"--home", home}, args...), &out, &errOut)
+	return out.String(), errOut.String(), code
+}
+
+// herdIn runs herd as if started in the folder dir.
+func herdIn(t *testing.T, home, dir string, args ...string) (string, string, int) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := runIn(dir, append([]string{"--home", home}, args...), &out, &errOut)
 	return out.String(), errOut.String(), code
 }
 

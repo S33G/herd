@@ -84,9 +84,11 @@ func cmdAdd(e env, args []string) error {
 	fs := flags("add")
 	note := fs.Bool("note", false, "capture a note instead of a task")
 	parent := fs.String("parent", "", "parent item, folder or file")
-	var spaces, tags multi
+	here := fs.Bool("here", true, "link a task to the repo and branch you're in")
+	var spaces, tags, links multi
 	fs.Var(&spaces, "space", "space (repeatable)")
 	fs.Var(&tags, "tag", "tag (repeatable)")
+	fs.Var(&links, "link", "key=value link (repeatable)")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -98,11 +100,43 @@ func cmdAdd(e env, args []string) error {
 	if *note {
 		typ = "note"
 	}
-	it, err := client(e).Add(context.Background(), api.AddRequest{Type: typ, Title: title, Spaces: spaces, Tags: tags, Parent: *parent})
+	linked := map[string]string{}
+	if typ == "task" && *here {
+		repo, branch := whereAmI(e.cwd)
+		if repo != "" {
+			linked["repo"] = repo
+		}
+		if branch != "" {
+			linked["branch"] = branch
+		}
+	}
+	for _, kv := range links {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return errUsage
+		}
+		linked[k] = v // a link given by hand beats the one found
+	}
+	for k, v := range linked {
+		if v == "" {
+			delete(linked, k)
+		}
+	}
+	if len(linked) == 0 {
+		linked = nil
+	}
+	it, err := client(e).Add(context.Background(), api.AddRequest{Type: typ, Title: title, Spaces: spaces, Tags: tags, Parent: *parent, Links: linked})
 	if err != nil {
 		return err
 	}
 	printRows(e.stdout, []api.Item{it})
+	if r := it.Links["repo"]; r != "" {
+		if b := it.Links["branch"]; b != "" {
+			fmt.Fprintf(e.stdout, "  linked to %s on %s\n", r, b)
+		} else {
+			fmt.Fprintf(e.stdout, "  linked to %s\n", r)
+		}
+	}
 	return nil
 }
 

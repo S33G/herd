@@ -92,3 +92,28 @@ func TestRepoFocusSkipsATaskOnAnotherBranch(t *testing.T) {
 		t.Fatalf("no-branch event: %v %v", rule, ok)
 	}
 }
+
+func TestATaskInARepoFolderBelongsToThatRepo(t *testing.T) {
+	const repo = "/code/gantry"
+	onBranch := task("on a branch", lifecycle.Captured, map[string]string{"branch": "feat/api"})
+	focus := task("the one in doing", lifecycle.Moving, nil)
+	repoOf := func(it item.Item) string {
+		if it.Links["repo"] != "" {
+			return it.Links["repo"]
+		}
+		return repo // both live in /code/gantry/.herd/plans
+	}
+	tasks := []item.Item{onBranch, focus}
+	if got, rule, ok := linker.LinkWith(contract.Event{Repo: repo, Branch: "feat/api"}, tasks, repoOf); !ok || got.ID != onBranch.ID || rule != linker.BranchLink {
+		t.Fatalf("branch link: %q by %s (%v)", got.Title, rule, ok)
+	}
+	if got, rule, ok := linker.LinkWith(contract.Event{Repo: repo, Branch: "fix/typo"}, tasks, repoOf); !ok || got.ID != focus.ID || rule != linker.RepoFocus {
+		t.Fatalf("repo focus: %q by %s (%v)", got.Title, rule, ok)
+	}
+	if _, _, ok := linker.LinkWith(contract.Event{Repo: "/code/other", Branch: "feat/api"}, tasks, repoOf); ok {
+		t.Fatal("linked work in another repo")
+	}
+	if _, _, ok := linker.Link(contract.Event{Repo: repo, Branch: "feat/api"}, tasks); ok {
+		t.Fatal("Link alone should only know the repo link")
+	}
+}

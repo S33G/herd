@@ -18,6 +18,7 @@ import (
 
 	"herd/internal/clock"
 	"herd/internal/contract"
+	"herd/internal/git"
 )
 
 // Poll is how often a source looks for new work.
@@ -143,31 +144,15 @@ func (s *session) note(at time.Time) {
 func (s *session) event(tool string) contract.Event {
 	return contract.Event{
 		Kind: contract.EventSession, Time: s.last, Source: tool, Tool: tool, Session: s.id,
-		Repo: RepoOf(s.cwd), Branch: s.branch, Tokens: s.tokens, Added: s.added, Removed: s.removed,
+		Repo: git.Root(s.cwd), Branch: s.branch, Tokens: s.tokens, Added: s.added, Removed: s.removed,
 	}
 }
 
 func planEvent(tool, id, cwd, branch, text string, at time.Time) contract.Event {
 	return contract.Event{
 		Kind: contract.EventPlan, Time: at, Source: tool, Tool: tool, Session: id,
-		Repo: RepoOf(cwd), Branch: branch, Title: TitleOf(text), Text: text,
+		Repo: git.Root(cwd), Branch: branch, Title: TitleOf(text), Text: text,
 	}
-}
-
-// RepoOf returns the nearest folder at or above dir holding a .git, or ""
-// if there is none. It only looks; it runs no git command.
-func RepoOf(dir string) string {
-	for dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			return dir
-		}
-		up := filepath.Dir(dir)
-		if up == dir {
-			return ""
-		}
-		dir = up
-	}
-	return ""
 }
 
 // TitleOf names a plan: its first heading, or its first line, cut to 80

@@ -24,6 +24,7 @@ var errUsage = errors.New("usage")
 
 type env struct {
 	home   string
+	cwd    string // the folder herd was run in
 	stdout io.Writer
 	stderr io.Writer
 }
@@ -91,11 +92,13 @@ func init() {
 		}, cmdGraph},
 
 		// Tasks & Workflow
-		{grpTasks, "add", "[--note] [--space s] [--tag t] [--parent ref] <title>", "capture a task or note", []option{
+		{grpTasks, "add", "[--note] [--space s] [--tag t] [--parent ref] [--link k=v] [--here=false] <title>", "capture a task or note; in a repo, a task is linked to it", []option{
 			{"--note", "capture a note instead of a task"},
 			{"--space <name>", "assign to space (repeatable)"},
 			{"--tag <tag>", "add a tag (repeatable)"},
 			{"--parent <ref>", "parent item, folder or file"},
+			{"--link <k=v>", "link to a repo, branch or worktree (repeatable); beats the one found"},
+			{"--here=false", "don't link the repo and branch you're in (main, master and trunk are never linked)"},
 		}, cmdAdd},
 		{grpTasks, "edit", "<ref> [--title t] [--space s] [--tag t] [--timeout 4h] [--pin|--unpin] [--body-file f]", "change an item", []option{
 			{"--title <text>", "new title"},
@@ -107,10 +110,10 @@ func init() {
 			{"--body-file <f>", "read the body from a file (- for stdin)"},
 		}, cmdEdit},
 		{grpTasks, "move", "<ref> <state>", "change a task's state", nil, cmdMove},
-		{grpTasks, "undo", "<ref>", "put a task that went cold back in Doing", nil, cmdUndo},
+		{grpTasks, "undo", "<ref>", "undo the move Herd made on its own (went cold, or started by a commit)", nil, cmdUndo},
 		{grpTasks, "drop", "<ref> <reason>", "drop a task, saying why", nil, cmdDrop},
 		{grpTasks, "link", "<ref> key=value...", "link an item to a repo, branch or worktree (empty value unlinks)", nil, cmdLink},
-		{grpTasks, "resume", "<ref>", "pick up where you left off on a task", nil, cmdResume},
+		{grpTasks, "resume", "[ref]", "pick up where you left off; with no ref, the task for the repo and branch you're in", nil, cmdResume},
 		{grpTasks, "timebox", "[start <ref> [25m] | pause|resume|cancel <ref> | extend <ref> <10m>]", "put a time box on a task, or list them", nil, cmdTimebox},
 		{grpTasks, "send", "<ref> [clipboard|editor|file [dir]|<plugin>]", "hand a plan to another tool", nil, cmdSend},
 
@@ -167,7 +170,13 @@ func findCommand(name string) (command, bool) {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	e := env{stdout: stdout, stderr: stderr}
+	cwd, _ := os.Getwd()
+	return runIn(cwd, args, stdout, stderr)
+}
+
+// runIn runs herd as if started in the folder cwd.
+func runIn(cwd string, args []string, stdout, stderr io.Writer) int {
+	e := env{cwd: cwd, stdout: stdout, stderr: stderr}
 	for len(args) > 0 && args[0] == "--home" {
 		if len(args) < 2 {
 			fmt.Fprintln(stderr, "herd: --home needs a folder")

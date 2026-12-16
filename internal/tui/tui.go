@@ -512,7 +512,7 @@ func (m *Model) boardKey(s string) tea.Cmd {
 		return m.moveTo("parked", "")
 	case "u":
 		if e, ok := m.selected(); ok {
-			return m.do("Back in Doing: "+e.Title, func() error {
+			return m.do("Put back: "+e.Title, func() error {
 				_, err := m.b.Undo(m.ctx, e.ShortID)
 				return err
 			})

@@ -48,6 +48,8 @@ var migrations = []string{
 	   err TEXT NOT NULL, err_at TEXT NOT NULL);
 	 CREATE TABLE mesh_reports (node TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);`,
 	`ALTER TABLE mesh_items ADD COLUMN seen TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE sweeps ADD COLUMN moved_to TEXT NOT NULL DEFAULT 'going_cold';
+	 CREATE TABLE auto_breadcrumbs (id TEXT PRIMARY KEY, text TEXT NOT NULL, at TEXT NOT NULL);`,
 }
 
 // DB is the open state database.
@@ -131,23 +133,65 @@ func (d *DB) AllActivity(ctx context.Context) (map[string]time.Time, error) {
 }
 
 // RecordSweep remembers the state a sweep moved an item out of, so it can
-// be undone.
+// be undone. A sweep always moves to Going cold.
 func (d *DB) RecordSweep(ctx context.Context, id string, prev lifecycle.State, at time.Time) error {
-	_, err := d.db.ExecContext(ctx, "INSERT OR REPLACE INTO sweeps (id, prev, at) VALUES (?, ?, ?)", id, string(prev), at.UTC().Format(stamp))
+	return d.RecordAutoMove(ctx, id, prev, lifecycle.GoingCold, at)
+}
+
+// AutoMove is a move Herd made by itself, such as a sweep or a task
+// started by a commit, which a person can undo once.
+type AutoMove struct {
+	From lifecycle.State
+	To   lifecycle.State
+}
+
+// RecordAutoMove remembers a move Herd made on its own, replacing any
+// earlier one for the item, so it can be undone.
+func (d *DB) RecordAutoMove(ctx context.Context, id string, from, to lifecycle.State, at time.Time) error {
+	_, err := d.db.ExecContext(ctx, "INSERT OR REPLACE INTO sweeps (id, prev, moved_to, at) VALUES (?, ?, ?, ?)",
+		id, string(from), string(to), at.UTC().Format(stamp))
 	return err
 }
 
 // TakeSweep returns and forgets the state an item was swept from.
 func (d *DB) TakeSweep(ctx context.Context, id string) (lifecycle.State, bool, error) {
-	var prev string
-	err := d.db.QueryRowContext(ctx, "DELETE FROM sweeps WHERE id = ? RETURNING prev", id).Scan(&prev)
+	m, ok, err := d.TakeAutoMove(ctx, id)
+	return m.From, ok, err
+}
+
+// TakeAutoMove returns and forgets the last move Herd made on its own.
+func (d *DB) TakeAutoMove(ctx context.Context, id string) (AutoMove, bool, error) {
+	var from, to string
+	err := d.db.QueryRowContext(ctx, "DELETE FROM sweeps WHERE id = ? RETURNING prev, moved_to", id).Scan(&from, &to)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AutoMove{}, false, nil
+	}
+	if err != nil {
+		return AutoMove{}, false, err
+	}
+	return AutoMove{From: lifecycle.State(from), To: lifecycle.State(to)}, true, nil
+}
+
+// SetAutoBreadcrumb remembers the breadcrumb Herd last wrote on an item.
+// A breadcrumb that still matches it was Herd's, so Herd may refresh it; a
+// different one was written by a person and is left alone.
+func (d *DB) SetAutoBreadcrumb(ctx context.Context, id, text string, at time.Time) error {
+	_, err := d.db.ExecContext(ctx, "INSERT OR REPLACE INTO auto_breadcrumbs (id, text, at) VALUES (?, ?, ?)",
+		id, text, at.UTC().Format(stamp))
+	return err
+}
+
+// AutoBreadcrumb returns the breadcrumb Herd last wrote on an item.
+func (d *DB) AutoBreadcrumb(ctx context.Context, id string) (string, bool, error) {
+	var text string
+	err := d.db.QueryRowContext(ctx, "SELECT text FROM auto_breadcrumbs WHERE id = ?", id).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, err
 	}
-	return lifecycle.State(prev), true, nil
+	return text, true, nil
 }
 
 // LooseEnd is work Herd saw but couldn't link to a task. Work on the same

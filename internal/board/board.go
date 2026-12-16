@@ -1,3 +1,5 @@
+// Package board holds the Todo, Doing and Done board logic: the columns,
+// the Today strip and how notes are grouped.
 package board
 
 import (

@@ -166,3 +166,14 @@ func TestTheToolNameCanBeSet(t *testing.T) {
 		t.Fatalf("tool = %q", tool)
 	}
 }
+
+func TestAPlanMatchedToATaskSaysItBecameANote(t *testing.T) {
+	s := &mcp.Server{Tool: "claude", Report: func(_ context.Context, r api.ReportRequest) (api.ReportReply, error) {
+		return api.ReportReply{Item: api.Item{ShortID: "5e6f", Title: r.Title}, Created: true, Matched: true}, nil
+	}}
+	got := session(t, s, initialize,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"report_plan","arguments":{"title":"Routes","plan":"x","branch":"feat/ops"}}}`)
+	if !strings.Contains(string(got[1].Result), "as a note (5e6f) under the task already on this branch") {
+		t.Fatalf("result = %s", got[1].Result)
+	}
+}

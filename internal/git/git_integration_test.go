@@ -260,3 +260,19 @@ func TestRecentAndUnpushed(t *testing.T) {
 		t.Fatalf("Unpushed = %d, %v", n, err)
 	}
 }
+
+func TestHeadBranchMatchesARealRepoAndWorktree(t *testing.T) {
+	dir := real(t, t.TempDir())
+	repo := filepath.Join(dir, "r")
+	sh(t, dir, "init", "-q", "-b", "main", repo)
+	sh(t, repo, "commit", "-q", "--allow-empty", "-m", "first")
+	sh(t, repo, "switch", "-q", "-c", "feat/ops")
+	wt := filepath.Join(dir, "wt")
+	sh(t, repo, "worktree", "add", "-q", "-b", "spike", wt)
+	if got := git.HeadBranch(repo); got != "feat/ops" {
+		t.Fatalf("repo branch = %q", got)
+	}
+	if got := git.HeadBranch(git.Root(filepath.Join(wt))); got != "spike" {
+		t.Fatalf("worktree branch = %q", got)
+	}
+}
