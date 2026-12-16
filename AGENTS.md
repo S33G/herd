@@ -6,8 +6,9 @@ This is the source of truth; `CLAUDE.md` just points here.
 ## What this is
 
 Herd is a local-first project and planning tool, written in Go. The design is in
-[HERD-PLAN.md](HERD-PLAN.md). Most of it is not built yet. Don't build features the plan
-doesn't describe, and treat names marked "proposal" as changeable.
+[HERD-PLAN.md](HERD-PLAN.md). Most of it is built; the Decisions table records where the
+code and the plan part ways. Don't build features the plan doesn't describe, and treat names
+marked "proposal" as changeable.
 
 ## Commands
 
@@ -23,6 +24,7 @@ Everything goes through Task. Don't invent other ways to build or test.
 | `task dev` | Runs the daemon in the foreground on that home |
 | `task tui` | Opens the terminal UI on that home (with `task dev` running) |
 | `task test:golden` | When you changed how the TUI draws. `UPDATE=1` rewrites the files; check the diff |
+| `task test:browser` | When you changed the web UI. Needs Chrome; `SHOTS=dir` saves screenshots to look at |
 | `task test:integration` | When you touched Git or file-system code |
 | `task test:e2e` | When you touched the mesh. Needs Docker. `task test:e2e:wireguard` runs it over WireGuard |
 | `task --list` | Everything else |
@@ -90,7 +92,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/linker/` | Links an event to a task by the rules in "Linking work to items" |
 | `internal/core/` | Add, find, move, edit and search items; sweeps; records work and loose ends; change events |
 | `internal/tui/` | The Bubble Tea terminal UI, a client of the API; golden files in `testdata/` |
-| `internal/web/` | The optional web UI: one embedded page over the API, with a host and same-origin guard |
+| `internal/web/` | The optional web UI: embedded ES modules over the API (`app.js` views and keymap, `dom.js` keyed redraw, `lib.js` pure helpers with node tests in `jstest/`), with a host and same-origin guard. No build step; keep it CSP-clean (no inline scripts or styles) |
 | `internal/api/` | Local JSON API on `$HERD_HOME/herd.sock`, plus its client |
 | `internal/transport/` | Mesh transport: plain TCP for a tailnet, or mTLS with a small private CA |
 | `internal/mesh/` | Mesh sync: hybrid logical clocks, the merge rules, and the pull-based engine |
@@ -99,6 +101,7 @@ Tools are pinned: golangci-lint lives in `tools/go.mod` and runs with
 | `internal/plugin/` | Plugin discovery, checksum pins, and JSON-RPC over stdio (`Serve`, `Load`) |
 | `internal/service/` | launchd, systemd and Task Scheduler files for `herd service` |
 | `examples/` | Small programs to copy, starting with a plugin |
+| `test/browser/` | Drives the web UI in headless Chrome against a real daemon; its own module so chromedp stays out of `go.mod` |
 | `test/e2e/` | End-to-end tests run against the Docker mesh (build tag `e2e`) |
 | `test/mesh/` | Docker Compose test mesh |
 | `tools/` | Separate module pinning dev tools |

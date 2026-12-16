@@ -7,7 +7,7 @@
 A calm, self-hosted, local-first project and planning tool for engineers who juggle too many repos.<br>
 It remembers what you started, where it got to and what you finished, so you can pick up where you left off.
 
-![Status: design stage](https://img.shields.io/badge/status-design%20stage-lightgrey)
+![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 ![Telemetry: none](https://img.shields.io/badge/telemetry-none-brightgreen)
 ![Built with Go](https://img.shields.io/badge/built%20with-Go-00ADD8)
 ![Licence: TBD](https://img.shields.io/badge/licence-TBD-lightgrey)
@@ -26,7 +26,7 @@ Todo (3)                     Doing (2)                     Done (1)
 </div>
 
 > [!IMPORTANT]
-> **Herd is at the design stage. Nothing is built yet.** Every feature below is planned, not shipped. The full design lives in [HERD-PLAN.md](HERD-PLAN.md). If you like where it's going, ideas and contributions are very welcome.
+> **Herd is pre-release.** The features below are built and tested, but nothing is packaged yet, so build from source. Field names and file formats may still change. The full design lives in [HERD-PLAN.md](HERD-PLAN.md). Ideas and contributions are very welcome.
 
 ---
 
@@ -48,11 +48,9 @@ Zero telemetry. No accounts. Never phones home. Herd runs on your machine, and y
 
 ## Features
 
-Everything here is **planned**.
-
 ### Your work, on one calm screen
 
-- **Todo, Doing, Done.** A simple board. Items in Doing that go quiet move back to Todo on their own, with a breadcrumb of where you got to and a one-tap undo. Doing never fills up with yesterday's good intentions.
+- **Todo, Doing, Done.** A simple board that moves itself. Commit or push on a task's branch and it moves to Doing. Items in Doing that go quiet move back to Todo, with a breadcrumb of where you got to (branch, last commit, uncommitted files) and a one-key undo. Parked tasks come back on the day you picked. Doing never fills up with yesterday's good intentions.
 - **Your own tasks and notes.** Written by you, first-class, and never overwritten by automation. Notes can hang off a folder, a file, a repo or a task, or just float free.
 - **A clear state for everything.** Captured, Planned, Moving, Needs you, Going cold, Parked, Done, Dropped. Parking and dropping count as wins. Nothing is ever "overdue".
 - **A Today strip.** At most three things. The rest stays out of sight until you ask.
@@ -69,7 +67,7 @@ Everything here is **planned**.
 ### Fits how you already work
 
 - **Plain text in a `.herd` folder.** Plans, notes and repo config as Markdown with YAML front matter. Read it, diff it, commit it to share, or gitignore it to keep it personal. Your call, per repo.
-- **Terminal first.** A keyboard-driven Go TUI, plus an optional web UI with live updates for phone and desktop.
+- **Terminal first.** A keyboard-driven Go TUI, plus an optional web UI with live updates for phone and desktop. Both use the same keys.
 - **Single node by default.** One daemon on one machine does everything. No cluster required, no cluster implied.
 - **Optional mesh.** Sync between your own machines over transport you already trust: WireGuard, Tailscale, or mTLS. Herd doesn't roll its own crypto. The mesh spots when the same repo has quietly diverged between your laptop and that box you SSH into.
 - **Plugins.** Four versioned contracts, out-of-process Go binaries, and the core uses the same API as everyone else.
@@ -113,7 +111,7 @@ herd tui
 
 Run `herd add` inside a repo and the task is linked to that repo and branch (never main, master or trunk), so commits there move it along. `--here=false` leaves it unlinked.
 
-Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off (or just `herd resume` inside a repo, for the task on the branch you're in), `herd send <task> clipboard` to hand a plan to another tool, `herd graph` for each open plan by repo with who made it, and `herd recap` for the week as Markdown. The web UI's Graph button shows the same picture, with Send to tool on each plan.
+Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off (or just `herd resume` inside a repo, for the task on the branch you're in), `herd send <task> clipboard` to hand a plan to another tool, `herd graph` for each open plan by repo with who made it, and `herd recap` for the week as Markdown. The web UI's Plans view shows the same picture, with Copy on each plan.
 
 **On a home-lab box**, as a mesh node:
 
@@ -126,6 +124,25 @@ services:
       - ./herd-home:/home/herd/.herd
       - ~/code:/code:ro
 ```
+
+### The web UI
+
+Switch it on with `web.enabled: true` and open <http://127.0.0.1:7070>. It's one small page built into the binary: no build step, nothing loaded from elsewhere, and a strict content security policy. It follows the daemon's live feed, so changes from the TUI, the CLI or your commits show up straight away.
+
+It's built for the keyboard and works with a screen reader:
+
+| Key | What it does |
+| --- | --- |
+| <kbd>⌘K</kbd> or <kbd>/</kbd> | Search tasks and notes, or run any command (type `>` for commands only) |
+| <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> or arrows | Move between cards and columns |
+| <kbd>Enter</kbd> | Open a task: breadcrumb, recent commits, uncommitted files, notes |
+| <kbd>></kbd> <kbd><</kbd> | Move a task right or left |
+| <kbd>!</kbd> <kbd>z</kbd> <kbd>D</kbd> <kbd>t</kbd> <kbd>u</kbd> | Needs you, park (with a return date), let go, pin to Today, undo Herd's last move |
+| <kbd>a</kbd> <kbd>c</kbd> | Add a task, capture a note |
+| <kbd>1</kbd>–<kbd>6</kbd> <kbd>,</kbd> | Board, Plans, Notes, Loose ends, Noticed, Recap, Settings |
+| <kbd>?</kbd> | Every key |
+
+You can also drag cards between columns, and on a phone swipe between them.
 
 ## Configuration
 
