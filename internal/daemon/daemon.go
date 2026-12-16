@@ -706,10 +706,14 @@ func (r repoSettings) timeout(cfg config.Config) time.Duration {
 	return 0
 }
 
-// spacesFor gives a folder the spaces the machine config maps it to, or
-// failing that the default spaces in its repo's .herd/config.yaml.
+// spacesFor gives a folder the space pinned to its project, or failing that
+// the spaces the machine config maps it to, or the default spaces in its
+// repo's .herd/config.yaml. An explicit project space wins.
 func spacesFor(cfg config.Config, p string) []string {
 	p = config.ExpandHome(p)
+	if sp := cfg.ProjectSpace(p); sp != "" {
+		return []string{sp}
+	}
 	if sp := cfg.SpacesFor(p); len(sp) > 0 {
 		return sp
 	}

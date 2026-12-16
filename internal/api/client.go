@@ -452,6 +452,38 @@ func (c *Client) PinProject(ctx context.Context, path string, pinned bool) error
 	return c.do(ctx, http.MethodPost, "/v1/projects/pin", PinProjectRequest{Path: path, Pinned: pinned}, nil)
 }
 
+// Spaces lists the space registry with item and project counts.
+func (c *Client) Spaces(ctx context.Context) ([]SpaceInfo, error) {
+	var out []SpaceInfo
+	return out, c.do(ctx, http.MethodGet, "/v1/spaces", nil, &out)
+}
+
+// CreateSpace registers a new space.
+func (c *Client) CreateSpace(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodPost, "/v1/spaces", SpaceRequest{Name: name}, nil)
+}
+
+// RenameSpace renames a space and cascades the change to items, project
+// pins and quiet-hours rules. It reports how many items changed.
+func (c *Client) RenameSpace(ctx context.Context, from, to string) (SpaceResult, error) {
+	var out SpaceResult
+	return out, c.do(ctx, http.MethodPost, "/v1/spaces/rename", RenameSpaceRequest{From: from, To: to}, &out)
+}
+
+// DeleteSpace removes a space and strips it from items, project pins and
+// quiet-hours rules. It reports how many items changed.
+func (c *Client) DeleteSpace(ctx context.Context, name string) (SpaceResult, error) {
+	var out SpaceResult
+	return out, c.do(ctx, http.MethodPost, "/v1/spaces/delete", DeleteSpaceRequest{Name: name}, &out)
+}
+
+// SetProjectSpace pins a project to a space (empty clears the pin) and
+// replaces the spaces of items linked to it. It reports how many changed.
+func (c *Client) SetProjectSpace(ctx context.Context, path, space string) (SpaceResult, error) {
+	var out SpaceResult
+	return out, c.do(ctx, http.MethodPost, "/v1/projects/space", ProjectSpaceRequest{Path: path, Space: space}, &out)
+}
+
 // Debug returns daemon diagnostics and recent logs.
 func (c *Client) Debug(ctx context.Context) (DebugInfo, error) {
 	var out DebugInfo

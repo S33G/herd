@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -23,6 +24,7 @@ type Project struct {
 	Hidden     bool      `json:"hidden"`
 	Discovered bool      `json:"discovered"`
 	Explicit   bool      `json:"explicit"`
+	Space      string    `json:"space,omitempty"`
 	FirstSeen  time.Time `json:"first_seen,omitempty"`
 	TaskCount  int       `json:"task_count"`
 }
@@ -104,6 +106,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]Project, 0, len(byPath))
 	for _, pr := range byPath {
+		pr.Space = cfg.ProjectSpace(pr.Path)
 		if cfg.Git.IsHidden(pr.Path) {
 			pr.Hidden = true
 			pr.Watched = false
@@ -134,14 +137,19 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-func (s *Server) mutateProjectConfig(w http.ResponseWriter, mutate func(cfg *config.Config)) {
+// errConfigUnavailable means this server has no editable config home.
+var errConfigUnavailable = errors.New("config editing is unavailable for this server")
+
+// mutateConfig loads the config from disk, applies mutate, saves it and
+// hot-applies the result. It returns errConfigUnavailable when the server
+// has no config home to edit.
+func (s *Server) mutateConfig(mutate func(cfg *config.Config)) (config.Config, error) {
 	s.cfgMu.Lock()
 	home, hasCfg, prev := s.home, s.hasCfg, s.cfg
 	s.cfgMu.Unlock()
 
 	if !hasCfg || home == "" {
-		reply(w, http.StatusForbidden, Error{Error: "config editing is unavailable for this server"})
-		return
+		return prev, errConfigUnavailable
 	}
 
 	cfg, err := config.LoadUnexpanded(home)
@@ -150,13 +158,30 @@ func (s *Server) mutateProjectConfig(w http.ResponseWriter, mutate func(cfg *con
 	}
 	mutate(&cfg)
 	if err := config.Save(home, cfg); err != nil {
-		badRequest(w, err)
-		return
+		return cfg, err
 	}
 	s.cfgMu.Lock()
 	s.cfg = cfg
 	s.cfgMu.Unlock()
 	s.core.ApplyConfig(runtimeFromConfig(cfg))
+	return cfg, nil
+}
+
+// failConfig turns a mutateConfig error into a reply: forbidden when the
+// server has no config home, a bad request otherwise.
+func failConfig(w http.ResponseWriter, err error) {
+	if errors.Is(err, errConfigUnavailable) {
+		reply(w, http.StatusForbidden, Error{Error: err.Error()})
+		return
+	}
+	badRequest(w, err)
+}
+
+func (s *Server) mutateProjectConfig(w http.ResponseWriter, mutate func(cfg *config.Config)) {
+	if _, err := s.mutateConfig(mutate); err != nil {
+		failConfig(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

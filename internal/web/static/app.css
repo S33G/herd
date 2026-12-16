@@ -444,6 +444,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .key-badge.unset { color: var(--faint); background: var(--panel-alt); }
 
 /* Projects manager */
+.space-move {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 0.28rem 0.4rem; font-family: var(--mono); font-size: 0.8rem; max-width: 9rem;
+}
+.space-badge { white-space: nowrap; }
+.space-rename-input {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 0.3rem 0.55rem; font-family: var(--mono); font-size: 0.84rem;
+}
 .proj-watch-form { display: flex; flex-wrap: wrap; gap: 0.45rem; }
 .proj-watch-form input {
   flex: 1; min-width: 16rem; background: var(--bg); border: 1px solid var(--line);

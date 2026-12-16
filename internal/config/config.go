@@ -22,21 +22,24 @@ import (
 
 // Config is the machine config. Every module is off by default.
 type Config struct {
-	Scan    Scan                `yaml:"scan"`
-	Board   Board               `yaml:"board"`
-	Notes   Notes               `yaml:"notes"`
-	Spaces  map[string][]string `yaml:"spaces"` // space name -> folders auto-tagged to it
-	Nudges  Nudges              `yaml:"nudges"`
-	Modules Modules             `yaml:"modules"`
-	LLM     LLM                 `yaml:"llm"`
-	Git     Git                 `yaml:"git"`
-	Saves   FileSave            `yaml:"file_save"`
-	Web     Web                 `yaml:"web"`
-	Metrics Listen              `yaml:"metrics"`
-	Mesh    Mesh                `yaml:"mesh"`
-	Plugins Plugins             `yaml:"plugins"`
-	Sources Sources             `yaml:"sources"`
-	Handoff Handoff             `yaml:"handoff"`
+	Scan   Scan                `yaml:"scan"`
+	Board  Board               `yaml:"board"`
+	Notes  Notes               `yaml:"notes"`
+	Spaces map[string][]string `yaml:"spaces"` // space name -> folders auto-tagged to it
+	// ProjectSpaces pins a project (repo path) to one space. An explicit
+	// space wins over folder auto-tagging in spaces inheritance.
+	ProjectSpaces map[string]string `yaml:"project_spaces"`
+	Nudges        Nudges            `yaml:"nudges"`
+	Modules       Modules           `yaml:"modules"`
+	LLM           LLM               `yaml:"llm"`
+	Git           Git               `yaml:"git"`
+	Saves         FileSave          `yaml:"file_save"`
+	Web           Web               `yaml:"web"`
+	Metrics       Listen            `yaml:"metrics"`
+	Mesh          Mesh              `yaml:"mesh"`
+	Plugins       Plugins           `yaml:"plugins"`
+	Sources       Sources           `yaml:"sources"`
+	Handoff       Handoff           `yaml:"handoff"`
 }
 
 // Scan configures repo discovery.
@@ -385,6 +388,32 @@ func ExpandHome(p string) string {
 		return p
 	}
 	return filepath.Join(u, strings.TrimPrefix(p, "~"))
+}
+
+// ProjectSpace returns the space pinned to path, or "" if none. Keys may be
+// written with a leading ~ or a trailing slash; both sides are normalised
+// before matching so the lookup is forgiving.
+func (c Config) ProjectSpace(path string) string {
+	if len(c.ProjectSpaces) == 0 {
+		return ""
+	}
+	want := normPathKey(path)
+	for raw, space := range c.ProjectSpaces {
+		if normPathKey(raw) == want {
+			return space
+		}
+	}
+	return ""
+}
+
+// normPathKey expands a leading ~ and cleans a path so map keys and lookups
+// compare equal regardless of how they were written.
+func normPathKey(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	return filepath.Clean(ExpandHome(p))
 }
 
 // SpacesFor returns the spaces whose folders contain path.

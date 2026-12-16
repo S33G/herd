@@ -47,6 +47,8 @@ type ConfigView struct {
 	Handoff HandoffConfigView   `json:"handoff"`
 	Sources SourcesView         `json:"sources"`
 	Spaces  map[string][]string `json:"spaces,omitempty"`
+	// ProjectSpaces pins a project (repo path) to one space.
+	ProjectSpaces map[string]string `json:"project_spaces,omitempty"`
 }
 
 // ModulesView holds all optional module switches.
@@ -359,7 +361,11 @@ func needsDaemonRestart(oldCfg, newCfg config.Config) bool {
 		!reflect.DeepEqual(oldCfg.Metrics, newCfg.Metrics) ||
 		!reflect.DeepEqual(oldCfg.Mesh, newCfg.Mesh) ||
 		!reflect.DeepEqual(oldCfg.LLM, newCfg.LLM) ||
-		!reflect.DeepEqual(oldCfg.Sources, newCfg.Sources)
+		!reflect.DeepEqual(oldCfg.Sources, newCfg.Sources) ||
+		// The daemon's space inheritance reads the config it was built
+		// with, so space changes only take effect after a restart.
+		!reflect.DeepEqual(oldCfg.Spaces, newCfg.Spaces) ||
+		!reflect.DeepEqual(oldCfg.ProjectSpaces, newCfg.ProjectSpaces)
 }
 
 func formatOptDuration(d item.Duration) string {
@@ -481,7 +487,8 @@ func toConfigView(home string, c config.Config) ConfigView {
 			Codex:      ToolSourceView{Enabled: c.Sources.Codex.Enabled, Dir: c.Sources.Codex.Dir},
 			Cursor:     ToolSourceView{Enabled: c.Sources.Cursor.Enabled, Dir: c.Sources.Cursor.Dir},
 		},
-		Spaces: c.Spaces,
+		Spaces:        c.Spaces,
+		ProjectSpaces: c.ProjectSpaces,
 	}
 }
 
@@ -579,6 +586,9 @@ func applyConfigView(base config.Config, v ConfigView) (config.Config, error) {
 	c.Sources.ClaudeCode = config.ToolSource{Enabled: v.Sources.ClaudeCode.Enabled, Dir: strings.TrimSpace(v.Sources.ClaudeCode.Dir)}
 	c.Sources.Codex = config.ToolSource{Enabled: v.Sources.Codex.Enabled, Dir: strings.TrimSpace(v.Sources.Codex.Dir)}
 	c.Sources.Cursor = config.ToolSource{Enabled: v.Sources.Cursor.Enabled, Dir: strings.TrimSpace(v.Sources.Cursor.Dir)}
+	if v.ProjectSpaces != nil {
+		c.ProjectSpaces = v.ProjectSpaces
+	}
 	if v.Spaces != nil {
 		c.Spaces = v.Spaces
 	}

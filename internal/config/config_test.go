@@ -274,6 +274,86 @@ func TestLLMAPIKeyResolutionAndSafeStorage(t *testing.T) {
 	}
 }
 
+func TestLoadReadsProjectSpaces(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), `
+spaces:
+  personal: []
+  work: [/src/work]
+project_spaces:
+  ~/code/herd: work
+  ~/code/journal: personal
+`)
+	cfg, err := config.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ProjectSpace(filepath.Join(userHome, "code", "herd")); got != "work" {
+		t.Errorf("ProjectSpace(herd) = %q, want work", got)
+	}
+	if got := cfg.ProjectSpace("~/code/herd"); got != "work" {
+		t.Errorf("ProjectSpace with a ~ path = %q, want work", got)
+	}
+	if got := cfg.ProjectSpace(filepath.Join(userHome, "code", "journal")); got != "personal" {
+		t.Errorf("ProjectSpace(journal) = %q, want personal", got)
+	}
+	if got := cfg.ProjectSpace("/src/work/other"); got != "" {
+		t.Errorf("ProjectSpace of an unlisted repo = %q, want empty", got)
+	}
+	if _, ok := cfg.Spaces["personal"]; !ok {
+		t.Error("a space with an empty folder list is not in the registry")
+	}
+}
+
+func TestProjectSpaceNormalisesPaths(t *testing.T) {
+	cfg := config.Config{ProjectSpaces: map[string]string{
+		"/src/work/herd/": "work",
+		"~/code/journal":  "personal",
+	}}
+	if got := cfg.ProjectSpace("/src/work/herd"); got != "work" {
+		t.Errorf("ProjectSpace with a trailing slash mismatch = %q, want work", got)
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ProjectSpace(filepath.Join(userHome, "code", "journal")); got != "personal" {
+		t.Errorf("ProjectSpace of an unexpanded key = %q, want personal", got)
+	}
+}
+
+func TestLoadUnexpandedKeepsProjectSpacesRaw(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "config.yaml"), "project_spaces:\n  ~/code/herd: work\n")
+	cfg, err := config.LoadUnexpanded(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := cfg.ProjectSpaces["~/code/herd"]; !ok || got != "work" {
+		t.Errorf("raw key lost: %v", cfg.ProjectSpaces)
+	}
+}
+
+func TestProjectSpacesRoundTrip(t *testing.T) {
+	cfg := config.Default()
+	cfg.ProjectSpaces = map[string]string{"~/code/herd": "work"}
+	raw, err := config.MarshalYAML(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := config.ParseYAML(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.ProjectSpaces["~/code/herd"] != "work" {
+		t.Errorf("round trip lost project_spaces: %v", back.ProjectSpaces)
+	}
+}
+
 func TestGitPinnedAndHiddenMatchExpandedPaths(t *testing.T) {
 	g := config.Git{
 		Pinned: []string{"~/code/herd"},

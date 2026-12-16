@@ -143,6 +143,7 @@ const state = {
   addKind: "task",
   items: [],
   projects: [],
+  spaces: [],
   boxes: [],
   looseCount: 0,
   lastRecap: null,
@@ -1390,6 +1391,88 @@ function drawSettingsProjects(container) {
       },
     }, pathInput, el("button", { type: "submit", class: "primary", text: "Watch project", disabled: !editable })));
 
+  // Spaces manager: create, rename and delete spaces, all with cascades.
+  const spaces = state.spaces || [];
+  const spaceInput = el("input", {
+    placeholder: "new space name",
+    autocomplete: "off",
+    required: true,
+    disabled: !editable,
+  });
+  const spaceRow = (s) => {
+    const row = el("li", { class: "row-item" });
+    const main = el("div", { class: "main" },
+      el("span", { class: "title", text: s.name }),
+      el("span", { class: "badge", text: `${s.items} item${s.items === 1 ? "" : "s"}` }),
+      s.projects > 0
+        ? el("span", { class: "badge", text: `${s.projects} project${s.projects === 1 ? "" : "s"}` })
+        : null);
+    const actions = el("div", { class: "row-actions" },
+      el("button", {
+        type: "button",
+        text: "Rename",
+        disabled: !editable,
+        onclick: () => startRename(),
+      }),
+      el("button", {
+        type: "button",
+        title: "Delete this space and strip it from everything that uses it",
+        text: "Delete",
+        disabled: !editable,
+        onclick: () => {
+          const msg = `Delete space “${s.name}”?` +
+            (s.items > 0 ? ` ${s.items} item${s.items === 1 ? "" : "s"} will lose the tag.` : "");
+          if (!window.confirm(msg)) return;
+          act(`Deleted space ${s.name}`,
+            () => api("POST", "/v1/spaces/delete", { name: s.name }),
+            { el: row, refreshConfig: true });
+        },
+      }));
+    const restore = () => row.replaceChildren(main, actions);
+    const startRename = () => {
+      const input = el("input", { value: s.name, autocomplete: "off", class: "space-rename-input" });
+      const save = () => {
+        const to = input.value.trim();
+        if (!to || to === s.name) { restore(); return; }
+        const msg = `Rename space “${s.name}” to “${to}”?` +
+          (s.items > 0 ? ` ${s.items} item${s.items === 1 ? "" : "s"} will be retagged.` : "");
+        if (!window.confirm(msg)) return;
+        act(`Renamed space to ${to}`,
+          () => api("POST", "/v1/spaces/rename", { from: s.name, to }),
+          { refreshConfig: true });
+      };
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); save(); }
+        if (ev.key === "Escape") restore();
+      });
+      row.replaceChildren(
+        el("div", { class: "main" }, input),
+        el("div", { class: "row-actions" },
+          el("button", { type: "button", class: "primary", text: "Save", onclick: () => save() }),
+          el("button", { type: "button", text: "Cancel", onclick: () => restore() })));
+      input.focus();
+      input.select();
+    };
+    restore();
+    return row;
+  };
+  const spacesCard = el("section", { class: "settings-card" },
+    el("h3", { text: `Spaces (${spaces.length})` }),
+    el("p", { class: "quiet sub", text: "Spaces group projects and items. Moving a project retags its items; renaming or deleting a space updates everything that uses it." }),
+    el("form", {
+      class: "proj-watch-form",
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        const name = spaceInput.value.trim();
+        if (!name) return;
+        act(`Added space ${name}`, () => api("POST", "/v1/spaces", { name }), { refreshConfig: true })
+          .then((ok) => { if (ok) spaceInput.value = ""; });
+      },
+    }, spaceInput, el("button", { type: "submit", class: "primary", text: "Add space", disabled: !editable })),
+    spaces.length
+      ? el("ul", {}, ...spaces.map(spaceRow))
+      : el("p", { class: "quiet sub", text: "No spaces yet. Add one above, or tag an item to create one as you go." }));
+
   const active = state.projects.filter((p) => !p.hidden);
   const hidden = state.projects.filter((p) => p.hidden);
 
@@ -1401,8 +1484,35 @@ function drawSettingsProjects(container) {
     else if (p.explicit) badges.push(el("span", { class: "badge", text: "watched" }));
     else if (p.discovered) badges.push(el("span", { class: "badge", text: "discovered" }));
     if (p.task_count > 0) badges.push(el("span", { class: "badge", text: `${p.task_count} item${p.task_count === 1 ? "" : "s"}` }));
+    if (p.space) badges.push(el("span", { class: "badge space-badge", text: p.space }));
 
     const actions = [];
+    if (!p.hidden) {
+      // Move the project to a space: replaces the project's space and
+      // retags every item linked to it, so ask first.
+      const move = el("select", {
+        class: "space-move",
+        title: "Move this project to a space",
+        "aria-label": `Move ${p.name} to a space`,
+        disabled: !editable,
+        onchange: (ev) => {
+          const target = ev.target.value;
+          if (target === (p.space || "")) return;
+          const linked = state.items.filter((it) => itemRepo(it) === p.path).length;
+          const msg = target
+            ? `Move ${p.name} to “${target}”? ` +
+              (linked > 0 ? `${linked} linked item${linked === 1 ? "" : "s"} will be retagged.` : "")
+            : `Clear the space from ${p.name}?`;
+          if (!window.confirm(msg)) { ev.target.value = p.space || ""; return; }
+          act(target ? `Moved ${p.name} to ${target}` : `Cleared the space from ${p.name}`,
+            () => api("POST", "/v1/projects/space", { path: p.path, space: target }));
+        },
+      },
+        el("option", { value: "", text: "No space" }),
+        ...spaceNames().map((s) => el("option", { value: s, text: s })));
+      move.value = p.space || "";
+      actions.push(move);
+    }
     if (!p.hidden) {
       actions.push(el("button", {
         type: "button",
@@ -1481,7 +1591,7 @@ function drawSettingsProjects(container) {
     el("p", { class: "quiet sub", text: "Hidden projects are ignored by Herd and excluded from views. Unhide one at any time." }),
     el("ul", {}, ...hidden.map(projectRow))) : null;
 
-  container.replaceChildren(watchCard, activeCard, hiddenCard);
+  container.replaceChildren(watchCard, spacesCard, activeCard, hiddenCard);
 }
 
 function formatLogTime(iso) {
@@ -2065,7 +2175,15 @@ function showSettingsTab(tab) {
   if (state.settingsTab === "debug") {
     api("GET", "/v1/debug").then((info) => { state.debugInfo = info; drawSettings(false); }).catch((e) => toast(e.message));
   } else if (state.settingsTab === "projects") {
-    api("GET", "/v1/projects").then((ps) => { state.projects = ps || []; drawProjectPicker(); drawSettings(false); }).catch((e) => toast(e.message));
+    Promise.all([
+      api("GET", "/v1/projects"),
+      api("GET", "/v1/spaces").catch(() => []),
+    ]).then(([ps, sp]) => {
+      state.projects = ps || [];
+      state.spaces = sp || [];
+      drawProjectPicker();
+      drawSettings(false);
+    }).catch((e) => toast(e.message));
   }
 }
 
@@ -2075,9 +2193,17 @@ function toggleShortcuts(open) {
   $("#shortcuts-backdrop").hidden = !show;
 }
 
-function drawSpaces(items) {
+// spaceNames merges the space registry with names seen on items, so a
+// freshly created space is selectable before anything is tagged with it.
+function spaceNames() {
   const names = new Set();
-  for (const it of items) for (const s of it.spaces || []) names.add(s);
+  for (const s of state.spaces || []) names.add(s.name);
+  for (const it of state.items) for (const s of it.spaces || []) names.add(s);
+  return [...names].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
+}
+
+function drawSpaces(items) {
+  const names = new Set(spaceNames());
   const select = $("#space");
   const keep = state.space;
   select.replaceChildren(el("option", { value: "", text: "All" }), ...[...names].sort().map((s) => el("option", { value: s, text: s })));
@@ -2107,12 +2233,14 @@ async function load(opts = {}) {
         }
       }
       const mods = cfgModules();
-      const [items, projects] = await Promise.all([
+      const [items, projects, spaces] = await Promise.all([
         api("GET", "/v1/items"),
         api("GET", "/v1/projects").catch(() => []),
+        api("GET", "/v1/spaces").catch(() => []),
       ]);
       state.items = items || [];
       state.projects = projects || [];
+      state.spaces = spaces || [];
       drawSpaces(state.items);
       drawProjectPicker();
       drawPlans(state.items);
