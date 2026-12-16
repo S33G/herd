@@ -10,7 +10,7 @@ import (
 // Repo is a repo found by discovery.
 type Repo struct {
 	Path      string    `json:"path"`
-	FirstSeen time.Time `json:"first_seen"`
+	FirstSeen time.Time `json:"first_seen,omitzero"`
 	Baseline  bool      `json:"baseline"` // found by the first scan
 	Reviewed  bool      `json:"reviewed"` // the person has looked over the baseline
 }

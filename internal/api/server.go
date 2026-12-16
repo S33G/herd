@@ -421,7 +421,7 @@ func (s *Server) linkLooseEnd(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) dismissLooseEnd(w http.ResponseWriter, r *http.Request) {
@@ -475,7 +475,7 @@ func (s *Server) capture(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusCreated, FromItem(it))
+	reply(w, http.StatusCreated, s.fromItem(it))
 }
 
 func (s *Server) recap(w http.ResponseWriter, r *http.Request) {
@@ -550,7 +550,7 @@ func (s *Server) auto(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, NewAutoCard(its))
+	reply(w, http.StatusOK, newAutoCard(its, s.fromItem))
 }
 
 func (s *Server) keep(w http.ResponseWriter, r *http.Request) {
@@ -559,7 +559,7 @@ func (s *Server) keep(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) dismissAuto(w http.ResponseWriter, r *http.Request) {
@@ -576,7 +576,7 @@ func (s *Server) promote(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
@@ -589,7 +589,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) clear(w http.ResponseWriter, r *http.Request) {
@@ -610,7 +610,7 @@ func (s *Server) nudge(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		out.Nudge = &Nudge{
 			Kind: string(n.Kind), Question: n.Question, Answers: n.Answers,
-			QuietDays: int(n.Quiet.Hours() / 24), Item: FromItem(n.Item),
+			QuietDays: int(n.Quiet.Hours() / 24), Item: s.fromItem(n.Item),
 		}
 	}
 	reply(w, http.StatusOK, out)
@@ -626,7 +626,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, FromItem(it))
+	reply(w, http.StatusOK, s.fromItem(it))
 }
 
 func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
@@ -644,7 +644,7 @@ func (s *Server) boxView(ctx context.Context, b state.Timebox) (Timebox, error) 
 		return Timebox{}, err
 	}
 	v := Timebox{
-		Item: FromItem(it), Running: b.Running(),
+		Item: s.fromItem(it), Running: b.Running(),
 		BudgetSeconds:    int(b.Budget / time.Second),
 		RemainingSeconds: int(b.Remaining(s.core.Now()) / time.Second),
 	}
@@ -723,7 +723,7 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := Resume{
-		Task: FromItem(res.Task), Breadcrumb: res.Breadcrumb, Repo: res.Repo, Branch: res.Branch,
+		Task: s.fromItem(res.Task), Breadcrumb: res.Breadcrumb, Repo: res.Repo, Branch: res.Branch,
 		Worktree: res.Worktree, RepoError: res.RepoError,
 	}
 	for _, c := range res.Commits {
@@ -733,7 +733,7 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 		out.Changes = append(out.Changes, Change{Code: c.Code, Path: c.Path})
 	}
 	if res.LastNote != nil {
-		n := FromItem(*res.LastNote)
+		n := s.fromItem(*res.LastNote)
 		out.LastNote = &n
 	}
 	reply(w, http.StatusOK, out)
@@ -788,7 +788,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, ReportReply{Item: FromItem(got.Item), Created: got.Created, Kept: got.Kept})
+	reply(w, http.StatusOK, ReportReply{Item: s.fromItem(got.Item), Created: got.Created, Kept: got.Kept})
 }
 
 func (s *Server) meshStatus(w http.ResponseWriter, r *http.Request) {

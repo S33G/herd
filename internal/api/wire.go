@@ -133,7 +133,7 @@ type EditRequest struct {
 // BoardEntry is a task on the board with when it last saw activity.
 type BoardEntry struct {
 	Item
-	LastActivity time.Time `json:"last_activity"`
+	LastActivity time.Time `json:"last_activity,omitzero"`
 }
 
 // Board is the Today strip and the three columns.
@@ -286,10 +286,13 @@ type AutoCard struct {
 }
 
 // NewAutoCard builds the card from auto-recorded tasks.
-func NewAutoCard(its []item.Item) AutoCard {
+func NewAutoCard(its []item.Item) AutoCard { return newAutoCard(its, FromItem) }
+
+// newAutoCard builds the card, converting items with conv.
+func newAutoCard(its []item.Item, conv func(item.Item) Item) AutoCard {
 	card := AutoCard{Items: make([]Item, len(its))}
 	for i, it := range its {
-		card.Items[i] = FromItem(it)
+		card.Items[i] = conv(it)
 	}
 	switch len(its) {
 	case 0:

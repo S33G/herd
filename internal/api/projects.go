@@ -25,7 +25,7 @@ type Project struct {
 	Discovered bool      `json:"discovered"`
 	Explicit   bool      `json:"explicit"`
 	Space      string    `json:"space,omitempty"`
-	FirstSeen  time.Time `json:"first_seen,omitempty"`
+	FirstSeen  time.Time `json:"first_seen,omitzero"`
 	TaskCount  int       `json:"task_count"`
 }
 
@@ -71,12 +71,15 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		return pr
 	}
 
-	if rs, err := s.core.Repos(ctx); err == nil {
-		for _, repo := range rs {
-			if pr := ensure(repo.Path); pr != nil {
-				pr.Discovered = true
-				pr.FirstSeen = repo.FirstSeen
-			}
+	rs, err := s.core.Repos(ctx)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	for _, repo := range rs {
+		if pr := ensure(repo.Path); pr != nil {
+			pr.Discovered = true
+			pr.FirstSeen = repo.FirstSeen
 		}
 	}
 	for _, p := range cfg.Git.Repos {
@@ -84,12 +87,15 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 			pr.Explicit = true
 		}
 	}
-	if all, err := s.core.List(ctx, contract.Filter{}); err == nil {
-		for _, it := range all {
-			if repo := it.Links["repo"]; repo != "" {
-				if pr := ensure(repo); pr != nil {
-					pr.TaskCount++
-				}
+	all, err := s.core.List(ctx, contract.Filter{})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	for _, it := range all {
+		if repo := it.Links["repo"]; repo != "" {
+			if pr := ensure(repo); pr != nil {
+				pr.TaskCount++
 			}
 		}
 	}
