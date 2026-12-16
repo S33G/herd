@@ -19,3 +19,6 @@ coverage.html
 
 # Local agent settings
 .claude/settings.local.json
+
+# Git worktrees for parallel work
+/.worktrees/
