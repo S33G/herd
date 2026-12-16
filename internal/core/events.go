@@ -23,6 +23,10 @@ const (
 	// ItemStarted is a task Herd moved to Moving because a commit or push
 	// landed on its branch; From holds where it was, and Undo puts it back.
 	ItemStarted EventKind = "item.started"
+	// ItemFinished is a task Herd moved to Done because its branch was
+	// merged into the repo's main line; From holds where it was, Cause is
+	// "merged", and Undo puts it back.
+	ItemFinished EventKind = "item.finished"
 	// ItemReturned is a parked task back in Moving on its return date.
 	ItemReturned EventKind = "item.returned"
 	// ItemTouched is outside work, such as a commit, linked to an item.
@@ -54,11 +58,12 @@ type Event struct {
 	LooseEnd string             `json:"loose_end,omitempty"`
 	Repo     string             `json:"repo,omitempty"`
 	Digest   *nudge.DigestLines `json:"digest,omitempty"`
-	// From is the state Herd moved the item out of, for item.started and
-	// item.returned.
+	// From is the state Herd moved the item out of, for item.started,
+	// item.finished and item.returned.
 	From lifecycle.State `json:"from,omitempty"`
 	// Cause is the kind of work that started the item ("commit", "push"),
-	// and Branch the branch it landed on, for item.started.
+	// and Branch the branch it landed on, for item.started; for
+	// item.finished Cause is "merged" and Branch the merged branch.
 	Cause  string `json:"cause,omitempty"`
 	Branch string `json:"branch,omitempty"`
 }

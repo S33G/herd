@@ -26,6 +26,10 @@ func (f fakeRepo) Changes(context.Context) ([]git.Change, error) {
 	return []git.Change{{Code: "M", Path: "api/routes.go"}}, nil
 }
 
+func (f fakeRepo) Merged(context.Context, string) ([]string, error) { return nil, nil }
+
+func (f fakeRepo) OnFirstParent(context.Context, string, string) (bool, error) { return true, nil }
+
 func TestResumeIsOffUntilSwitchedOn(t *testing.T) {
 	r := newRig(t)
 	it, _ := r.core.Add(t.Context(), core.AddRequest{Title: "x"})

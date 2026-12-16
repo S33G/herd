@@ -151,3 +151,26 @@ func TestLabel(t *testing.T) {
 		t.Error("commit labelled as a leftover")
 	}
 }
+
+func TestTrunkIsMainMasterOrTrunkAndNeverAGuess(t *testing.T) {
+	branches := func(names ...string) git.Snapshot {
+		s := git.Snapshot{Branch: "feat/x"}
+		for _, n := range names {
+			s.Branches = append(s.Branches, git.Branch{Name: n, Head: n + "1"})
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		snap git.Snapshot
+		want string
+	}{
+		{branches("feat/x", "master", "main"), "main"},
+		{branches("feat/x", "trunk", "master"), "master"},
+		{branches("feat/x", "trunk"), "trunk"},
+		{branches("feat/x", "develop"), ""},
+	} {
+		if got := leftover.Trunk(tc.snap); got != tc.want {
+			t.Errorf("Trunk(%v) = %q, want %q", tc.snap.Branches, got, tc.want)
+		}
+	}
+}

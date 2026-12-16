@@ -113,10 +113,11 @@ type Event struct {
 	// Digest comes with digest.ready.
 	Digest *Digest `json:"digest,omitempty"`
 	// From is the state Herd moved the item out of, with item.started,
-	// item.returned and item.swept.
+	// item.finished, item.returned and item.swept.
 	From string `json:"from,omitempty"`
 	// Cause ("commit" or "push"), Repo and Branch say what started the
-	// item, with item.started.
+	// item, with item.started. With item.finished, Cause is "merged" and
+	// Repo and Branch name the branch whose merge finished it.
 	Cause  string `json:"cause,omitempty"`
 	Branch string `json:"branch,omitempty"`
 }

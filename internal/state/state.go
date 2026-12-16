@@ -50,6 +50,8 @@ var migrations = []string{
 	`ALTER TABLE mesh_items ADD COLUMN seen TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE sweeps ADD COLUMN moved_to TEXT NOT NULL DEFAULT 'going_cold';
 	 CREATE TABLE auto_breadcrumbs (id TEXT PRIMARY KEY, text TEXT NOT NULL, at TEXT NOT NULL);`,
+	`CREATE TABLE merge_finishes (id TEXT NOT NULL, branch TEXT NOT NULL, head TEXT NOT NULL, at TEXT NOT NULL,
+	   PRIMARY KEY (id, branch, head));`,
 }
 
 // DB is the open state database.

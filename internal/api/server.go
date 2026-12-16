@@ -346,7 +346,7 @@ func (s *Server) wireEvent(ev core.Event) Event {
 	case core.RepoAdded, core.RepoRemoved:
 		// The path stays in ID too, for clients written before Repo.
 		out.ID, out.Repo = ev.Repo, ev.Repo
-	case core.ItemStarted, core.ItemReturned, core.ItemSwept:
+	case core.ItemStarted, core.ItemFinished, core.ItemReturned, core.ItemSwept:
 		out.From = string(ev.From)
 		out.Cause, out.Branch = ev.Cause, ev.Branch
 		if ev.Repo != "" {

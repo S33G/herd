@@ -276,3 +276,32 @@ func TestHeadBranchMatchesARealRepoAndWorktree(t *testing.T) {
 		t.Fatalf("worktree branch = %q", got)
 	}
 }
+
+func TestOnFirstParentTellsAMergedBranchFromOneThatNeverLeft(t *testing.T) {
+	ctx := context.Background()
+	dir := newRepo(t)
+	commit(t, dir, "a", "1", "first")
+	sh(t, dir, "branch", "fresh")
+	sh(t, dir, "checkout", "-q", "-b", "feat")
+	commit(t, dir, "b", "2", "feature work")
+	sh(t, dir, "checkout", "-q", "main")
+	commit(t, dir, "c", "3", "main moves on")
+	sh(t, dir, "merge", "-q", "--no-ff", "feat", "-m", "merge feat")
+	commit(t, dir, "d", "4", "after the merge")
+	r, err := git.Open(ctx, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		commit string
+		want   bool
+	}{{"main", true}, {"fresh", true}, {"main~1", true}, {"feat", false}} {
+		got, err := r.OnFirstParent(ctx, "main", tc.commit)
+		if err != nil || got != tc.want {
+			t.Errorf("OnFirstParent(main, %s) = %v, %v; want %v", tc.commit, got, err, tc.want)
+		}
+	}
+	if _, err := r.OnFirstParent(ctx, "main", "no-such-branch"); err == nil {
+		t.Error("a missing commit gave no error")
+	}
+}
