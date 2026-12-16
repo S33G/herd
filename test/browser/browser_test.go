@@ -695,3 +695,38 @@ func TestEditingSavesWithModEnter(t *testing.T) {
 	})
 	p.noErrors()
 }
+
+func TestATimeBoxStartsAndStopsFromTheKeyboard(t *testing.T) {
+	h := startHerd(t)
+	h.seed()
+	p := open(t, h, 1400, 900)
+	p.waitFor(".card.is-sel")
+	title := p.text(".card.is-sel .card-title")
+	p.keys("b")
+	p.waitFor(".timebox.running")
+	if got := p.text(".timebox"); !strings.Contains(got, title) || !strings.Contains(got, "25:00") && !strings.Contains(got, "24:5") {
+		t.Errorf("time box pill = %q", got)
+	}
+	p.shot("timebox")
+	p.keys("B")
+	p.waitGone(".timebox")
+	p.noErrors()
+}
+
+func TestTheNudgeIsAnsweredFromTheKeyboard(t *testing.T) {
+	h := startHerd(t)
+	h.seed()
+	p := open(t, h, 1400, 900)
+	p.waitFor(".nudge")
+	p.keys("n")
+	p.waitFor(".nudge.keys")
+	p.keys("k") // keep going
+	p.eventually("the nudge is answered", func() bool {
+		var n struct {
+			Nudge *struct{ Question string } `json:"nudge"`
+		}
+		h.call("GET", "/v1/nudge", nil, &n)
+		return n.Nudge == nil || !strings.Contains(n.Nudge.Question, "Review Sam's migration PR")
+	})
+	p.noErrors()
+}

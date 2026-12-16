@@ -967,6 +967,7 @@ function follow() {
 
 // Time boxes count down here, between snapshots.
 setInterval(() => { if (S.snap && S.snap.timeboxes.some((b) => b.running)) render(); }, 1000);
+setInterval(render, 60000); // ages ("5m") stay true while nothing changes
 
 // ─── Restart ────────────────────────────────────────────────────────────────
 
