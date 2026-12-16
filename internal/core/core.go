@@ -135,8 +135,9 @@ type Core struct {
 	watched       func() []string
 	openRepo      func(context.Context, string) (RepoReader, error)
 
-	mu   sync.Mutex // serialises writes and entropy use
-	subs subscribers
+	mu    sync.Mutex // serialises writes and entropy use
+	boxMu sync.Mutex // serialises time box changes, so only one box runs
+	subs  subscribers
 
 	statesMu sync.Mutex
 	states   map[ulid.ULID]lifecycle.State // each task's last known state, to log moves
@@ -436,14 +437,16 @@ func (c *Core) Search(ctx context.Context, q index.Query) ([]item.Item, error) {
 	return out, nil
 }
 
-// Update applies change to an item and saves it, bumping Updated.
+// Update applies change to an item and saves it, bumping Updated. The
+// item is read under the write lock, so two updates to one item at once
+// each see the other's change rather than saving over it.
 func (c *Core) Update(ctx context.Context, ref string, change func(*item.Item) error) (item.Item, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	it, err := c.Get(ctx, ref)
 	if err != nil {
 		return item.Item{}, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	it = it.Clone() // never change the stored copy in place
 	if err := change(&it); err != nil {
 		return item.Item{}, err
