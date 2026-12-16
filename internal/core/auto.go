@@ -108,14 +108,19 @@ func (c *Core) AutoTasks(ctx context.Context) ([]item.Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	return AutoTasksIn(all), nil
+}
+
+// AutoTasksIn picks the auto-recorded tasks out of items, newest first.
+func AutoTasksIn(items []item.Item) []item.Item {
 	var out []item.Item
-	for _, it := range all {
-		if it.Origin == item.Auto {
+	for _, it := range items {
+		if it.Type == item.Task && it.Origin == item.Auto {
 			out = append(out, it)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID.Compare(out[j].ID) > 0 })
-	return out, nil
+	return out
 }
 
 // KeepAuto keeps an auto-recorded task: it becomes yours, and moves into

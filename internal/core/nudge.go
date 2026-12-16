@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"herd/internal/board"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
 	"herd/internal/nudge"
@@ -41,6 +42,15 @@ func (c *Core) Nudge(ctx context.Context, space string) (nudge.Nudge, bool, erro
 	entries, err := c.Entries(ctx)
 	if err != nil {
 		return nudge.Nudge{}, false, err
+	}
+	return c.NudgeIn(ctx, entries, space)
+}
+
+// NudgeIn is Nudge over board entries the caller already has, so a
+// snapshot can read the store once.
+func (c *Core) NudgeIn(ctx context.Context, entries []board.Entry, space string) (nudge.Nudge, bool, error) {
+	if c.editing.Load() {
+		return nudge.Nudge{}, false, nil
 	}
 	marks, err := c.state.NudgeMarks(ctx)
 	if err != nil {

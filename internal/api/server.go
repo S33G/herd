@@ -28,6 +28,7 @@ import (
 	"herd/internal/item"
 	"herd/internal/lifecycle"
 	"herd/internal/mesh"
+	"herd/internal/nudge"
 	"herd/internal/recap"
 	"herd/internal/state"
 )
@@ -116,6 +117,7 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/spaces/delete", s.deleteSpace)
 	s.mux.HandleFunc("GET /v1/debug", s.debugInfo)
 	s.mux.HandleFunc("POST /v1/restart", s.restart)
+	s.mux.HandleFunc("GET /v1/snapshot", s.snapshot)
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
 }
@@ -269,14 +271,19 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	v := board.View{Space: q.Get("space"), ShowParked: q.Get("parked") == "1"}
+	reply(w, http.StatusOK, s.buildBoard(entries, q.Get("space"), q.Get("parked") == "1"))
+}
+
+// buildBoard lays entries out as the Today strip and the three columns.
+func (s *Server) buildBoard(entries []board.Entry, space string, parked bool) Board {
+	v := board.View{Space: space, ShowParked: parked}
 	cols := board.Columns(entries, v)
-	reply(w, http.StatusOK, Board{
+	return Board{
 		Today: s.boardEntries(board.Today(entries, v.Space)),
 		Todo:  s.boardEntries(cols[lifecycle.Todo]),
 		Doing: s.boardEntries(cols[lifecycle.Doing]),
 		Done:  s.boardEntries(cols[lifecycle.DoneColumn]),
-	})
+	}
 }
 
 func (s *Server) boardEntries(es []board.Entry) []BoardEntry {
@@ -400,15 +407,21 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) looseEnds(w http.ResponseWriter, r *http.Request) {
-	les, err := s.core.LooseEnds(r.Context())
+	les, err := s.buildLooseEnds(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	reply(w, http.StatusOK, les)
+}
+
+// buildLooseEnds lists the open loose ends, never nil.
+func (s *Server) buildLooseEnds(ctx context.Context) ([]LooseEnd, error) {
+	les, err := s.core.LooseEnds(ctx)
 	if les == nil {
 		les = []LooseEnd{}
 	}
-	reply(w, http.StatusOK, les)
+	return les, err
 }
 
 func (s *Server) linkLooseEnd(w http.ResponseWriter, r *http.Request) {
@@ -606,6 +619,11 @@ func (s *Server) nudge(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	reply(w, http.StatusOK, s.nudgeReply(n, ok))
+}
+
+// nudgeReply wraps the current nudge, if there is one.
+func (s *Server) nudgeReply(n nudge.Nudge, ok bool) NudgeReply {
 	var out NudgeReply
 	if ok {
 		out.Nudge = &Nudge{
@@ -613,7 +631,7 @@ func (s *Server) nudge(w http.ResponseWriter, r *http.Request) {
 			QuietDays: int(n.Quiet.Hours() / 24), Item: s.fromItem(n.Item),
 		}
 	}
-	reply(w, http.StatusOK, out)
+	return out
 }
 
 func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
@@ -643,6 +661,11 @@ func (s *Server) boxView(ctx context.Context, b state.Timebox) (Timebox, error) 
 	if err != nil {
 		return Timebox{}, err
 	}
+	return s.boxOf(b, it), nil
+}
+
+// boxOf is a time box with its task, as the API sends it.
+func (s *Server) boxOf(b state.Timebox, it item.Item) Timebox {
 	v := Timebox{
 		Item: s.fromItem(it), Running: b.Running(),
 		BudgetSeconds:    int(b.Budget / time.Second),
@@ -651,22 +674,35 @@ func (s *Server) boxView(ctx context.Context, b state.Timebox) (Timebox, error) 
 	if b.Running() {
 		v.EndsAt = b.EndsAt()
 	}
-	return v, nil
+	return v
 }
 
 func (s *Server) timeboxes(w http.ResponseWriter, r *http.Request) {
-	boxes, err := s.core.Timeboxes(r.Context())
+	ctx := r.Context()
+	out, err := s.buildTimeboxes(ctx, func(id string) (item.Item, bool) {
+		it, err := s.core.Get(ctx, id)
+		return it, err == nil
+	})
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	reply(w, http.StatusOK, out)
+}
+
+// buildTimeboxes lists every time box whose task task finds, never nil.
+func (s *Server) buildTimeboxes(ctx context.Context, task func(id string) (item.Item, bool)) ([]Timebox, error) {
+	boxes, err := s.core.Timeboxes(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := []Timebox{}
 	for _, b := range boxes {
-		if v, err := s.boxView(r.Context(), b); err == nil {
-			out = append(out, v)
+		if it, ok := task(b.ID); ok {
+			out = append(out, s.boxOf(b, it))
 		}
 	}
-	reply(w, http.StatusOK, out)
+	return out, nil
 }
 
 func (s *Server) timebox(w http.ResponseWriter, r *http.Request) {
@@ -826,6 +862,9 @@ func (s *Server) drift(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if ws == nil {
+		ws = []DriftWarning{}
 	}
 	reply(w, http.StatusOK, ws)
 }

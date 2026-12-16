@@ -215,7 +215,11 @@ func (s *Server) CurrentConfig() config.Config {
 	return s.cfg
 }
 
-func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
+// loadConfig returns the machine config as the API shows it: the file on
+// disk when the server has a config home (falling back to the last saved
+// copy if the file won't read), or the defaults with Core's live module
+// switches when it hasn't. Editable says whether it can be changed.
+func (s *Server) loadConfig() (cfg config.Config, home string, editable bool) {
 	s.cfgMu.RLock()
 	home, hasCfg, cached := s.home, s.hasCfg, s.cfg
 	s.cfgMu.RUnlock()
@@ -237,16 +241,23 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		if rc.DoingTimeout > 0 {
 			cfg.Board.DoingTimeout = item.Duration(rc.DoingTimeout)
 		}
+		return cfg, "", false
+	}
+	cfg, err := config.LoadUnexpanded(home)
+	if err != nil {
+		cfg = cached
+	}
+	return cfg, home, true
+}
+
+func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
+	cfg, home, editable := s.loadConfig()
+	if !editable {
 		reply(w, http.StatusOK, ConfigResponse{
 			Editable: false,
 			Config:   toConfigView("", cfg),
 		})
 		return
-	}
-
-	cfg, err := config.LoadUnexpanded(home)
-	if err != nil {
-		cfg = cached
 	}
 	raw, _ := config.MarshalYAML(cfg)
 	reply(w, http.StatusOK, ConfigResponse{
@@ -408,28 +419,8 @@ func parseOptDuration(field, raw string) (item.Duration, error) {
 func toConfigView(home string, c config.Config) ConfigView {
 	_, keySource := config.ResolveLLMAPIKey(home, c.LLM, os.Getenv)
 	return ConfigView{
-		Modules: ModulesView{
-			AutoRecord:     c.Modules.AutoRecord,
-			Discovery:      c.Modules.Discovery,
-			FileSave:       c.Modules.FileSave,
-			LooseEnds:      c.Modules.LooseEnds,
-			Timebox:        c.Modules.Timebox,
-			QuickCapture:   c.Modules.QuickCapture,
-			SessionResume:  c.Modules.SessionResume,
-			Churn:          c.Modules.Churn,
-			TokenSpend:     c.Modules.TokenSpend,
-			LocalLLM:       c.Modules.LocalLLM,
-			Handoff:        c.Modules.Handoff,
-			MCP:            c.Modules.MCP,
-			Divergence:     c.Modules.Divergence,
-			DuplicateRepos: c.Modules.DuplicateRepos,
-		},
-		Notes: NotesView{
-			Show:         c.Notes.Show,
-			Nest:         c.Notes.Nest,
-			FreeFloating: c.Notes.FreeFloating,
-			FromTools:    c.Notes.FromTools,
-		},
+		Modules: modulesView(c),
+		Notes:   notesView(c),
 		Board: BoardConfigView{
 			DoingTimeout:   formatOptDuration(c.Board.DoingTimeout),
 			ColdNudgeAfter: formatOptDuration(c.Board.ColdNudgeAfter),
@@ -507,6 +498,36 @@ func toConfigView(home string, c config.Config) ConfigView {
 		},
 		Spaces:        c.Spaces,
 		ProjectSpaces: c.ProjectSpaces,
+	}
+}
+
+// modulesView is the module switches as the API sends them.
+func modulesView(c config.Config) ModulesView {
+	return ModulesView{
+		AutoRecord:     c.Modules.AutoRecord,
+		Discovery:      c.Modules.Discovery,
+		FileSave:       c.Modules.FileSave,
+		LooseEnds:      c.Modules.LooseEnds,
+		Timebox:        c.Modules.Timebox,
+		QuickCapture:   c.Modules.QuickCapture,
+		SessionResume:  c.Modules.SessionResume,
+		Churn:          c.Modules.Churn,
+		TokenSpend:     c.Modules.TokenSpend,
+		LocalLLM:       c.Modules.LocalLLM,
+		Handoff:        c.Modules.Handoff,
+		MCP:            c.Modules.MCP,
+		Divergence:     c.Modules.Divergence,
+		DuplicateRepos: c.Modules.DuplicateRepos,
+	}
+}
+
+// notesView is the note display switches as the API sends them.
+func notesView(c config.Config) NotesView {
+	return NotesView{
+		Show:         c.Notes.Show,
+		Nest:         c.Notes.Nest,
+		FreeFloating: c.Notes.FreeFloating,
+		FromTools:    c.Notes.FromTools,
 	}
 }
 

@@ -494,3 +494,21 @@ func (c *Client) Debug(ctx context.Context) (DebugInfo, error) {
 func (c *Client) Restart(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/v1/restart", nil, nil)
 }
+
+// Snapshot fetches everything the web UI shows in one request. Space and
+// parked shape the board and the nudge as they do for Board and Nudge.
+func (c *Client) Snapshot(ctx context.Context, space string, parked bool) (Snapshot, error) {
+	q := url.Values{}
+	if space != "" {
+		q.Set("space", space)
+	}
+	if parked {
+		q.Set("parked", "1")
+	}
+	path := "/v1/snapshot"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out Snapshot
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}

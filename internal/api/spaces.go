@@ -52,15 +52,9 @@ type SpaceResult struct {
 	Items int `json:"items"`
 }
 
-// spaceConfig returns the config the space endpoints read: the one on disk
-// when there is a home, otherwise the running config.
+// spaceConfig returns the config the space endpoints read.
 func (s *Server) spaceConfig() config.Config {
-	cfg := s.CurrentConfig()
-	if s.home != "" {
-		if disk, err := config.LoadUnexpanded(s.home); err == nil {
-			cfg = disk
-		}
-	}
+	cfg, _, _ := s.loadConfig()
 	return cfg
 }
 

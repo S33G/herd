@@ -23,6 +23,9 @@ type MeshStatus struct {
 	Conflicts int               `json:"conflicts"`
 }
 
+// MeshOn reports whether this daemon runs the mesh.
+func (c *Core) MeshOn() bool { return c.mesh != nil }
+
 func (c *Core) needMesh() error {
 	if c.mesh == nil {
 		return &ModuleOffError{Module: "the mesh", Key: "mesh.enabled"}

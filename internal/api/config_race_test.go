@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -74,7 +75,8 @@ func TestConcurrentCreatesOfOneSpaceConflict(t *testing.T) {
 }
 
 func statusOf(err error) int {
-	if se, ok := err.(*api.StatusError); ok {
+	var se *api.StatusError
+	if errors.As(err, &se) {
 		return se.Code
 	}
 	return 0

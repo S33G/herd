@@ -12,6 +12,8 @@ import (
 	"herd/internal/config"
 	"herd/internal/contract"
 	"herd/internal/display"
+	"herd/internal/item"
+	"herd/internal/state"
 )
 
 // Project is one repository known to Herd (discovered, explicitly watched,
@@ -50,13 +52,24 @@ func normProjectPath(raw string) string {
 
 func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	cfg := s.CurrentConfig()
-	if s.home != "" {
-		if disk, err := config.LoadUnexpanded(s.home); err == nil {
-			cfg = disk
-		}
+	cfg, _, _ := s.loadConfig()
+	rs, err := s.core.Repos(ctx)
+	if err != nil {
+		fail(w, err)
+		return
 	}
+	all, err := s.core.List(ctx, contract.Filter{})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, buildProjects(cfg, rs, all))
+}
 
+// buildProjects lists every repo Herd knows of: discovered, watched in the
+// config, linked from items, pinned or hidden. Visible ones come first,
+// pinned before the rest, then by name.
+func buildProjects(cfg config.Config, rs []state.Repo, all []item.Item) []Project {
 	byPath := map[string]*Project{}
 	ensure := func(raw string) *Project {
 		p := normProjectPath(raw)
@@ -71,11 +84,6 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		return pr
 	}
 
-	rs, err := s.core.Repos(ctx)
-	if err != nil {
-		fail(w, err)
-		return
-	}
 	for _, repo := range rs {
 		if pr := ensure(repo.Path); pr != nil {
 			pr.Discovered = true
@@ -86,11 +94,6 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		if pr := ensure(p); pr != nil {
 			pr.Explicit = true
 		}
-	}
-	all, err := s.core.List(ctx, contract.Filter{})
-	if err != nil {
-		fail(w, err)
-		return
 	}
 	for _, it := range all {
 		if repo := it.Links["repo"]; repo != "" {
@@ -140,7 +143,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		return out[i].Path < out[j].Path
 	})
 
-	reply(w, http.StatusOK, out)
+	return out
 }
 
 // errConfigUnavailable means this server has no editable config home.
