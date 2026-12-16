@@ -29,6 +29,10 @@ func (c *Core) StartTimebox(ctx context.Context, ref string, d time.Duration) (s
 	if err := c.needTimebox(); err != nil {
 		return state.Timebox{}, err
 	}
+	// Hold the box lock from the "is another box running?" check to the
+	// save, so two starts at once can't both pass the check.
+	c.boxMu.Lock()
+	defer c.boxMu.Unlock()
 	it, err := c.Get(ctx, ref)
 	if err != nil {
 		return state.Timebox{}, err
@@ -98,6 +102,8 @@ func (c *Core) box(ctx context.Context, ref string) (item.Item, state.Timebox, e
 
 // PauseTimebox stops a box's clock.
 func (c *Core) PauseTimebox(ctx context.Context, ref string) (state.Timebox, error) {
+	c.boxMu.Lock()
+	defer c.boxMu.Unlock()
 	_, b, err := c.box(ctx, ref)
 	if err != nil {
 		return b, err
@@ -108,6 +114,8 @@ func (c *Core) PauseTimebox(ctx context.Context, ref string) (state.Timebox, err
 
 // ResumeTimebox starts a paused box's clock again.
 func (c *Core) ResumeTimebox(ctx context.Context, ref string) (state.Timebox, error) {
+	c.boxMu.Lock()
+	defer c.boxMu.Unlock()
 	_, b, err := c.box(ctx, ref)
 	if err != nil {
 		return b, err
@@ -121,6 +129,8 @@ func (c *Core) ExtendTimebox(ctx context.Context, ref string, d time.Duration) (
 	if d <= 0 {
 		return state.Timebox{}, errors.New("extend by how long? such as 10m")
 	}
+	c.boxMu.Lock()
+	defer c.boxMu.Unlock()
 	_, b, err := c.box(ctx, ref)
 	if err != nil {
 		return b, err
@@ -131,6 +141,8 @@ func (c *Core) ExtendTimebox(ctx context.Context, ref string, d time.Duration) (
 
 // CancelTimebox ends a box early.
 func (c *Core) CancelTimebox(ctx context.Context, ref string) error {
+	c.boxMu.Lock()
+	defer c.boxMu.Unlock()
 	_, b, err := c.box(ctx, ref)
 	if err != nil {
 		return err
@@ -174,7 +186,9 @@ func (c *Core) answerTimesUp(ctx context.Context, it item.Item, b state.Timebox,
 	var err error
 	switch answer {
 	case nudge.Keep:
+		c.boxMu.Lock()
 		err = c.putBox(ctx, state.Timebox{ID: b.ID, Budget: b.Budget, Started: now})
+		c.boxMu.Unlock()
 	case nudge.Park:
 		if it.State.Column() == lifecycle.Doing && it.State != lifecycle.GoingCold {
 			if it, err = c.Move(ctx, b.ID, lifecycle.GoingCold, ""); err != nil {
