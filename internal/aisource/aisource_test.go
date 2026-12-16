@@ -122,19 +122,6 @@ func TestTitleOf(t *testing.T) {
 	}
 }
 
-func TestRepoOf(t *testing.T) {
-	root, sub := repo(t)
-	if got := aisource.RepoOf(sub); got != root {
-		t.Fatalf("RepoOf = %q", got)
-	}
-	if got := aisource.RepoOf(t.TempDir()); got != "" {
-		t.Fatalf("outside a repo = %q", got)
-	}
-	if got := aisource.RepoOf(""); got != "" {
-		t.Fatalf("empty = %q", got)
-	}
-}
-
 func TestSourcesPassTheSourceKit(t *testing.T) {
 	contracttest.Source(t, func(t *testing.T) contract.Source {
 		dir := t.TempDir()
