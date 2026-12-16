@@ -27,8 +27,19 @@ const (
 // minSlug stops tiny slugs such as "x" matching any branch with that word.
 const minSlug = 6
 
-// Link finds the task an event belongs to.
+// Link finds the task an event belongs to, taking a task's repo from its
+// repo link.
 func Link(ev contract.Event, tasks []item.Item) (item.Item, Rule, bool) {
+	return LinkWith(ev, tasks, nil)
+}
+
+// LinkWith is Link with repoOf saying which repo a task belongs to, for
+// tasks that live in a repo's .herd folder without a repo link. Nil
+// means the repo link only.
+func LinkWith(ev contract.Event, tasks []item.Item, repoOf func(item.Item) string) (item.Item, Rule, bool) {
+	if repoOf == nil {
+		repoOf = func(t item.Item) string { return t.Links["repo"] }
+	}
 	var open []item.Item
 	for _, t := range tasks {
 		if t.Type != item.Task {
@@ -42,7 +53,7 @@ func Link(ev contract.Event, tasks []item.Item) (item.Item, Rule, bool) {
 		}
 	}
 	for _, t := range open {
-		if ev.Branch != "" && t.Links["branch"] == ev.Branch && samePath(t.Links["repo"], ev.Repo) {
+		if ev.Branch != "" && t.Links["branch"] == ev.Branch && samePath(repoOf(t), ev.Repo) {
 			return t, BranchLink, true
 		}
 	}
@@ -67,7 +78,7 @@ func Link(ev contract.Event, tasks []item.Item) (item.Item, Rule, bool) {
 	if ev.Repo != "" {
 		var doing []item.Item
 		for _, t := range open {
-			if t.State.Column() == lifecycle.Doing && samePath(t.Links["repo"], ev.Repo) &&
+			if t.State.Column() == lifecycle.Doing && samePath(repoOf(t), ev.Repo) &&
 				(ev.Branch == "" || t.Links["branch"] == "" || t.Links["branch"] == ev.Branch) {
 				doing = append(doing, t)
 			}

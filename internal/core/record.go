@@ -87,7 +87,7 @@ func (c *Core) record(ctx context.Context, ev contract.Event) (Recorded, error) 
 	if err != nil {
 		return Recorded{}, err
 	}
-	task, rule, ok := linker.Link(ev, tasks)
+	task, rule, ok := linker.LinkWith(ev, tasks, c.repoOf)
 	if !ok {
 		// A save on its own isn't work worth a loose end; commits will be.
 		if ev.Repo == "" || ev.Kind == contract.EventSave {
