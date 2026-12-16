@@ -98,3 +98,26 @@ func TestAutoBreadcrumbsAreRemembered(t *testing.T) {
 		t.Fatalf("got %q %v %v", got, ok, err)
 	}
 }
+
+func TestMergeFinishesAreRememberedPerBranchHead(t *testing.T) {
+	db := open(t)
+	ctx := t.Context()
+	if done, err := db.FinishedByMerge(ctx, "A", "feat/x", "h1"); err != nil || done {
+		t.Fatalf("before: %v %v", done, err)
+	}
+	if err := db.RecordMergeFinish(ctx, "A", "feat/x", "h1", t0); err != nil {
+		t.Fatal(err)
+	}
+	if done, _ := db.FinishedByMerge(ctx, "A", "feat/x", "h1"); !done {
+		t.Fatal("forgot the finish")
+	}
+	for _, tc := range [][3]string{{"B", "feat/x", "h1"}, {"A", "feat/y", "h1"}, {"A", "feat/x", "h2"}} {
+		if done, _ := db.FinishedByMerge(ctx, tc[0], tc[1], tc[2]); done {
+			t.Fatalf("%v counted as finished", tc)
+		}
+	}
+	_ = db.RecordMergeFinish(ctx, "A", "feat/x", "h2", t0.Add(time.Hour))
+	if done, _ := db.FinishedByMerge(ctx, "A", "feat/x", "h2"); !done {
+		t.Fatal("a later merge wasn't remembered")
+	}
+}
