@@ -621,3 +621,77 @@ func TestEverySelectShowsItsValueAfterRedraws(t *testing.T) {
 	}
 	p.noErrors()
 }
+
+func TestParkingAsksForAReturnDate(t *testing.T) {
+	h := startHerd(t)
+	seeded := h.seed()
+	p := open(t, h, 1400, 900)
+	p.waitFor(".card.is-sel")
+	p.keys("h", "g")
+	p.eventually("a Todo card has focus", func() bool {
+		return strings.Contains(p.focused(), "Todo") || strings.Contains(p.focused(), "s-captured") || strings.Contains(p.focused(), "s-planned")
+	})
+	title := p.text(".card.is-sel .card-title")
+	p.keys("z")
+	p.waitFor(".d-prompt input[type=date]")
+	p.shot("park")
+	p.run(chromedp.Click(".d-prompt .row button", chromedp.ByQuery)) // "In a week"
+	p.eventually("focus returns to the date", func() bool { return strings.Contains(p.focused(), "INPUT") })
+	p.keys(kb.Enter)
+	p.eventually("the prompt closes", func() bool {
+		var n int
+		p.eval(`document.querySelectorAll(".d-prompt").length`, &n)
+		return n == 0
+	})
+	var parked struct {
+		State     string `json:"state"`
+		ParkUntil string `json:"park_until"`
+	}
+	p.eventually("it is parked with a date", func() bool {
+		it, _ := h.find(title)
+		h.call("GET", "/v1/items/"+it.ID, nil, &parked)
+		return parked.State == "parked" && parked.ParkUntil != ""
+	})
+	_ = seeded
+	p.noErrors()
+}
+
+func TestTheBoardFollowsTheLiveFeed(t *testing.T) {
+	h := startHerd(t)
+	h.seed()
+	p := open(t, h, 1400, 900)
+	p.waitFor(".card.is-sel")
+	p.eventually("the live dot is on", func() bool {
+		var on bool
+		p.eval(`document.querySelector(".live.on") !== null`, &on)
+		return on
+	})
+	h.add("Added from the terminal", "moving", nil)
+	p.eventually("the new card appears without a reload", func() bool { return strings.Contains(p.text(".c-doing"), "Added from the terminal") })
+	p.noErrors()
+}
+
+func TestEditingSavesWithModEnter(t *testing.T) {
+	h := startHerd(t)
+	seeded := h.seed()
+	p := open(t, h, 1400, 900)
+	p.waitFor(".card.is-sel")
+	p.keys("e")
+	p.waitFor(".sheet form.edit")
+	p.eventually("the title field has focus", func() bool { return strings.HasPrefix(p.focused(), "INPUT") })
+	p.run(chromedp.SetValue(".sheet [name=breadcrumb]", "Waiting on Sam's reply", chromedp.ByQuery))
+	p.run(chromedp.KeyEvent("\r", chromedp.KeyModifiers(input.ModifierCtrl)))
+	p.eventually("the breadcrumb is saved", func() bool {
+		for _, k := range []string{"review", "auth"} {
+			var it struct {
+				Breadcrumb string `json:"breadcrumb"`
+			}
+			h.call("GET", "/v1/items/"+seeded[k].ID, nil, &it)
+			if it.Breadcrumb == "Waiting on Sam's reply" {
+				return true
+			}
+		}
+		return false
+	})
+	p.noErrors()
+}

@@ -460,7 +460,7 @@ function parkItem(it) {
   openPrompt({
     title: `Park ${it.title}`,
     label: "Bring it back on (optional)",
-    type: "date",
+    inputType: "date",
     min: new Date(now() + 86400000).toISOString().slice(0, 10),
     submit: "Park",
     choices: [["In a week", 7], ["In a month", 30]],
@@ -676,7 +676,7 @@ function closeOverlay() {
 }
 
 function openPrompt(p) {
-  openOverlay({ type: "prompt", value: p.value || "", extra: p.select ? p.select.value : "", ...p });
+  openOverlay({ value: p.value || "", extra: p.select ? p.select.value : "", ...p, type: "prompt" });
 }
 
 function openHelp() {
@@ -1609,22 +1609,29 @@ function Prompt(o) {
   const submit = (e) => {
     e.preventDefault();
     const v = (o.value || "").trim();
-    if (!v && !o.type) return;
+    if (!v && !o.inputType) return;
     closeOverlay();
     o.run(v, o.extra);
   };
   const field = o.multiline
     ? h("textarea", { "data-autofocus": "", value: o.value, rows: "10", oninput: (e) => { o.value = e.target.value; }, "aria-label": o.label })
     : h("input", {
-      "data-autofocus": "", type: o.type || "text", min: o.min || null, value: o.value, placeholder: o.placeholder || "", autocomplete: "off",
-      required: !o.type, "aria-label": o.label, oninput: (e) => { o.value = e.target.value; },
+      "data-autofocus": "", type: o.inputType || "text", min: o.min || null, value: o.value, placeholder: o.placeholder || "", autocomplete: "off",
+      required: !o.inputType, "aria-label": o.label, oninput: (e) => { o.value = e.target.value; },
     });
-  return h("form", { class: "prompt", onsubmit: submit, key: o.title },
+  // Enter submits from any field; a date input otherwise keeps it.
+  const enter = (e) => {
+    const k = L.keyName(e);
+    if ((k === "Enter" && e.target.tagName === "INPUT") || k === "mod+Enter") { e.preventDefault(); e.currentTarget.requestSubmit(); }
+  };
+  return h("form", { class: "prompt", onsubmit: submit, onkeydown: enter, key: o.title },
     h("h2", {}, o.title),
     h("label", { class: "muted small" }, o.label),
     field,
     o.choices ? h("div", { class: "row" }, o.choices.map(([label, days]) => Btn(label, () => {
-      o.value = new Date(now() + days * 86400000).toISOString().slice(0, 10); render();
+      o.value = new Date(now() + days * 86400000).toISOString().slice(0, 10);
+      S.focusQuery = ".d-prompt [data-autofocus]"; // so Enter submits
+      render();
     }, { class: "ghost xs", key: label }))) : null,
     o.select ? h("label", { class: "inline" }, o.select.label, " ",
       h("select", { value: o.extra, onchange: (e) => { o.extra = e.target.value; } },
