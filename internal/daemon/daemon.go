@@ -507,19 +507,22 @@ func watchedRepos(ctx context.Context, cfg config.Config, c *core.Core) []string
 			out = append(out, p)
 		}
 	}
-	for _, r := range cfg.Git.RepoPaths() {
+	for _, r := range cfg.Git.PinnedPaths() {
 		add(r)
 	}
-	if cfg.Modules.Discovery {
-		repos, _ := c.Repos(ctx)
-		for _, r := range repos {
-			add(r.Path)
-		}
+	for _, r := range cfg.Git.RepoPaths() {
+		add(r)
 	}
 	tasks, _ := c.List(ctx, contract.Filter{Type: item.Task})
 	for _, t := range tasks {
 		if r := t.Links["repo"]; r != "" {
 			add(r)
+		}
+	}
+	if cfg.Modules.Discovery {
+		repos, _ := c.Repos(ctx)
+		for _, r := range repos {
+			add(r.Path)
 		}
 	}
 	return out

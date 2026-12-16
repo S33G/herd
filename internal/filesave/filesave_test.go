@@ -1,9 +1,13 @@
 package filesave_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -149,7 +153,7 @@ func TestAtomicRenameOverIsASave(t *testing.T) {
 
 func TestHerdAndGitFilesAndIgnoredFoldersAreNotSaves(t *testing.T) {
 	r := newRig(t)
-	for _, rel := range []string{".herd/plans/x.md", ".git/index", "node_modules/a/b.js"} {
+	for _, rel := range []string{".herd/plans/x.md", ".git/index", ".local/share/big.dat", ".cache/x", "node_modules/a/b.js"} {
 		p := r.write(rel)
 		r.events <- fsnotify.Event{Name: p, Op: fsnotify.Write}
 	}
@@ -158,5 +162,183 @@ func TestHerdAndGitFilesAndIgnoredFoldersAreNotSaves(t *testing.T) {
 	case b := <-r.busy:
 		t.Fatalf("busy = %v for ignored writes", b)
 	default:
+	}
+}
+
+func TestHiddenDirectoriesAreNotWatched(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"src/main.go",
+		".local/share/a/b.txt",
+		".npm/cache/x.tgz",
+		".cache/foo/bar",
+		".build/debug/app",
+		".git/objects/00",
+		".herd/plans/p.md",
+	} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	var watched []string
+	done := make(chan struct{})
+	clk := clock.NewFake(t0)
+	w := filesave.New(filesave.Options{
+		Clock: clk,
+		Roots: func() []string { return []string{root} },
+	})
+	events := make(chan fsnotify.Event)
+	ctx := t.Context()
+	go func() {
+		w.Run(ctx, events, nil, func(dir string) error {
+			mu.Lock()
+			watched = append(watched, dir)
+			mu.Unlock()
+			return nil
+		}, func(contract.Event) {})
+		close(done)
+	}()
+
+	// Wait for initial addRoots pass to finish by waiting for the refresh timer.
+	deadline := time.After(2 * time.Second)
+	for clk.Waiters() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("watcher never entered select loop")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+
+	mu.Lock()
+	got := append([]string(nil), watched...)
+	mu.Unlock()
+
+	want := map[string]bool{root: true, filepath.Join(root, "src"): true}
+	if len(got) != len(want) {
+		t.Fatalf("watched = %v, want only %v", got, want)
+	}
+	for _, d := range got {
+		if !want[d] {
+			t.Fatalf("unexpected watched dir %s (all: %v)", d, got)
+		}
+	}
+}
+
+func TestMaxWatchesCapsWatchedDescriptors(t *testing.T) {
+	root := t.TempDir()
+	for i := range 10 {
+		dir := filepath.Join(root, fmt.Sprintf("pkg%02d", i))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for j := range 3 {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.go", j)), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	var mu sync.Mutex
+	var watched []string
+	var logs []string
+	clk := clock.NewFake(t0)
+	w := filesave.New(filesave.Options{
+		Clock:      clk,
+		Roots:      func() []string { return []string{root} },
+		MaxWatches: 5,
+		Logf: func(format string, args ...any) {
+			mu.Lock()
+			logs = append(logs, fmt.Sprintf(format, args...))
+			mu.Unlock()
+		},
+	})
+	events := make(chan fsnotify.Event)
+	go w.Run(t.Context(), events, nil, func(dir string) error {
+		mu.Lock()
+		watched = append(watched, dir)
+		mu.Unlock()
+		return nil
+	}, func(contract.Event) {})
+
+	deadline := time.After(2 * time.Second)
+	for clk.Waiters() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("watcher never entered select loop")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+
+	mu.Lock()
+	gotCount := len(watched)
+	gotLogs := append([]string(nil), logs...)
+	mu.Unlock()
+
+	if gotCount > 5 {
+		t.Fatalf("watched %d dirs, exceeded MaxWatches=5", gotCount)
+	}
+	if len(gotLogs) != 1 {
+		t.Fatalf("expected 1 budget warning log, got %d: %v", len(gotLogs), gotLogs)
+	}
+}
+
+func TestEMFILEStopsWatchingWithoutLogSpam(t *testing.T) {
+	root := t.TempDir()
+	for i := range 6 {
+		if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("d%d", i)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	var calls int
+	var logs []string
+	clk := clock.NewFake(t0)
+	w := filesave.New(filesave.Options{
+		Clock: clk,
+		Roots: func() []string { return []string{root} },
+		Logf: func(format string, args ...any) {
+			mu.Lock()
+			logs = append(logs, fmt.Sprintf(format, args...))
+			mu.Unlock()
+		},
+	})
+	events := make(chan fsnotify.Event)
+	go w.Run(t.Context(), events, nil, func(string) error {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n >= 2 {
+			return fmt.Errorf("open: %w", syscall.EMFILE)
+		}
+		return nil
+	}, func(contract.Event) {})
+
+	deadline := time.After(2 * time.Second)
+	for clk.Waiters() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("watcher never entered select loop")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+
+	mu.Lock()
+	gotCalls := calls
+	gotLogs := append([]string(nil), logs...)
+	mu.Unlock()
+
+	if gotCalls != 2 {
+		t.Fatalf("add called %d times after EMFILE, want 2 (stop immediately)", gotCalls)
+	}
+	if len(gotLogs) != 1 || !strings.Contains(gotLogs[0], "too many open files") {
+		t.Fatalf("expected 1 EMFILE warning log, got %v", gotLogs)
 	}
 }
