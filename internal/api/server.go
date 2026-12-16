@@ -311,6 +311,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			} else {
 				out.ID = ""
 			}
+		case core.ItemStarted, core.ItemReturned, core.ItemSwept:
+			it := FromItem(ev.Item)
+			out.Item, out.From = &it, string(ev.From)
+			out.Cause, out.Repo, out.Branch = ev.Cause, ev.Repo, ev.Branch
 		case core.LooseEndAdded:
 			out.ID = ev.LooseEnd
 		case core.LooseEndRemoved:

@@ -107,7 +107,7 @@ func init() {
 			{"--body-file <f>", "read the body from a file (- for stdin)"},
 		}, cmdEdit},
 		{grpTasks, "move", "<ref> <state>", "change a task's state", nil, cmdMove},
-		{grpTasks, "undo", "<ref>", "put a task that went cold back in Doing", nil, cmdUndo},
+		{grpTasks, "undo", "<ref>", "undo the move Herd made on its own (went cold, or started by a commit)", nil, cmdUndo},
 		{grpTasks, "drop", "<ref> <reason>", "drop a task, saying why", nil, cmdDrop},
 		{grpTasks, "link", "<ref> key=value...", "link an item to a repo, branch or worktree (empty value unlinks)", nil, cmdLink},
 		{grpTasks, "resume", "<ref>", "pick up where you left off on a task", nil, cmdResume},

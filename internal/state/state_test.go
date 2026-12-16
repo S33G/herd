@@ -66,3 +66,35 @@ func TestStateSurvivesReopen(t *testing.T) {
 		t.Fatal("activity lost on reopen")
 	}
 }
+
+func TestAutoMovesRememberWhereTheyWentAndUndoOnce(t *testing.T) {
+	db := open(t)
+	ctx := t.Context()
+	_ = db.RecordSweep(ctx, "A", lifecycle.Moving, t0)
+	_ = db.RecordAutoMove(ctx, "B", lifecycle.Captured, lifecycle.Moving, t0)
+	a, ok, err := db.TakeAutoMove(ctx, "A")
+	if err != nil || !ok || a.From != lifecycle.Moving || a.To != lifecycle.GoingCold {
+		t.Fatalf("sweep: %+v %v %v", a, ok, err)
+	}
+	b, ok, err := db.TakeAutoMove(ctx, "B")
+	if err != nil || !ok || b.From != lifecycle.Captured || b.To != lifecycle.Moving {
+		t.Fatalf("start: %+v %v %v", b, ok, err)
+	}
+	if _, ok, _ := db.TakeAutoMove(ctx, "B"); ok {
+		t.Fatal("undo worked twice")
+	}
+}
+
+func TestAutoBreadcrumbsAreRemembered(t *testing.T) {
+	db := open(t)
+	ctx := t.Context()
+	if _, ok, _ := db.AutoBreadcrumb(ctx, "A"); ok {
+		t.Fatal("found one before writing")
+	}
+	_ = db.SetAutoBreadcrumb(ctx, "A", "on feat/x", t0)
+	_ = db.SetAutoBreadcrumb(ctx, "A", "on feat/y", t0.Add(time.Hour))
+	got, ok, err := db.AutoBreadcrumb(ctx, "A")
+	if err != nil || !ok || got != "on feat/y" {
+		t.Fatalf("got %q %v %v", got, ok, err)
+	}
+}

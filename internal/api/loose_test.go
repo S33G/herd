@@ -101,3 +101,33 @@ func TestDismissLooseEndsByRepoEndpoint(t *testing.T) {
 		t.Fatalf("remaining = %+v, %v", les, err)
 	}
 }
+
+func TestAStartedTaskIsStreamedWithWhereItWas(t *testing.T) {
+	co := newCore(t)
+	srv := httptest.NewServer(api.NewServer(co, clock.NewFake(time.Time{}), "test"))
+	t.Cleanup(srv.Close)
+	c := api.NewClient(srv.URL, srv.Client())
+	ctx := t.Context()
+	it, _ := c.Add(ctx, api.AddRequest{Title: "Ops", Links: map[string]string{"repo": "/code/x", "branch": "feat/ops"}})
+	events, err := c.Events(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = co.Record(ctx, contract.Event{Kind: contract.EventCommit, Repo: "/code/x", Branch: "feat/ops"})
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Kind != "item.started" {
+				continue
+			}
+			if ev.ID != it.ID || ev.Item == nil || ev.Item.State != "moving" || ev.From != "captured" ||
+				ev.Cause != "commit" || ev.Branch != "feat/ops" || ev.Repo != "/code/x" {
+				t.Fatalf("got %+v", ev)
+			}
+			return
+		case <-deadline:
+			t.Fatal("no item.started event")
+		}
+	}
+}

@@ -231,7 +231,7 @@ func helpLines(width int) []string {
 				{"!", "mark needs you"},
 				{"z", "park it"},
 				{"D", "drop it, saying why"},
-				{"u", "undo going cold"},
+				{"u", "undo Herd's last move"},
 				{"b / B", "time box; pause or resume"},
 			},
 		},

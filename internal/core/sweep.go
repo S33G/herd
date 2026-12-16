@@ -103,31 +103,33 @@ func (c *Core) Sweep(ctx context.Context) ([]item.Item, error) {
 		if err := c.state.RecordSweep(ctx, it.ID.String(), prev, now); err != nil {
 			return moved, err
 		}
-		c.subs.publish(Event{Kind: ItemSwept, ID: swept.ID, Item: swept})
+		c.subs.publish(Event{Kind: ItemSwept, ID: swept.ID, Item: swept, From: prev})
 		moved = append(moved, swept)
 	}
 	return moved, nil
 }
 
-// Undo puts a swept task back where it was and restarts its timeout.
+// Undo puts a task Herd moved by itself back where it was: a swept task
+// back in Doing with its timeout restarted, or a task a commit started
+// back where it waited.
 func (c *Core) Undo(ctx context.Context, ref string) (item.Item, error) {
 	it, err := c.Get(ctx, ref)
 	if err != nil {
 		return item.Item{}, err
 	}
-	prev, ok, err := c.state.TakeSweep(ctx, it.ID.String())
+	m, ok, err := c.state.TakeAutoMove(ctx, it.ID.String())
 	if err != nil {
 		return item.Item{}, err
 	}
-	if !ok || it.State != lifecycle.GoingCold {
-		return item.Item{}, fmt.Errorf("%q wasn't moved by a sweep, so there's nothing to undo", it.Title)
+	if !ok || it.State != m.To {
+		return item.Item{}, fmt.Errorf("%q wasn't moved by Herd, so there's nothing to undo", it.Title)
 	}
 	back, err := c.Update(ctx, it.ID.String(), func(i *item.Item) error {
-		i.State = prev
+		i.State = m.From
 		return nil
 	})
 	if err != nil {
-		return item.Item{}, errors.Join(err, c.state.RecordSweep(ctx, it.ID.String(), prev, c.clock.Now()))
+		return item.Item{}, errors.Join(err, c.state.RecordAutoMove(ctx, it.ID.String(), m.From, m.To, c.clock.Now()))
 	}
 	return back, c.state.Touch(ctx, it.ID.String(), c.clock.Now(), "undo")
 }
