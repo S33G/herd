@@ -48,7 +48,7 @@ Five static files, embedded, `default-src 'self'`:
 - Views that need more ask for it when shown: Plans (`/v1/graph`), Recap (`/v1/recap`), Settings (`/v1/config`,
   `/v1/debug`), the detail sheet (`/v1/items/{id}`, `/resume`), search (`/v1/search`).
 - Items are addressed by full id, never short id, so an ambiguous short id can't fail a click.
-- `item.started` and `item.swept` show one toast with **Undo**; `item.returned` shows a calm notice.
+- `item.started`, `item.finished` and `item.swept` show one toast with **Undo**; `item.returned` shows a calm notice.
 
 ### Keymap (shared with the TUI)
 

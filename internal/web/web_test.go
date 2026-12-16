@@ -206,7 +206,7 @@ func TestThePageUsesOnlyEndpointsTheAPIHas(t *testing.T) {
 			t.Errorf("app.js calls %s %s, which the API doesn't have (%d)", c[0], c[1], rec.Code)
 		}
 	}
-	for _, want := range []string{`new EventSource("/v1/events")`, `"/v1/snapshot`} {
+	for _, want := range []string{`new EventSource("/v1/events")`, `"/v1/snapshot`, `"item.started"`, `"item.finished"`, `"item.swept"`, `"item.returned"`} {
 		if !strings.Contains(js, want) && !strings.Contains(js, strings.TrimPrefix(want, `"`)) {
 			t.Errorf("app.js lacks %s", want)
 		}

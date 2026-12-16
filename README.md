@@ -50,7 +50,7 @@ Zero telemetry. No accounts. Never phones home. Herd runs on your machine, and y
 
 ### Your work, on one calm screen
 
-- **Todo, Doing, Done.** A simple board that moves itself. Commit or push on a task's branch and it moves to Doing. Items in Doing that go quiet move back to Todo, with a breadcrumb of where you got to (branch, last commit, uncommitted files) and a one-key undo. Parked tasks come back on the day you picked. Doing never fills up with yesterday's good intentions.
+- **Todo, Doing, Done.** A simple board that moves itself. Commit or push on a task's branch and it moves to Doing; merge that branch into main and it moves to Done. Items in Doing that go quiet move back to Todo, with a breadcrumb of where you got to (branch, last commit, uncommitted files) and a one-key undo. Parked tasks come back on the day you picked. Doing never fills up with yesterday's good intentions.
 - **Your own tasks and notes.** Written by you, first-class, and never overwritten by automation. Notes can hang off a folder, a file, a repo or a task, or just float free.
 - **A clear state for everything.** Captured, Planned, Moving, Needs you, Going cold, Parked, Done, Dropped. Parking and dropping count as wins. Nothing is ever "overdue".
 - **A Today strip.** At most three things. The rest stays out of sight until you ask.

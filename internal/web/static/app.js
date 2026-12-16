@@ -955,6 +955,8 @@ function follow() {
     { label: "Undo", run: () => undoHerd(ev.item) })));
   es.addEventListener("item.swept", withItem((ev) => toast(
     `${ev.item.title} went quiet, so it's back in Todo`, { label: "Undo", run: () => undoHerd(ev.item) })));
+  es.addEventListener("item.finished", withItem((ev) => toast(
+    `Done: ${ev.item.title}${ev.branch ? ` — ${ev.branch} is merged` : ""}`, { label: "Undo", run: () => undoHerd(ev.item) })));
   es.addEventListener("item.returned", withItem((ev) => toast(`${ev.item.title} is back from parking`)));
   es.addEventListener("digest.ready", (m) => {
     try {
