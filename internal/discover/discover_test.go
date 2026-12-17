@@ -52,11 +52,11 @@ func TestFindsReposUnderEachRoot(t *testing.T) {
 	mk(t, root,
 		"code/herd/.git",
 		"code/herd/sub/inner/.git", // inside a repo: not searched
-		"code/personal/price-tracker/.git",
+		"code/personal/web-app/.git",
 		"code/personal/notes", // not a repo
 		"code/wt/.gitfile",    // a linked worktree has a .git file
 		"code/node_modules/dep/.git",
-		"work/gantry-ops/.git",
+		"work/herd/.git",
 	)
 	got, err := discover.Find(discover.Options{
 		Roots:  []string{filepath.Join(root, "code"), filepath.Join(root, "work")},
@@ -66,7 +66,7 @@ func TestFindsReposUnderEachRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"code/herd", "code/personal/price-tracker", "code/wt", "work/gantry-ops"}
+	want := []string{"code/herd", "code/personal/web-app", "code/wt", "work/herd"}
 	if g := rel(t, root, got); !slices.Equal(g, want) {
 		t.Fatalf("got %v, want %v", g, want)
 	}

@@ -30,9 +30,9 @@ func nextEvent(t *testing.T, ch <-chan core.Event, kind core.EventKind) core.Eve
 func TestACommitOnItsBranchStartsACapturedTaskAndCanBeUndone(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API", Links: map[string]string{"repo": "/code/gantry", "branch": "feat/ops"}})
+	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API", Links: map[string]string{"repo": "/code/herd", "branch": "feat/ops"}})
 	events := r.core.Subscribe(ctx)
-	ev := commitOn("/code/gantry", "feat/ops", r.clock.Now())
+	ev := commitOn("/code/herd", "feat/ops", r.clock.Now())
 	ev.Subject = "add health check"
 	if _, err := r.core.Record(ctx, ev); err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestACommitOnItsBranchStartsACapturedTaskAndCanBeUndone(t *testing.T) {
 	}
 	started := nextEvent(t, events, core.ItemStarted)
 	if started.ID != it.ID || started.From != lifecycle.Captured || started.Item.State != lifecycle.Moving ||
-		started.Cause != "commit" || started.Branch != "feat/ops" || started.Repo != "/code/gantry" {
+		started.Cause != "commit" || started.Branch != "feat/ops" || started.Repo != "/code/herd" {
 		t.Fatalf("started event = %+v", started)
 	}
 
@@ -62,13 +62,13 @@ func TestACommitOnItsBranchStartsACapturedTaskAndCanBeUndone(t *testing.T) {
 func TestAPushRestartsATaskGoingCold(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API", Links: map[string]string{"repo": "/code/gantry", "branch": "feat/ops"}})
+	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API", Links: map[string]string{"repo": "/code/herd", "branch": "feat/ops"}})
 	_, _ = r.core.Move(ctx, it.ShortID(), lifecycle.Moving, "")
 	r.clock.Advance(73 * time.Hour)
 	if moved, _ := r.core.Sweep(ctx); len(moved) != 1 {
 		t.Fatal("not swept")
 	}
-	push := contract.Event{Kind: contract.EventPush, Repo: "/code/gantry", Branch: "feat/ops", Time: r.clock.Now()}
+	push := contract.Event{Kind: contract.EventPush, Repo: "/code/herd", Branch: "feat/ops", Time: r.clock.Now()}
 	if _, err := r.core.Record(ctx, push); err != nil {
 		t.Fatal(err)
 	}

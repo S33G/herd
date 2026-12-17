@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,44 @@ import (
 	"herd/internal/item"
 	"herd/internal/lifecycle"
 )
+
+type recordingStore struct {
+	contract.Store
+	writes []item.Item
+}
+
+func (s *recordingStore) Put(ctx context.Context, it item.Item) error {
+	s.writes = append(s.writes, it.Clone())
+	return s.Store.Put(ctx, it)
+}
+
+func TestRecordedTasksAreCompleteOnFirstWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		event  contract.Event
+		author string
+		state  lifecycle.State
+	}{
+		{"noticed plan", contract.Event{Kind: contract.EventPlan, Tool: "claude-code", Title: "Ops API", Text: "- [ ] routes"}, "tool:claude-code", lifecycle.Planned},
+		{"review", contract.Event{Kind: contract.EventReview, Source: "github", Session: "12", Title: "Review #12"}, "tool:github", lifecycle.NeedsYou},
+		{"new branch", branchOn("/code/r", "feat/ops-api"), "tool:herd", lifecycle.Moving},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &recordingStore{}
+			r := newRigWith(t, func(o *core.Options) {
+				store.Store = o.Store
+				o.Store, o.AutoRecord = store, true
+			})
+			rec, err := r.core.Record(t.Context(), tc.event)
+			if err != nil || rec.Item == nil {
+				t.Fatalf("record = %+v, %v", rec, err)
+			}
+			if len(store.writes) != 1 || store.writes[0].Author != tc.author || store.writes[0].State != tc.state || store.writes[0].Origin != item.Auto {
+				t.Fatalf("want one write, already auto with author %q and state %q; got %+v", tc.author, tc.state, store.writes)
+			}
+		})
+	}
+}
 
 func TestToolsReportPlansAndNotes(t *testing.T) {
 	r := newRigWith(t, func(o *core.Options) { o.MCP = true })

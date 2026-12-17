@@ -1,11 +1,11 @@
 ---
 id: 01M6DRBKJ0C2N20DMWVXHYQNHG
 type: task
-title: Gantry ops API skeleton
+title: Herd API skeleton
 state: moving
 spaces: [work]
 links:
-  repo: gantry-ops
+  repo: herd
   branch: feat/api-skeleton
 origin: manual
 author: you

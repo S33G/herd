@@ -58,14 +58,10 @@ func (c *Core) recordAuto(ctx context.Context, ev contract.Event, tasks []item.I
 	if d.Branch != "" {
 		links["branch"] = d.Branch
 	}
-	task, err := c.Add(ctx, AddRequest{Title: d.Title, Links: links, Origin: item.Auto})
-	if err != nil {
-		return Recorded{}, true, err
-	}
-	if task, err = c.Update(ctx, task.ID.String(), func(it *item.Item) error {
+	task, err := c.add(ctx, AddRequest{Title: d.Title, Links: links, Origin: item.Auto}, func(it *item.Item) {
 		it.State, it.Author = d.State, autoAuthor
-		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return Recorded{}, true, err
 	}
 	if err := c.state.AddAutoRecord(ctx, d.Key, task.ID.String(), at); err != nil {

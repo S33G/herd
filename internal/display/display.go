@@ -51,7 +51,7 @@ func ProjectName(raw string) string {
 
 // FitPath fits path into maxW terminal cells by left-truncating, so the
 // trailing project name stays visible. When possible it breaks on a "/"
-// boundary (e.g. "…/team/gantry").
+// boundary (e.g. "…/team/herd").
 func FitPath(path string, maxW int) string {
 	if maxW <= 0 || path == "" {
 		return ""

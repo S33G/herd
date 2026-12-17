@@ -87,12 +87,12 @@ func startHerd(t *testing.T) *herd {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	repo := filepath.Join(t.TempDir(), "shop")
+	repo := filepath.Join(t.TempDir(), "herd")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	git(t, repo, "init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("shop\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("herd\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	git(t, repo, "add", ".")

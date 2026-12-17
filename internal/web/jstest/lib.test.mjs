@@ -16,15 +16,15 @@ test("shortPath folds a home folder into ~ and leaves other references alone", (
   assert.equal(shortPath("/Users/cj/code/herd"), "~/code/herd");
   assert.equal(shortPath("/home/cj/code/herd/"), "~/code/herd/");
   assert.equal(shortPath("/Users/cj"), "~");
-  assert.equal(shortPath("gantry-ops"), "gantry-ops");
+  assert.equal(shortPath("herd"), "herd");
   assert.equal(shortPath("  "), "");
   assert.equal(shortPath(undefined), "");
 });
 
 test("projectName takes the last segment of paths and git URLs", () => {
-  assert.equal(projectName("/Users/cj/code/gantry/"), "gantry");
+  assert.equal(projectName("/Users/cj/code/herd/"), "herd");
   assert.equal(projectName("git@github.com:org/repo.git"), "repo");
-  assert.equal(projectName("gantry-ops"), "gantry-ops");
+  assert.equal(projectName("herd"), "herd");
   assert.equal(projectName(""), "");
 });
 
@@ -79,16 +79,16 @@ test("countdown, tokens and plural format numbers", () => {
 
 test("fuzzyScore matches subsequences and prefers tight, early, word-start matches", () => {
   assert.equal(fuzzyScore("", "anything"), 0);
-  assert.equal(fuzzyScore("xyz", "price tracker"), null);
-  assert.ok(fuzzyScore("ptr", "price tracker") !== null);
-  assert.ok(fuzzyScore("track", "price tracker") > fuzzyScore("track", "the rack of trees"));
-  assert.ok(fuzzyScore("gan", "gantry ops") > fuzzyScore("gan", "organ"));
-  assert.ok(fuzzyScore("PRICE", "price tracker") !== null, "case-insensitive");
+  assert.equal(fuzzyScore("xyz", "web app"), null);
+  assert.ok(fuzzyScore("wap", "web app") !== null);
+  assert.ok(fuzzyScore("app", "web app") > fuzzyScore("app", "the apple tree"));
+  assert.ok(fuzzyScore("her", "herd ops") > fuzzyScore("her", "other"));
+  assert.ok(fuzzyScore("WEB", "web app") !== null, "case-insensitive");
 });
 
 test("fuzzyFilter ranks and keeps only matches", () => {
-  const list = ["Turntable wiki page", "Price tracker spike", "Gantry ops API skeleton"];
-  assert.deepEqual(fuzzyFilter(list, "ops", (s) => s), ["Gantry ops API skeleton"]);
+  const list = ["Turntable wiki page", "Web app prototype", "Herd API skeleton"];
+  assert.deepEqual(fuzzyFilter(list, "api", (s) => s), ["Herd API skeleton"]);
   assert.deepEqual(fuzzyFilter(list, "", (s) => s), list);
   assert.equal(fuzzyFilter(list, "zzz", (s) => s).length, 0);
 });

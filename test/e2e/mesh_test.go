@@ -13,7 +13,7 @@ import (
 
 const (
 	network   = "herd-mesh_mesh"
-	remoteURL = "git://git-remote/gantry-ops.git"
+	remoteURL = "git://git-remote/herd.git"
 )
 
 var nodes = []string{"laptop", "devbox", "homelab"}

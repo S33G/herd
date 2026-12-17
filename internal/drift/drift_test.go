@@ -11,13 +11,13 @@ import (
 var at = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 
 func TestKeyMatchesTheSameRemoteWrittenDifferently(t *testing.T) {
-	want := "github.com/acme/gantry-ops"
+	want := "github.com/acme/herd"
 	for _, remote := range []string{
-		"git@github.com:acme/gantry-ops.git",
-		"https://github.com/acme/gantry-ops",
-		"https://user@GitHub.com/acme/gantry-ops.git/",
-		"ssh://git@github.com/acme/gantry-ops.git",
-		"ssh://git@github.com:22/acme/gantry-ops.git",
+		"git@github.com:acme/herd.git",
+		"https://github.com/acme/herd",
+		"https://user@GitHub.com/acme/herd.git/",
+		"ssh://git@github.com/acme/herd.git",
+		"ssh://git@github.com:22/acme/herd.git",
 	} {
 		if got := drift.Key(remote, "/x"); got != want {
 			t.Errorf("Key(%q) = %q", remote, got)

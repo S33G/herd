@@ -23,7 +23,7 @@ func TestACommitOnANamedBranchTouchesAndLinksTheTask(t *testing.T) {
 	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API skeleton"})
 	_, _ = r.core.Move(ctx, it.ShortID(), lifecycle.Moving, "")
 	r.clock.Advance(70 * time.Hour)
-	got, err := r.core.Record(ctx, commitOn("/code/gantry", "feat/ops-api-skeleton", r.clock.Now()))
+	got, err := r.core.Record(ctx, commitOn("/code/herd", "feat/ops-api-skeleton", r.clock.Now()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestACommitOnANamedBranchTouchesAndLinksTheTask(t *testing.T) {
 		t.Fatalf("recorded = %+v", got)
 	}
 	linked, _ := r.core.Get(ctx, it.ShortID())
-	if linked.Links["branch"] != "feat/ops-api-skeleton" || linked.Links["repo"] != "/code/gantry" {
+	if linked.Links["branch"] != "feat/ops-api-skeleton" || linked.Links["repo"] != "/code/herd" {
 		t.Fatalf("links = %v", linked.Links)
 	}
 	// The commit counts as activity, so the sweep leaves it alone.
@@ -44,8 +44,8 @@ func TestACommitOnANamedBranchTouchesAndLinksTheTask(t *testing.T) {
 func TestAutomaticLinksNeverReplaceHandMadeOnes(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API skeleton", Links: map[string]string{"repo": "/code/gantry", "branch": "mine"}})
-	_, _ = r.core.Record(ctx, commitOn("/code/gantry", "spike-ops-api-skeleton", r.clock.Now()))
+	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops API skeleton", Links: map[string]string{"repo": "/code/herd", "branch": "mine"}})
+	_, _ = r.core.Record(ctx, commitOn("/code/herd", "spike-ops-api-skeleton", r.clock.Now()))
 	got, _ := r.core.Get(ctx, it.ShortID())
 	if got.Links["branch"] != "mine" {
 		t.Fatalf("hand-made branch link replaced: %v", got.Links)
@@ -139,10 +139,10 @@ type repoStore struct {
 func (s repoStore) RepoOf(ulid.ULID) string { return s.repo }
 
 func TestATaskInARepoFolderGetsThatRepoBranchWork(t *testing.T) {
-	r := newRigWith(t, func(o *core.Options) { o.Store = repoStore{Dir: o.Store.(*fsstore.Dir), repo: "/code/gantry"} })
+	r := newRigWith(t, func(o *core.Options) { o.Store = repoStore{Dir: o.Store.(*fsstore.Dir), repo: "/code/herd"} })
 	ctx := t.Context()
 	it, _ := r.core.Add(ctx, core.AddRequest{Title: "Ops", Links: map[string]string{"branch": "feat/ops"}})
-	got, err := r.core.Record(ctx, commitOn("/code/gantry", "feat/ops", r.clock.Now()))
+	got, err := r.core.Record(ctx, commitOn("/code/herd", "feat/ops", r.clock.Now()))
 	if err != nil || got.Item == nil || got.Item.ID != it.ID || got.Rule != linker.BranchLink {
 		t.Fatalf("recorded = %+v, %v", got, err)
 	}

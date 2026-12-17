@@ -172,11 +172,8 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 	fillLink(&fresh, "repo", d.repo)
 	fillLink(&fresh, "branch", d.branch)
 	fillLink(&fresh, "url", d.url)
-	it, err := c.Add(ctx, AddRequest{Type: d.typ, Title: d.title, Body: d.body, Parent: d.parent, Links: fresh.Links, Origin: d.origin})
-	if err != nil {
-		return Reported{}, err
-	}
-	if it, err = c.Update(ctx, it.ID.String(), func(i *item.Item) error {
+	req := AddRequest{Type: d.typ, Title: d.title, Body: d.body, Parent: d.parent, Links: fresh.Links, Origin: d.origin}
+	it, err := c.add(ctx, req, func(i *item.Item) {
 		i.Author = author
 		if i.Type == item.Task {
 			i.State = lifecycle.Planned
@@ -184,8 +181,8 @@ func (c *Core) upsert(ctx context.Context, tool, key string, d draft) (Reported,
 				i.State = d.state
 			}
 		}
-		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return Reported{}, err
 	}
 	if d.autoKey != "" {

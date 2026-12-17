@@ -61,7 +61,7 @@ func newClient(t *testing.T) *api.Client {
 func TestAddGetAndList(t *testing.T) {
 	c := newClient(t)
 	ctx := t.Context()
-	it, err := c.Add(ctx, api.AddRequest{Title: "Price tracker spike", Spaces: []string{"personal"}})
+	it, err := c.Add(ctx, api.AddRequest{Title: "Web app prototype", Spaces: []string{"personal"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +209,8 @@ func TestEditUndoAndBoard(t *testing.T) {
 	ctx := t.Context()
 	it, _ := c.Add(ctx, api.AddRequest{Title: "first", Spaces: []string{"work"}})
 	title, pinned := "renamed", true
-	got, err := c.Edit(ctx, it.ShortID, api.EditRequest{Title: &title, Pinned: &pinned, Links: map[string]string{"repo": "gantry-ops"}})
-	if err != nil || got.Title != "renamed" || !got.Pinned || got.Links["repo"] != "gantry-ops" {
+	got, err := c.Edit(ctx, it.ShortID, api.EditRequest{Title: &title, Pinned: &pinned, Links: map[string]string{"repo": "herd"}})
+	if err != nil || got.Title != "renamed" || !got.Pinned || got.Links["repo"] != "herd" {
 		t.Fatalf("edit: %+v, %v", got, err)
 	}
 	if _, err := c.Move(ctx, it.ShortID, "moving", ""); err != nil {

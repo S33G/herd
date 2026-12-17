@@ -12,7 +12,7 @@ func TestWorkAndStateLogsAreReadByWindow(t *testing.T) {
 	ctx := t.Context()
 	day := 24 * time.Hour
 	work := []state.Work{
-		{At: t0, Item: "a", Repo: "/code/gantry", Kind: "commit", Added: 10, Removed: 2},
+		{At: t0, Item: "a", Repo: "/code/herd", Kind: "commit", Added: 10, Removed: 2},
 		{At: t0.Add(day), Item: "", Repo: "/code/x", Kind: "commit", Added: 1},
 		{At: t0.Add(2 * day), Item: "a", Kind: "session", Tool: "claude-code", Tokens: 5000},
 	}

@@ -18,7 +18,7 @@ func TestEditChangesOnlyWhatIsGiven(t *testing.T) {
 	got, err := r.core.Edit(ctx, it.ShortID(), core.EditRequest{
 		Title:        ptr("new"),
 		Spaces:       ptr([]string{"work"}),
-		Links:        map[string]string{"repo": "gantry-ops", "branch": "feat/x"},
+		Links:        map[string]string{"repo": "herd", "branch": "feat/x"},
 		DoingTimeout: ptr("4h"),
 		Pinned:       ptr(true),
 	})
@@ -30,7 +30,7 @@ func TestEditChangesOnlyWhatIsGiven(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	got, _ = r.core.Edit(ctx, it.ShortID(), core.EditRequest{Links: map[string]string{"branch": ""}})
-	if _, ok := got.Links["branch"]; ok || got.Links["repo"] != "gantry-ops" {
+	if _, ok := got.Links["branch"]; ok || got.Links["repo"] != "herd" {
 		t.Fatalf("an empty link value should remove it: %v", got.Links)
 	}
 }

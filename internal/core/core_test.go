@@ -57,7 +57,7 @@ func newRigWith(t *testing.T, tweak func(*core.Options)) rig {
 
 func TestAddCreatesACapturedTaskOnDisk(t *testing.T) {
 	r := newRig(t)
-	it, err := r.core.Add(t.Context(), core.AddRequest{Title: "Price tracker spike", Spaces: []string{"personal"}})
+	it, err := r.core.Add(t.Context(), core.AddRequest{Title: "Web app prototype", Spaces: []string{"personal"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,8 +204,8 @@ func TestParentsAreItemsOrPaths(t *testing.T) {
 	if err != nil || child.Parent != epic.ID.String() {
 		t.Fatalf("item parent: %q, %v", child.Parent, err)
 	}
-	inDir, err := r.core.Add(t.Context(), core.AddRequest{Title: "in a folder", Parent: "~/code/gantry-ops"})
-	if err != nil || inDir.Parent != "~/code/gantry-ops" {
+	inDir, err := r.core.Add(t.Context(), core.AddRequest{Title: "in a folder", Parent: "~/code/herd"})
+	if err != nil || inDir.Parent != "~/code/herd" {
 		t.Fatalf("path parent: %q, %v", inDir.Parent, err)
 	}
 	if _, err := r.core.Add(t.Context(), core.AddRequest{Title: "orphan", Parent: "zzzz"}); err == nil {
@@ -228,11 +228,11 @@ func TestSpacesAreInheritedUnlessGiven(t *testing.T) {
 	if len(child.Spaces) != 1 || child.Spaces[0] != "org-a" {
 		t.Errorf("from parent item: %v", child.Spaces)
 	}
-	inFolder, _ := r.core.Add(ctx, core.AddRequest{Title: "in folder", Parent: "/code/work/gantry"})
+	inFolder, _ := r.core.Add(ctx, core.AddRequest{Title: "in folder", Parent: "/code/work/herd"})
 	if len(inFolder.Spaces) != 1 || inFolder.Spaces[0] != "work" {
 		t.Errorf("from folder: %v", inFolder.Spaces)
 	}
-	inRepo, _ := r.core.Add(ctx, core.AddRequest{Title: "in repo", Links: map[string]string{"repo": "/code/work/gantry"}})
+	inRepo, _ := r.core.Add(ctx, core.AddRequest{Title: "in repo", Links: map[string]string{"repo": "/code/work/herd"}})
 	if len(inRepo.Spaces) != 1 || inRepo.Spaces[0] != "work" {
 		t.Errorf("from repo link: %v", inRepo.Spaces)
 	}

@@ -41,9 +41,9 @@ func TestCaptureMakesAFreeNoteFromTheFirstLine(t *testing.T) {
 func TestPromoteFileAndClear(t *testing.T) {
 	r := captureRig(t)
 	ctx := t.Context()
-	task, _ := r.core.Add(ctx, core.AddRequest{Title: "Gantry ops API"})
+	task, _ := r.core.Add(ctx, core.AddRequest{Title: "Herd API"})
 
-	idea, _ := r.core.Capture(ctx, "Price tracker spike")
+	idea, _ := r.core.Capture(ctx, "Web app prototype")
 	promoted, err := r.core.Promote(ctx, idea.ShortID())
 	if err != nil || promoted.Type != item.Task || promoted.State != lifecycle.Captured || promoted.ID != idea.ID {
 		t.Fatalf("promote: %+v, %v", promoted, err)

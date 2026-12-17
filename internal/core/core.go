@@ -314,6 +314,11 @@ type AddRequest struct {
 
 // Add creates an item.
 func (c *Core) Add(ctx context.Context, r AddRequest) (item.Item, error) {
+	return c.add(ctx, r, nil)
+}
+
+// add lets internal sources initialise metadata before the item becomes visible.
+func (c *Core) add(ctx context.Context, r AddRequest, initialise func(*item.Item)) (item.Item, error) {
 	title := strings.TrimSpace(r.Title)
 	if title == "" {
 		return item.Item{}, errors.New("a title is required")
@@ -341,6 +346,9 @@ func (c *Core) Add(ctx context.Context, r AddRequest) (item.Item, error) {
 	it.Body, it.Spaces, it.Tags, it.Origin, it.Parent = r.Body, r.Spaces, r.Tags, r.Origin, parent
 	if len(r.Links) > 0 {
 		it.Links = r.Links
+	}
+	if initialise != nil {
+		initialise(&it)
 	}
 	if err := it.Validate(); err != nil {
 		return item.Item{}, err

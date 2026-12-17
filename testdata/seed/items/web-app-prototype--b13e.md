@@ -1,11 +1,11 @@
 ---
 id: 01M68MPSE0E0BTABCXNDV1B13E
 type: task
-title: Price tracker spike
+title: Web app prototype
 state: needs_you
 spaces: [personal]
 links:
-  repo: price-tracker
+  repo: web-app
   branch: spike/scraper
 origin: manual
 author: you

@@ -16,14 +16,14 @@ import (
 const canonical = `---
 id: 01JFZ6Q8X4M2N7P3R5T7V9W1Y3
 type: task
-title: Gantry ops API skeleton
+title: Herd API skeleton
 state: moving # set by the board
 spaces: [work]
-parent: ~/work/gantry-ops
+parent: ~/work/herd
 links:
-  repo: git@example.com:me/gantry-ops.git
+  repo: git@example.com:me/herd.git
   branch: feature/ops-api
-  worktree: ~/work/gantry-ops-wt/ops-api
+  worktree: ~/work/herd-wt/ops-api
 origin: manual
 author: you
 created: 2026-12-14T09:12:00Z
@@ -67,10 +67,10 @@ func TestParseReadsKnownFields(t *testing.T) {
 	checks := []struct{ name, got, want string }{
 		{"id", it.ID.String(), "01JFZ6Q8X4M2N7P3R5T7V9W1Y3"},
 		{"type", string(it.Type), "task"},
-		{"title", it.Title, "Gantry ops API skeleton"},
+		{"title", it.Title, "Herd API skeleton"},
 		{"state", string(it.State), "moving"},
-		{"parent", it.Parent, "~/work/gantry-ops"},
-		{"repo", it.Links["repo"], "git@example.com:me/gantry-ops.git"},
+		{"parent", it.Parent, "~/work/herd"},
+		{"repo", it.Links["repo"], "git@example.com:me/herd.git"},
 		{"branch", it.Links["branch"], "feature/ops-api"},
 		{"origin", string(it.Origin), "manual"},
 		{"author", it.Author, "you"},
@@ -155,7 +155,7 @@ func TestBodyIsKeptExactly(t *testing.T) {
 func TestParseAcceptsWindowsLineEndings(t *testing.T) {
 	crlf := strings.ReplaceAll(canonical, "\n", "\r\n")
 	it := mustParse(t, crlf)
-	if it.Title != "Gantry ops API skeleton" {
+	if it.Title != "Herd API skeleton" {
 		t.Fatalf("title = %q", it.Title)
 	}
 	if strings.Contains(it.Body, "\r") {
@@ -200,7 +200,7 @@ func TestParseErrors(t *testing.T) {
 
 func TestNewTask(t *testing.T) {
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-	it, err := item.New(clock.NewFake(now), bytes.NewReader(make([]byte, 64)), item.Task, "Price tracker spike")
+	it, err := item.New(clock.NewFake(now), bytes.NewReader(make([]byte, 64)), item.Task, "Web app prototype")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestValidate(t *testing.T) {
 func TestFileName(t *testing.T) {
 	it := mustParse(t, canonical)
 	tests := map[string]string{
-		"Gantry ops API skeleton":        "gantry-ops-api-skeleton--w1y3.md",
+		"Herd API skeleton":              "herd-api-skeleton--w1y3.md",
 		"Pokémon card valuation idea!":   "pokémon-card-valuation-idea--w1y3.md",
 		"  ../../etc/passwd  ":           "etc-passwd--w1y3.md",
 		"":                               "untitled--w1y3.md",

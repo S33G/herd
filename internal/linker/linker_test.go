@@ -16,11 +16,11 @@ func task(title string, st lifecycle.State, links map[string]string) item.Item {
 }
 
 func TestRulesApplyInOrder(t *testing.T) {
-	const repo = "/code/gantry-ops"
+	const repo = "/code/herd"
 	trailer := task("trailer target", lifecycle.Planned, nil)
 	branchLinked := task("branch linked", lifecycle.Captured, map[string]string{"repo": repo, "branch": "feat/api"})
 	named := task("API skeleton", lifecycle.Planned, nil)
-	inWorktree := task("worktree task", lifecycle.Planned, map[string]string{"worktree": "/code/gantry-ops-wt"})
+	inWorktree := task("worktree task", lifecycle.Planned, map[string]string{"worktree": "/code/herd-wt"})
 	focus := task("the one in doing", lifecycle.Moving, map[string]string{"repo": repo})
 	otherRepo := task("other repo doing", lifecycle.Moving, map[string]string{"repo": "/code/other"})
 	note := item.Item{ID: ulid.Make(), Type: item.Note, Title: "a note", Links: map[string]string{"repo": repo, "branch": "feat/api"}}
@@ -37,8 +37,8 @@ func TestRulesApplyInOrder(t *testing.T) {
 		{"branch link", contract.Event{Repo: repo, Branch: "feat/api"}, branchLinked, linker.BranchLink},
 		{"branch named after short id", contract.Event{Repo: repo, Branch: "spike-" + named.ShortID()}, named, linker.BranchName},
 		{"branch named after slug", contract.Event{Repo: repo, Branch: "api-skeleton"}, named, linker.BranchName},
-		{"worktree", contract.Event{Repo: repo, Branch: "x", Worktree: "/code/gantry-ops-wt"}, inWorktree, linker.Worktree},
-		{"path inside a linked worktree", contract.Event{Path: "/code/gantry-ops-wt/main.go"}, inWorktree, linker.Worktree},
+		{"worktree", contract.Event{Repo: repo, Branch: "x", Worktree: "/code/herd-wt"}, inWorktree, linker.Worktree},
+		{"path inside a linked worktree", contract.Event{Path: "/code/herd-wt/main.go"}, inWorktree, linker.Worktree},
 		{"repo focus", contract.Event{Repo: repo, Branch: "fix/typo"}, focus, linker.RepoFocus},
 	}
 	for _, tc := range cases {
@@ -94,14 +94,14 @@ func TestRepoFocusSkipsATaskOnAnotherBranch(t *testing.T) {
 }
 
 func TestATaskInARepoFolderBelongsToThatRepo(t *testing.T) {
-	const repo = "/code/gantry"
+	const repo = "/code/herd"
 	onBranch := task("on a branch", lifecycle.Captured, map[string]string{"branch": "feat/api"})
 	focus := task("the one in doing", lifecycle.Moving, nil)
 	repoOf := func(it item.Item) string {
 		if it.Links["repo"] != "" {
 			return it.Links["repo"]
 		}
-		return repo // both live in /code/gantry/.herd/plans
+		return repo // both live in /code/herd/.herd/plans
 	}
 	tasks := []item.Item{onBranch, focus}
 	if got, rule, ok := linker.LinkWith(contract.Event{Repo: repo, Branch: "feat/api"}, tasks, repoOf); !ok || got.ID != onBranch.ID || rule != linker.BranchLink {

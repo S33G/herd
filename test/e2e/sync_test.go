@@ -85,7 +85,7 @@ func setBody(t *testing.T, node, ref, body string) {
 
 func gitOn(t *testing.T, node string, args ...string) {
 	t.Helper()
-	full := append([]string{"git", "-C", "/home/herd/code/gantry-ops", "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "commit.gpgsign=false"}, args...)
+	full := append([]string{"git", "-C", "/home/herd/code/herd", "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "-c", "commit.gpgsign=false"}, args...)
 	if out, err := onNode(t, node, full...); err != nil {
 		t.Fatalf("%s: %s: %v\n%s", node, strings.Join(args, " "), err, out)
 	}
@@ -120,15 +120,15 @@ func TestANudgeAnsweredOnOneNodeIsAnsweredOnEvery(t *testing.T) {
 func TestTheSameRepoOnThreeMachines(t *testing.T) {
 	t.Cleanup(func() {
 		for _, n := range []string{"laptop", "devbox"} {
-			_, _ = onNode(t, n, "git", "-C", "/home/herd/code/gantry-ops", "reset", "-q", "--hard", "origin/main")
+			_, _ = onNode(t, n, "git", "-C", "/home/herd/code/herd", "reset", "-q", "--hard", "origin/main")
 		}
 	})
 
-	eventually(t, driftWait, "copies match", shows(t, "homelab", []string{"drift"}, "gantry-ops  Duplicate, in sync"))
+	eventually(t, driftWait, "copies match", shows(t, "homelab", []string{"drift"}, "herd  Duplicate, in sync"))
 
 	gitOn(t, "laptop", "commit", "-q", "--allow-empty", "-m", "laptop work")
 	eventually(t, driftWait, "laptop is ahead", shows(t, "homelab", []string{"drift"},
-		"gantry-ops  laptop ahead by 1 commit (1 unpushed) on main, devbox and homelab behind"))
+		"herd  laptop ahead by 1 commit (1 unpushed) on main, devbox and homelab behind"))
 
 	gitOn(t, "devbox", "commit", "-q", "--allow-empty", "-m", "devbox work")
 	eventually(t, driftWait, "laptop and devbox diverged", shows(t, "homelab", []string{"drift"}, "diverged on main between"))

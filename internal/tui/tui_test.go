@@ -55,7 +55,7 @@ func (f *fake) Resume(_ context.Context, ref string) (api.Resume, error) {
 	f.call("resume", ref)
 	return api.Resume{
 		Task: api.Item{ShortID: ref, Title: "Some task"}, Breadcrumb: "routes half done",
-		Repo: "/home/me/code/gantry", Branch: "feat/ops", Worktree: "/home/me/worktrees/gantry-ops",
+		Repo: "/home/me/code/herd", Branch: "feat/ops", Worktree: "/home/me/worktrees/herd-api",
 		Commits: []api.Commit{{Hash: "abcdef1234", Subject: "routes"}}, Changes: []api.Change{{Code: "M", Path: "api/routes.go"}},
 	}, nil
 }
@@ -125,7 +125,7 @@ func (f *fake) File(_ context.Context, ref, parent string) (api.Item, error) {
 func (f *fake) Recap(_ context.Context, o api.RecapOptions) (api.Recap, error) {
 	f.call("recap", o.By)
 	return api.Recap{
-		From: time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), By: recap.By(o.By), Wins: []string{"Turntable wiki page"},
+		From: time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), By: recap.By(o.By), Wins: []string{"Write project docs"},
 		Rows: []recap.Row{{Name: "turntable", Moved: 1, Done: 1}}, Total: recap.Row{Name: "Total", Moved: 1, Done: 1},
 	}, nil
 }
@@ -291,12 +291,12 @@ func seeded() *fake {
 	}
 	f := &fake{events: make(chan api.Event, 8), active: map[string]time.Time{}}
 	f.items = []api.Item{
-		task("A1B2", "Gantry ops API skeleton", "moving", "work"),
-		task("C3D4", "Price tracker spike", "needs_you", "personal"),
+		task("A1B2", "Herd API skeleton", "moving", "work"),
+		task("C3D4", "Web app prototype", "needs_you", "personal"),
 		task("E5F6", "Home lab LLM benchmark plan", "going_cold", "personal"),
 		task("G7H8", "Try the new terminal font", "captured", "personal"),
 		task("J9K0", "Card valuation idea", "parked", "personal"),
-		task("M1N2", "Turntable wiki page", "done", "personal"),
+		task("M1N2", "Write project docs", "done", "personal"),
 		task("P1Q2", "Cache layer plan", "planned", "work"),
 		{ID: "01KNOTE1", ShortID: "OTE1", Type: "note", Title: "Ferry timetable scraper?"},
 		{ID: "01KNOTE2", ShortID: "OTE2", Type: "note", Title: "Rate limit is 60/min", Parent: "01KA1B2"},
@@ -450,12 +450,12 @@ func TestBoardFitsOneScreen(t *testing.T) {
 func TestSpaceFilter(t *testing.T) {
 	m := start(t, seeded(), tui.Options{Space: "work"})
 	s := screen(m)
-	if !strings.Contains(s, "Gantry ops API skeleton") || strings.Contains(s, "Price tracker spike") || !strings.Contains(s, "work") {
+	if !strings.Contains(s, "Herd API skeleton") || strings.Contains(s, "Web app prototype") || !strings.Contains(s, "work") {
 		t.Fatalf("space filter:\n%s", s)
 	}
 	// "s" cycles through spaces, ending at All.
 	m = run(t, m, key("s"))
-	if !strings.Contains(screen(m), "Price tracker spike") {
+	if !strings.Contains(screen(m), "Web app prototype") {
 		t.Fatalf("after cycling:\n%s", screen(m))
 	}
 }
@@ -555,11 +555,11 @@ func TestSearch(t *testing.T) {
 	m = run(t, m, typed("ferry")...)
 	m = run(t, m, key("enter"))
 	s := screen(m)
-	if !strings.Contains(s, "Ferry timetable scraper?") || strings.Contains(s, "Gantry ops") {
+	if !strings.Contains(s, "Ferry timetable scraper?") || strings.Contains(s, "Herd") {
 		t.Fatalf("search results:\n%s", s)
 	}
 	m = run(t, m, key("esc"))
-	if !strings.Contains(screen(m), "Gantry ops") {
+	if !strings.Contains(screen(m), "Herd") {
 		t.Fatal("esc didn't return to the board")
 	}
 }
@@ -651,9 +651,9 @@ func TestInboxActionsOnTheNotesScreen(t *testing.T) {
 func TestNudgeLineAndAnswers(t *testing.T) {
 	f := seeded()
 	f.nudge = &api.Nudge{
-		Kind: "going_cold", Question: "Price tracker has gone cold, quiet for 20 days. Keep going, park it, or let it go?",
+		Kind: "going_cold", Question: "Web app has gone cold, quiet for 20 days. Keep going, park it, or let it go?",
 		Answers: []string{"keep", "park", "drop", "snooze", "later"},
-		Item:    api.Item{ShortID: "PRCE", Title: "Price tracker"},
+		Item:    api.Item{ShortID: "PRCE", Title: "Web app"},
 	}
 	m := start(t, f, tui.Options{Clock: clock.NewFake(now)})
 	golden(t, "nudge", screen(m))
@@ -693,11 +693,11 @@ func TestNudgeLineAndAnswers(t *testing.T) {
 func TestTimeboxCountdownAndKeys(t *testing.T) {
 	f := seeded()
 	f.boxes = []api.Timebox{{
-		Item: api.Item{ShortID: "OPS1", Title: "Gantry ops API"}, Running: true,
+		Item: api.Item{ShortID: "OPS1", Title: "Herd API"}, Running: true,
 		BudgetSeconds: 25 * 60, RemainingSeconds: 25 * 60, EndsAt: now.Add(24*time.Minute + 13*time.Second),
 	}}
 	m := start(t, f, tui.Options{})
-	if !strings.Contains(screen(m), "⏱ 24:13 Gantry ops API") {
+	if !strings.Contains(screen(m), "⏱ 24:13 Herd API") {
 		t.Fatalf("no countdown:\n%s", screen(m))
 	}
 	run(t, m, key("B"))
@@ -760,7 +760,7 @@ func TestRecapPanel(t *testing.T) {
 	m := start(t, f, tui.Options{})
 	m = run(t, m, key("R"))
 	s := screen(m)
-	if f.calls["recap"] != "project" || !strings.Contains(s, "# Week of 7 Dec 2026") || !strings.Contains(s, "Turntable wiki page") {
+	if f.calls["recap"] != "project" || !strings.Contains(s, "# Week of 7 Dec 2026") || !strings.Contains(s, "Write project docs") {
 		t.Fatalf("recap panel (%v):\n%s", f.calls, s)
 	}
 	m = run(t, m, key("g"))
@@ -917,7 +917,7 @@ func TestDriftLineOnTheBoard(t *testing.T) {
 	f := seeded()
 	f.drift = []api.DriftWarning{
 		{Name: "herd-core", State: "ahead", Summary: "laptop ahead by 3 commits on main, devbox behind"},
-		{Name: "gantry-ops", State: "level", Summary: "Duplicate, in sync"},
+		{Name: "herd", State: "level", Summary: "Duplicate, in sync"},
 	}
 	got := screen(start(t, f, tui.Options{}))
 	if !strings.Contains(got, "Across machines  herd-core: laptop ahead by 3 commits on main, devbox behind  +1 more") {
@@ -938,7 +938,7 @@ func (f *fake) Repos(context.Context) ([]api.Repo, error) {
 func TestWatchedReposLineOnTheBoard(t *testing.T) {
 	f := seeded()
 	f.repos = []api.Repo{
-		{Path: "/home/me/code/gantry", FirstSeen: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), Baseline: true},
+		{Path: "/home/me/code/herd", FirstSeen: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), Baseline: true},
 		{Path: "/home/me/code/herd", FirstSeen: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)},
 		{Path: "/home/me/code/chop", FirstSeen: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), Baseline: true},
 		{Path: "/home/me/code/macback", FirstSeen: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC), Baseline: true},
@@ -965,12 +965,12 @@ func TestHelpIsGroupedAndFits80x24(t *testing.T) {
 
 func TestBoardGroupsByProjectWithShortPaths(t *testing.T) {
 	f := seeded()
-	f.items[0].Links = map[string]string{"repo": "/home/me/code/gantry", "branch": "feat/ops-api"}
-	f.items[1].Links = map[string]string{"repo": "/home/me/code/price-tracker"}
+	f.items[0].Links = map[string]string{"repo": "/home/me/code/herd", "branch": "feat/ops-api"}
+	f.items[1].Links = map[string]string{"repo": "/home/me/code/web-app"}
 	f.items[2].Links = map[string]string{"repo": "/home/me/code/llm-bench"}
 	m := start(t, f, tui.Options{Home: "/home/me"})
 	s := screen(m)
-	for _, want := range []string{"gantry", "~/code/gantry", "price-tracker", "~/code/price-tracker", "llm-bench", "General"} {
+	for _, want := range []string{"herd", "~/code/herd", "web-app", "~/code/web-app", "llm-bench", "General"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board lacks %q:\n%s", want, s)
 		}
@@ -978,7 +978,7 @@ func TestBoardGroupsByProjectWithShortPaths(t *testing.T) {
 	// Resume view should show shortened project and worktree paths.
 	m = run(t, m, key("r"))
 	rs := screen(m)
-	if !strings.Contains(rs, "~/code/gantry") || !strings.Contains(rs, "~/worktrees/gantry-ops") {
+	if !strings.Contains(rs, "~/code/herd") || !strings.Contains(rs, "~/worktrees/herd-api") {
 		t.Errorf("resume view lacks shortened paths:\n%s", rs)
 	}
 	m = run(t, m, key("esc"))
@@ -986,7 +986,7 @@ func TestBoardGroupsByProjectWithShortPaths(t *testing.T) {
 	// Plans screen groups by project with short path and branch.
 	m = run(t, m, key("2"))
 	ps := screen(m)
-	for _, want := range []string{"gantry", "~/code/gantry", "feat/ops-api", "General"} {
+	for _, want := range []string{"herd", "~/code/herd", "feat/ops-api", "General"} {
 		if !strings.Contains(ps, want) {
 			t.Errorf("plans screen lacks %q:\n%s", want, ps)
 		}
@@ -995,7 +995,7 @@ func TestBoardGroupsByProjectWithShortPaths(t *testing.T) {
 	// Notes screen shows parent task's shortened repo path.
 	m = run(t, m, key("3"))
 	ns := screen(m)
-	if !strings.Contains(ns, "~/code/gantry") {
+	if !strings.Contains(ns, "~/code/herd") {
 		t.Errorf("notes screen lacks parent repo path:\n%s", ns)
 	}
 
@@ -1004,7 +1004,7 @@ func TestBoardGroupsByProjectWithShortPaths(t *testing.T) {
 	m = run(t, m, typed("Rate")...)
 	m = run(t, m, key("enter"))
 	ss := screen(m)
-	if !strings.Contains(ss, "~/code/gantry") {
+	if !strings.Contains(ss, "~/code/herd") {
 		t.Errorf("search screen lacks inherited parent repo path:\n%s", ss)
 	}
 }

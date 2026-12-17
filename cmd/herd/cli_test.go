@@ -86,7 +86,7 @@ func TestStatusWithoutADaemonSaysHowToStartOne(t *testing.T) {
 func TestAddListShowMoveDropSearch(t *testing.T) {
 	home := withDaemon(t)
 
-	out, errOut, code := herd(t, home, "add", "--space", "personal", "--tag", "spike", "Price", "tracker", "spike")
+	out, errOut, code := herd(t, home, "add", "--space", "personal", "--tag", "spike", "Web", "app", "prototype")
 	if code != 0 {
 		t.Fatalf("add: %d %s", code, errOut)
 	}
@@ -99,7 +99,7 @@ func TestAddListShowMoveDropSearch(t *testing.T) {
 	}
 
 	out, _, _ = herd(t, home, "ls")
-	if !strings.Contains(out, "Price tracker spike") || !strings.Contains(out, "captured") || strings.Contains(out, "ferry") {
+	if !strings.Contains(out, "Web app prototype") || !strings.Contains(out, "captured") || strings.Contains(out, "ferry") {
 		t.Fatalf("ls (tasks by default):\n%s", out)
 	}
 	out, _, _ = herd(t, home, "ls", "--notes")
@@ -108,7 +108,7 @@ func TestAddListShowMoveDropSearch(t *testing.T) {
 	}
 
 	out, _, code = herd(t, home, "show", short)
-	if code != 0 || !strings.Contains(out, "title: Price tracker spike") || !strings.Contains(out, "spaces: personal") {
+	if code != 0 || !strings.Contains(out, "title: Web app prototype") || !strings.Contains(out, "spaces: personal") {
 		t.Fatalf("show:\n%s", out)
 	}
 
@@ -119,8 +119,8 @@ func TestAddListShowMoveDropSearch(t *testing.T) {
 		t.Fatalf("bad move: %d %s", code, errOut)
 	}
 
-	out, _, _ = herd(t, home, "search", "track")
-	if !strings.Contains(out, "Price tracker spike") {
+	out, _, _ = herd(t, home, "search", "proto")
+	if !strings.Contains(out, "Web app prototype") {
 		t.Fatalf("search:\n%s", out)
 	}
 
@@ -200,14 +200,14 @@ func TestEditLinkPinBoardAndToday(t *testing.T) {
 	out, _, _ := herd(t, home, "add", "--space", "work", "API skeleton")
 	short := strings.Fields(out)[0]
 
-	if _, errOut, code := herd(t, home, "edit", short, "--title", "Gantry API skeleton", "--timeout", "4h", "--pin"); code != 0 {
+	if _, errOut, code := herd(t, home, "edit", short, "--title", "Herd API skeleton", "--timeout", "4h", "--pin"); code != 0 {
 		t.Fatalf("edit: %s", errOut)
 	}
-	if _, errOut, code := herd(t, home, "link", short, "repo=gantry-ops", "branch=feat/api"); code != 0 {
+	if _, errOut, code := herd(t, home, "link", short, "repo=herd", "branch=feat/api"); code != 0 {
 		t.Fatalf("link: %s", errOut)
 	}
 	out, _, _ = herd(t, home, "show", short)
-	for _, want := range []string{"title: Gantry API skeleton", "repo: gantry-ops", "branch: feat/api"} {
+	for _, want := range []string{"title: Herd API skeleton", "repo: herd", "branch: feat/api"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show lacks %q:\n%s", want, out)
 		}
@@ -218,11 +218,11 @@ func TestEditLinkPinBoardAndToday(t *testing.T) {
 
 	_, _, _ = herd(t, home, "move", short, "moving")
 	out, _, _ = herd(t, home, "board")
-	if !strings.Contains(out, "DOING") || !strings.Contains(out, "Gantry API skeleton") {
+	if !strings.Contains(out, "DOING") || !strings.Contains(out, "Herd API skeleton") {
 		t.Fatalf("board:\n%s", out)
 	}
 	out, _, _ = herd(t, home, "today")
-	if !strings.Contains(out, "Gantry API skeleton") {
+	if !strings.Contains(out, "Herd API skeleton") {
 		t.Fatalf("today:\n%s", out)
 	}
 	if _, errOut, code := herd(t, home, "undo", short); code != 1 || !strings.Contains(errOut, "nothing to undo") {
@@ -246,14 +246,14 @@ func TestProjectPathsInCLIViews(t *testing.T) {
 	userHome := t.TempDir()
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)
-	repo := filepath.Join(userHome, "code", "gantry")
+	repo := filepath.Join(userHome, "code", "herd")
 
 	home := withDaemon(t)
 	out, _, _ := herd(t, home, "add", "--space", "work", "API skeleton")
-	gantryID := strings.Fields(out)[0]
-	_, _, _ = herd(t, home, "link", gantryID, "repo="+repo)
-	_, _, _ = herd(t, home, "edit", gantryID, "--pin")
-	_, _, _ = herd(t, home, "move", gantryID, "moving")
+	herdID := strings.Fields(out)[0]
+	_, _, _ = herd(t, home, "link", herdID, "repo="+repo)
+	_, _, _ = herd(t, home, "edit", herdID, "--pin")
+	_, _, _ = herd(t, home, "move", herdID, "moving")
 
 	out, _, _ = herd(t, home, "add", "Standalone idea")
 	looseID := strings.Fields(out)[0]
@@ -263,7 +263,7 @@ func TestProjectPathsInCLIViews(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("board code %d", code)
 	}
-	for _, want := range []string{"gantry  ~/code/gantry", "API skeleton", "~/code/gantry"} {
+	for _, want := range []string{"herd  ~/code/herd", "API skeleton", "~/code/herd"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("board lacks %q:\n%s", want, out)
 		}
@@ -271,7 +271,7 @@ func TestProjectPathsInCLIViews(t *testing.T) {
 
 	// herd today shows the shortened path beside the task.
 	out, _, code = herd(t, home, "today")
-	if code != 0 || !strings.Contains(out, "~/code/gantry") {
+	if code != 0 || !strings.Contains(out, "~/code/herd") {
 		t.Fatalf("today (%d):\n%s", code, out)
 	}
 
@@ -280,28 +280,28 @@ func TestProjectPathsInCLIViews(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("ls code %d", code)
 	}
-	for _, want := range []string{"gantry  ~/code/gantry", "General", gantryID, looseID} {
+	for _, want := range []string{"herd  ~/code/herd", "General", herdID, looseID} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ls lacks %q:\n%s", want, out)
 		}
 	}
-	var sawGantryRow bool
+	var sawHerdRow bool
 	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "API skeleton") {
 			fields := strings.Fields(line)
-			if len(fields) == 0 || fields[0] != gantryID {
-				t.Errorf("ls row should begin with short id %q, got %q", gantryID, line)
+			if len(fields) == 0 || fields[0] != herdID {
+				t.Errorf("ls row should begin with short id %q, got %q", herdID, line)
 			}
-			sawGantryRow = true
+			sawHerdRow = true
 		}
 	}
-	if !sawGantryRow {
+	if !sawHerdRow {
 		t.Fatalf("ls missing API skeleton row:\n%s", out)
 	}
 
 	// herd search shows the project header with shortened path.
 	out, _, code = herd(t, home, "search", "skeleton")
-	if code != 0 || !strings.Contains(out, "gantry  ~/code/gantry") {
+	if code != 0 || !strings.Contains(out, "herd  ~/code/herd") {
 		t.Fatalf("search (%d):\n%s", code, out)
 	}
 }

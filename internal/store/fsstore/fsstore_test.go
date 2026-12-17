@@ -58,7 +58,7 @@ func files(t *testing.T, dir string) []string {
 func TestPutWritesOneReadableFileNamedAfterTheTitle(t *testing.T) {
 	dir := t.TempDir()
 	s := open(t, dir)
-	it := newTask(t, "Price tracker spike")
+	it := newTask(t, "Web app prototype")
 	if err := s.Put(t.Context(), it); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestPutWritesOneReadableFileNamedAfterTheTitle(t *testing.T) {
 		t.Fatalf("files = %v, want [%s]", got, it.FileName())
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, it.FileName()))
-	if !strings.Contains(string(data), "title: Price tracker spike") {
+	if !strings.Contains(string(data), "title: Web app prototype") {
 		t.Fatalf("file content:\n%s", data)
 	}
 }

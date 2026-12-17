@@ -28,8 +28,8 @@ func task(title, repo, author string, st lifecycle.State) item.Item {
 }
 
 func input() recap.Input {
-	api := task("Gantry ops API", "/code/gantry", "you", lifecycle.Done)
-	cache := task("Cache layer", "/code/gantry", "tool:claude-code", lifecycle.Moving)
+	api := task("Herd API", "/code/herd", "you", lifecycle.Done)
+	cache := task("Cache layer", "/code/herd", "tool:claude-code", lifecycle.Moving)
 	bench := task("LLM benchmark", "/code/lab", "you", lifecycle.GoingCold)
 	card := task("Card valuation idea", "", "you", lifecycle.Parked)
 	id := func(it item.Item) string { return it.ID.String() }
@@ -45,8 +45,8 @@ func input() recap.Input {
 			{At: from.Add(4 * day), Item: id(card), From: "captured", To: "parked"},
 		},
 		Work: []state.Work{
-			{At: from.Add(2 * time.Hour), Item: id(api), Repo: "/code/gantry", Kind: "commit", Added: 800, Removed: 200},
-			{At: from.Add(day), Item: id(cache), Repo: "/code/gantry", Kind: "session", Tool: "claude-code", Tokens: 1_200_000},
+			{At: from.Add(2 * time.Hour), Item: id(api), Repo: "/code/herd", Kind: "commit", Added: 800, Removed: 200},
+			{At: from.Add(day), Item: id(cache), Repo: "/code/herd", Kind: "session", Tool: "claude-code", Tokens: 1_200_000},
 			{At: from.Add(2 * day), Repo: "/code/lab", Kind: "commit", Added: 40, Removed: 15},
 		},
 		LooseEnds: 2,
@@ -55,7 +55,7 @@ func input() recap.Input {
 
 func TestBuildLeadsWithWinsAndGroupsByProject(t *testing.T) {
 	r := recap.Build(input(), recap.ByProject)
-	if len(r.Wins) != 1 || r.Wins[0] != "Gantry ops API" {
+	if len(r.Wins) != 1 || r.Wins[0] != "Herd API" {
 		t.Fatalf("wins = %v", r.Wins)
 	}
 	if len(r.LetGo) != 1 || r.LetGo[0] != "Card valuation idea (parked)" {
@@ -65,7 +65,7 @@ func TestBuildLeadsWithWinsAndGroupsByProject(t *testing.T) {
 		t.Fatalf("went cold = %v", r.WentCold)
 	}
 	want := []recap.Row{
-		{Name: "gantry", Moved: 2, Done: 1, Tokens: 1_200_000, Added: 800, Removed: 200},
+		{Name: "herd", Moved: 2, Done: 1, Tokens: 1_200_000, Added: 800, Removed: 200},
 		{Name: "lab", Moved: 1, Added: 40, Removed: 15},
 		{Name: "No project", Moved: 1},
 	}
@@ -104,14 +104,14 @@ func TestMarkdown(t *testing.T) {
 
 ## Wins
 
-- Gantry ops API
+- Herd API
 - Let go on purpose: Card valuation idea (parked)
 
 ## By project
 
 | Project | Plans moved | Done | Tokens | Lines +/- |
 | --- | --- | --- | --- | --- |
-| gantry | 2 | 1 | 1.2M | +800 / -200 |
+| herd | 2 | 1 | 1.2M | +800 / -200 |
 | lab | 1 | 0 | 0 | +40 / -15 |
 | No project | 1 | 0 | 0 | +0 / -0 |
 | **Total** | 4 | 1 | 1.2M | +840 / -215 |

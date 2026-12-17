@@ -1,7 +1,7 @@
 ---
 id: 01M5YB3XE0DHXYVX8HT55ZZ5GS
 type: task
-title: Turntable wiki page
+title: Write project docs
 state: done
 spaces: [work]
 origin: manual

@@ -96,9 +96,9 @@ func TestDiscoveryDoesNotCreateSetupTasks(t *testing.T) {
 	if pending, _ := r.core.AutoTasks(ctx); len(pending) != 0 {
 		t.Fatalf("the first scan recorded %v", pending)
 	}
-	found = append(found, "/code/gantry-ops")
+	found = append(found, "/code/herd")
 	scan, err := r.core.DiscoverRepos(ctx)
-	if err != nil || len(scan.Added) != 1 || scan.Added[0] != "/code/gantry-ops" {
+	if err != nil || len(scan.Added) != 1 || scan.Added[0] != "/code/herd" {
 		t.Fatalf("rescan = %+v, %v", scan, err)
 	}
 	if pending, err := r.core.AutoTasks(ctx); err != nil || len(pending) != 0 {

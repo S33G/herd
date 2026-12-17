@@ -21,8 +21,8 @@ func TestCapturePromoteFileClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	home = withDaemonAt(t, home)
-	out, errOut, code := herd(t, home, "capture", "Price", "tracker", "spike")
-	if code != 0 || !strings.Contains(out, "Price tracker spike") {
+	out, errOut, code := herd(t, home, "capture", "Web", "app", "prototype")
+	if code != 0 || !strings.Contains(out, "Web app prototype") {
 		t.Fatalf("capture: %d %q %q", code, out, errOut)
 	}
 	ref := strings.Fields(out)[0]

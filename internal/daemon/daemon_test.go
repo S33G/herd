@@ -149,7 +149,7 @@ func TestDaemonSweepsQuietDoingTasks(t *testing.T) {
 func TestDiscoveryFindsReposWhenSwitchedOn(t *testing.T) {
 	home := shortHome(t)
 	code := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(code, "gantry-ops", ".git"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(code, "herd", ".git"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	cfg := "modules:\n  discovery: true\nscan:\n  paths: [" + filepath.ToSlash(code) + "]\n"
@@ -166,7 +166,7 @@ func TestDiscoveryFindsReposWhenSwitchedOn(t *testing.T) {
 	deadline := time.After(5 * time.Second)
 	for {
 		repos, _ := c.Repos(t.Context())
-		if len(repos) == 1 && repos[0].Path == filepath.Join(code, "gantry-ops") && repos[0].Baseline {
+		if len(repos) == 1 && repos[0].Path == filepath.Join(code, "herd") && repos[0].Baseline {
 			return
 		}
 		select {

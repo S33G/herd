@@ -45,9 +45,9 @@ services:
         set -e
         apk add --no-cache git git-daemon >/dev/null
         mkdir -p /srv/git && cd /srv/git
-        if [ ! -d gantry-ops.git ]; then
-          git init --bare -q -b main gantry-ops.git
-          git clone -q gantry-ops.git /tmp/seed 2>/dev/null
+        if [ ! -d herd.git ]; then
+          git init --bare -q -b main herd.git
+          git clone -q herd.git /tmp/seed 2>/dev/null
           git -C /tmp/seed -c user.name=seed -c user.email=seed@example.com commit -q --allow-empty -m "first"
           git -C /tmp/seed push -q origin HEAD:main
         fi

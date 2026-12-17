@@ -39,7 +39,7 @@ for pair in $addrs; do
 		echo "  divergence: true"
 		echo "  duplicate_repos: true"
 		echo "git:"
-		echo "  repos: [/home/herd/code/gantry-ops]"
+		echo "  repos: [/home/herd/code/herd]"
 		echo "mesh:"
 		echo "  enabled: true"
 		echo "  name: $name"

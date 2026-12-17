@@ -17,11 +17,11 @@ func TestPrintAuto(t *testing.T) {
 	b.Reset()
 	printAuto(&b, api.AutoCard{Summary: "Herd noticed 2 things", Items: []api.Item{
 		{ShortID: "7f3k", Title: "Ops api", State: "moving", Links: map[string]string{"repo": "/code/r", "branch": "feat/ops-api"}},
-		{ShortID: "9a2b", Title: "Set up gantry", State: "captured", Links: map[string]string{"repo": "/code/gantry"}},
+		{ShortID: "9a2b", Title: "Set up herd", State: "captured", Links: map[string]string{"repo": "/code/herd"}},
 	}})
 	want := "Herd noticed 2 things\n" +
 		"  7f3k  Ops api  (moving)  /code/r feat/ops-api\n" +
-		"  9a2b  Set up gantry  (captured)  /code/gantry\n" +
+		"  9a2b  Set up herd  (captured)  /code/herd\n" +
 		"Keep one with `herd auto keep <ref>`, or `herd auto dismiss <ref>` and Herd won't record it again.\n"
 	if got := b.String(); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)

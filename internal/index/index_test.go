@@ -62,15 +62,15 @@ func equal(a, b []ulid.ULID) bool {
 
 func TestSearchFindsTitlesBodiesAndTags(t *testing.T) {
 	ix := openIdx(t)
-	a := mk(t, item.Task, "Price tracker spike", "", nil)
-	b := mk(t, item.Note, "Idea", "a tracker for ferry prices", nil)
-	c := mk(t, item.Task, "Unrelated", "", func(it *item.Item) { it.Tags = []string{"tracker"} })
+	a := mk(t, item.Task, "Web app prototype", "", nil)
+	b := mk(t, item.Note, "Idea", "a prototype for ferry schedules", nil)
+	c := mk(t, item.Task, "Unrelated", "", func(it *item.Item) { it.Tags = []string{"prototype"} })
 	d := mk(t, item.Task, "Nothing here", "", nil)
 	if err := ix.Rebuild(t.Context(), []item.Item{a, b, c, d}); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := ix.Search(t.Context(), index.Query{Text: "tracker"})
+	got, err := ix.Search(t.Context(), index.Query{Text: "prototype"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestFilters(t *testing.T) {
 	work := mk(t, item.Task, "deploy work", "", func(it *item.Item) {
 		it.Spaces = []string{"work"}
 		it.State = lifecycle.Moving
-		it.Links = map[string]string{"repo": "gantry-ops"}
+		it.Links = map[string]string{"repo": "herd"}
 	})
 	home := mk(t, item.Task, "deploy home", "", func(it *item.Item) { it.Spaces = []string{"personal"} })
 	note := mk(t, item.Note, "deploy note", "", func(it *item.Item) { it.Spaces = []string{"work"} })
@@ -119,7 +119,7 @@ func TestFilters(t *testing.T) {
 		{"space", index.Query{Text: "deploy", Space: "work"}, ids(work, note)},
 		{"type", index.Query{Text: "deploy", Type: item.Note}, ids(note)},
 		{"state", index.Query{Text: "deploy", States: []lifecycle.State{lifecycle.Moving}}, ids(work)},
-		{"repo", index.Query{Text: "deploy", Repo: "gantry-ops"}, ids(work)},
+		{"repo", index.Query{Text: "deploy", Repo: "herd"}, ids(work)},
 		{"no text lists by filter", index.Query{Space: "personal"}, ids(home)},
 	}
 	for _, tc := range cases {

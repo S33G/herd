@@ -19,8 +19,8 @@ func TestQuickCaptureOverTheAPI(t *testing.T) {
 	c := api.NewClient(srv.URL, srv.Client())
 	ctx := t.Context()
 
-	task, _ := c.Add(ctx, api.AddRequest{Title: "Gantry ops API"})
-	idea, err := c.Capture(ctx, "Price tracker spike")
+	task, _ := c.Add(ctx, api.AddRequest{Title: "Herd API"})
+	idea, err := c.Capture(ctx, "Web app prototype")
 	if err != nil || idea.Type != "note" {
 		t.Fatalf("capture: %+v, %v", idea, err)
 	}

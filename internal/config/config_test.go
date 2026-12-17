@@ -56,7 +56,7 @@ modules:
 	if !cfg.Modules.AutoRecord {
 		t.Error("auto_record not read")
 	}
-	if got := cfg.SpacesFor("/src/work/gantry"); len(got) != 1 || got[0] != "work" {
+	if got := cfg.SpacesFor("/src/work/herd"); len(got) != 1 || got[0] != "work" {
 		t.Errorf("SpacesFor = %v", got)
 	}
 	if got := cfg.SpacesFor("/src/workshop"); len(got) != 0 {
@@ -124,13 +124,13 @@ func TestNoteTogglesDefaultOnAndCanBeSwitchedOff(t *testing.T) {
 
 func TestExplicitReposAreListedWithHomeExpanded(t *testing.T) {
 	home := t.TempDir()
-	_ = os.WriteFile(filepath.Join(home, "config.yaml"), []byte("git:\n  repos: [\"~/code/gantry\", /srv/lab]\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(home, "config.yaml"), []byte("git:\n  repos: [\"~/code/herd\", /srv/lab]\n"), 0o600)
 	cfg, err := config.Load(home)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := cfg.Git.RepoPaths()
-	if len(got) != 2 || got[0] != config.ExpandHome("~/code/gantry") || got[1] != "/srv/lab" || strings.HasPrefix(got[0], "~") {
+	if len(got) != 2 || got[0] != config.ExpandHome("~/code/herd") || got[1] != "/srv/lab" || strings.HasPrefix(got[0], "~") {
 		t.Fatalf("got %v", got)
 	}
 }

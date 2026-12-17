@@ -12,13 +12,13 @@ func TestShortPath(t *testing.T) {
 		raw, home, want string
 	}{
 		{"", "/Users/cj", ""},
-		{"  /Users/cj/code/gantry  ", "/Users/cj", "~/code/gantry"},
+		{"  /Users/cj/code/herd  ", "/Users/cj", "~/code/herd"},
 		{"/Users/cj", "/Users/cj", "~"},
 		{"/Users/cj/", "/Users/cj/", "~"},
-		{"/Users/cj2/code/gantry", "/Users/cj", "/Users/cj2/code/gantry"},
+		{"/Users/cj2/code/herd", "/Users/cj", "/Users/cj2/code/herd"},
 		{"/code/scraper", "/Users/cj", "/code/scraper"},
-		{"gantry-ops", "/Users/cj", "gantry-ops"},
-		{"/Users/cj/code/gantry", "", "/Users/cj/code/gantry"},
+		{"herd", "/Users/cj", "herd"},
+		{"/Users/cj/code/herd", "", "/Users/cj/code/herd"},
 	}
 	for _, tc := range cases {
 		if got := display.ShortPath(tc.raw, tc.home); got != tc.want {
@@ -33,11 +33,11 @@ func TestProjectName(t *testing.T) {
 	}{
 		{"", ""},
 		{"   ", ""},
-		{"/Users/cj/code/gantry/", "gantry"},
-		{"~/code/price-tracker", "price-tracker"},
-		{"git@example.com:org/gantry-ops.git", "gantry-ops"},
+		{"/Users/cj/code/herd/", "herd"},
+		{"~/code/web-app", "web-app"},
+		{"git@example.com:org/herd.git", "herd"},
 		{"https://github.com/org/herd.git", "herd"},
-		{"gantry-ops", "gantry-ops"},
+		{"herd", "herd"},
 	}
 	for _, tc := range cases {
 		if got := display.ProjectName(tc.raw); got != tc.want {
@@ -52,14 +52,14 @@ func TestFitPath(t *testing.T) {
 		maxW int
 		want string
 	}{
-		{"~/code/gantry", 20, "~/code/gantry"},
-		{"~/code/gantry", 13, "~/code/gantry"},
-		{"~/work/org/team/gantry", 15, "…/team/gantry"},
-		{"~/work/org/team/gantry", 10, "…/gantry"},
+		{"~/code/herd", 20, "~/code/herd"},
+		{"~/code/herd", 11, "~/code/herd"},
+		{"~/work/org/team/herd", 13, "…/team/herd"},
+		{"~/work/org/team/herd", 10, "…/herd"},
 		{"~/very-long-repository-name", 10, "…tory-name"},
 		{"~/code/café-app", 10, "…/café-app"},
-		{"~/code/gantry", 0, ""},
-		{"~/code/gantry", 1, "…"},
+		{"~/code/herd", 0, ""},
+		{"~/code/herd", 1, "…"},
 		{"", 10, ""},
 	}
 	for _, tc := range cases {
@@ -76,14 +76,14 @@ func TestGroupByProject(t *testing.T) {
 	}
 	in := []entry{
 		{"unlinked 1", ""},
-		{"gantry 1", "/code/gantry/"},
+		{"herd 1", "/code/herd/"},
 		{"tracker 1", "/code/tracker"},
-		{"gantry 2", "/code/gantry"},
+		{"herd 2", "/code/herd"},
 		{"unlinked 2", ""},
 	}
 	got := display.GroupByProject(in, func(e entry) string { return e.repo })
 	want := []display.Group[entry]{
-		{Name: "gantry", Path: "/code/gantry", Items: []entry{{"gantry 1", "/code/gantry/"}, {"gantry 2", "/code/gantry"}}},
+		{Name: "herd", Path: "/code/herd", Items: []entry{{"herd 1", "/code/herd/"}, {"herd 2", "/code/herd"}}},
 		{Name: "tracker", Path: "/code/tracker", Items: []entry{{"tracker 1", "/code/tracker"}}},
 		{Name: "General", Path: "", Items: []entry{{"unlinked 1", ""}, {"unlinked 2", ""}}},
 	}
@@ -96,12 +96,12 @@ func TestGroupByProject(t *testing.T) {
 }
 
 func TestItemRepoInheritsParent(t *testing.T) {
-	parents := map[string]string{"P1": "/code/gantry"}
+	parents := map[string]string{"P1": "/code/herd"}
 	lookup := func(id string) string { return parents[id] }
 	if got := display.ItemRepo("/code/own", "P1", lookup); got != "/code/own" {
 		t.Errorf("own repo overridden: %q", got)
 	}
-	if got := display.ItemRepo("", "P1", lookup); got != "/code/gantry" {
+	if got := display.ItemRepo("", "P1", lookup); got != "/code/herd" {
 		t.Errorf("parent repo not inherited: %q", got)
 	}
 	if got := display.ItemRepo("", "missing", lookup); got != "" {
