@@ -52,7 +52,7 @@ A small, pure package shared by `cmd/herd` and `internal/tui` (with identical ru
   5. **Sync & Machines**: `mesh`, `drift`
   6. **Daemon & Setup**: `daemon`, `status`, `service`, `rescan`, `plugins`, `states`, `mcp`, `version`
 - `herd`, `herd help`, `herd -h`, `herd --help`:
-  - Prints intro line, `Usage: herd [--home dir] <command> [args]`, then each group with its header and aligned `  %-9s %s` command summaries, followed by a short footer:
+  - Prints intro line, `Usage: herd [--home dir] <command> [args]`, then each group with its header and command summaries aligned using the format string `"  %-9s %s"`, followed by a short footer:
     - `Items are referred to by their id or its last few characters.`
     - `Run 'herd help <command>' for flags and usage.`
 - `herd help <command>` and `herd <command> -h` / `--help`:
@@ -63,8 +63,8 @@ A small, pure package shared by `cmd/herd` and `internal/tui` (with identical ru
 
 - Helper `userHome()` resolves `os.UserHomeDir()` (empty string on error) for shortening paths with `display.ShortPath`.
 - **`herd board`**:
-  - `TODAY`: each line includes the shortened repo path when linked (`  ! ab12  Price tracker spike  ~/code/tracker`).
-  - `TODO`, `DOING`, `DONE`: when any entry in a column has a repo link, entries are grouped under `  <name>  <short-path>` (and `  General` for unlinked entries). When no entry in the column has a repo link, entries print flat as before without a redundant `General` heading.
+  - `TODAY`: each indented line includes the shortened repo path when linked (`! ab12  Price tracker spike  ~/code/tracker`).
+  - `TODO`, `DOING`, `DONE`: when any entry in a column has a repo link, entries are grouped under indented headings (`<name>  <short-path>` or `General` for unlinked entries). When no entry in the column has a repo link, entries print flat as before without a redundant `General` heading.
 - **`herd today`**:
   - Appends shortened repo path when linked: `! ab12  Price tracker spike  (Needs you)  ~/code/tracker`.
 - **`herd ls`, `herd search`, `herd inbox`**:
@@ -130,6 +130,7 @@ Remains three embedded static files (`index.html`, `app.css`, `app.js`), zero bu
 ### 3.2 Project Path Formatting & Grouping in JS
 
 Mirrors `internal/display`:
+
 - `shortPath(raw)`: replaces leading `/Users/<user>/` or `/home/<user>/` with `~/`.
 - `projectName(raw)`: last path segment (stripping trailing `/` and `.git`).
 - `groupByProject(items, repoOf)`: preserves first-seen linked project order and puts unlinked items last under `General`.
@@ -180,6 +181,7 @@ Mirrors `internal/display`:
 ### 3.6 Keyboard Shortcuts (Web)
 
 When focus is not in an input/textarea/select:
+
 - `/` focuses search
 - `1`–`6` switches views (Board, Graph, Notes, Loose ends, Noticed, Recap)
 - `?` toggles a lightweight keyboard shortcuts modal

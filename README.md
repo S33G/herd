@@ -27,7 +27,7 @@ It remembers what you started, where it got to and what you finished, so you can
 **Linux and macOS** (Intel and ARM64):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/S33G/herd/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/S33G/herd/refs/heads/main/scripts/install.sh | sh
 ```
 
 The [installer](scripts/install.sh) downloads the latest stable release, verifies its SHA-256 checksum, and puts `herd` in `~/.local/bin` without `sudo` or Go. Add `~/.local/bin` to your `PATH` if it isn't there already. Run the same command to upgrade, then restart the daemon.

@@ -185,7 +185,7 @@ connected. With full peer lists, any one failed link is routed around.
 
 Wall clocks on different machines disagree. Herd uses a **hybrid logical clock** (`hlc.go`).
 
-```
+```text
 stamp = 0001765857180000 . 00000 . laptop
         └─ wall ms ─────┘   └count┘ └ node (tie-break)
 ```
