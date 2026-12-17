@@ -63,7 +63,7 @@ _New in this revision. Proposal. The draft used "plan" and "task" without saying
 | Loose end | Something Herd found that isn't linked to a task: a forgotten worktree, an old stash, unpushed commits, a diverged repo. |
 | Nudge | One gentle question about one item, such as "keep going, park it, or let it go?" |
 
-> **Wording in this sketch:** where the dashboard, nudges, graphs and metrics say "plan", read "task, with or without a written plan". They are one kind of item.
+> **Wording in this sketch:** where the dashboard, nudges and metrics say "plan", read "task, with or without a written plan". They are one kind of item.
 
 Hierarchy: **Space → Project → Repo → Task → Note**, with every level optional. A free-floating capture belongs to nothing until you file it.
 
@@ -311,7 +311,7 @@ All interface names and methods in this section are proposals for discussion, ap
 
 ## Plan hand-off
 
-A Send to tool button in the plan inbox and graph view sends a consolidated plan to another tool, such as your editor or an AI tool like Codex. The interchange is the shared plan format: Markdown with YAML front matter. Each tool gets one thin import adapter that reads that format, rather than a custom sender for each tool.
+Send to tool in the terminal plan inbox sends a consolidated plan to another tool, such as your editor or an AI tool like Codex. The interchange is the shared plan format: Markdown with YAML front matter. Each tool gets one thin import adapter that reads that format, rather than a custom sender for each tool.
 
 _Proposal: three built-in targets that need no adapter at all, so hand-off is useful on day one._
 
@@ -438,6 +438,8 @@ _Configurable module, off by default. It builds on the Git integration that uses
 
 Point the tool at one or more parent folders, for example ~/code or ~/work, and it finds every git repo under them on its own, with no registering repos one by one. It then tracks commits, pushes, worktrees and stashes across all of them. New repos are picked up when they appear, and repos that are deleted drop out. The first scan is a baseline: it records no tasks and shows one review screen (see Auto-recorded tasks).
 
+For repos Herd is already watching, local branch-ref changes (including in linked worktrees) prompt a fresh read without waiting for the next Git poll. Herd installs no Git hooks and does not modify the repo. Periodic Git polling still handles missed filesystem events, and the discovery rescan still finds new repos.
+
 | Setting | What it controls |
 | --- | --- |
 | Parent paths | Which folders to scan, one or more |
@@ -527,19 +529,9 @@ tags: [api]
 
 A task with a `## Plan` section, or a `plan_source` link to a plan written in another tool, is what this sketch calls a plan. Field names are proposals for discussion.
 
-## Plans in the graphs
+## Plans inbox
 
-_v1. A plan is always one item, however many sessions, tools or people touched it._
-
-In the graph view and every chart, each task shows as a single node. Its commits, sessions, edits and hand-offs are folded into it rather than drawn as separate items. Each node lists who created and worked on it: you or a teammate, a named tool such as an AI agent, or both.
-
-| Plan (example) | Created by | Also worked on by |
-| --- | --- | --- |
-| Gantry ops API skeleton | You | A teammate, Codex CLI |
-| Price tracker spike | You | None |
-| Home lab LLM benchmark plan | Claude Code (AI tool) | You |
-
-Example rows for the sketch only. A filter shows human-created plans, tool-created plans, or both. "A teammate" here means someone who edited a committed `.herd` file in a shared repo; Herd has no accounts, so it reads the name from Git.
+The terminal and web Plans views list open tasks with a written plan, grouped by project. Other open tasks stay on the board. The web view can copy a plan as Markdown when hand-off is enabled.
 
 ## The .herd folder and ~/.herd
 
@@ -600,12 +592,6 @@ _3. Web UI on a phone. One column at a time with the Today strip pinned on top; 
 
 Image file: wf-03-web-phone.png (not included). What it shows: Two phone wireframes: the Doing column by default, and the Todo column after a swipe with a went-quiet card, an auto-recorded card and an undo toast.
 
-### Wireframe 4
-
-_4. Plan graph. Each plan is one node with a Created by label and who else worked on it, linked to its repo and its notes._
-
-Image file: wf-04-plan-graph.png (not included). What it shows: Plan graph wireframe with repos on the left, one node per plan in the middle labelled with who created it, and notes linked on the right, plus a Created by filter.
-
 ### Wireframe 5
 
 _5. Task and note detail. Front matter fields, the auto-recorded badge with Keep, Edit and Dismiss, and a note's parent path and raw .herd file. Field names are proposals._
@@ -633,7 +619,7 @@ A space is a simple label for a part of your life or work. Projects, repos, plan
 
 - **Tag once, inherit down**: Tag a project or a parent folder, and its repos, plans, tasks and notes pick up the same spaces unless you override them.
 - **Auto-tag by path**: Map folders to spaces in config, for example ~/work to Work and ~/code/personal to Personal, so auto-discovered repos and auto-recorded tasks land in the right space.
-- **Everything respects the current space**: The board, Today strip, nudges, graph, search and Friday recap all filter to the space you're in.
+- **Everything respects the current space**: The board, Today strip, nudges, the Plans inbox, search and Friday recap all filter to the space you're in.
 - **Stored in front matter**: Spaces are a spaces list in each item's YAML front matter, and in .herd/config.yaml for repo defaults.
 - **Per-space quiet hours** (_Proposal_): for example, no Work nudges at weekends.
 
@@ -823,7 +809,7 @@ _Stories ready for tracking. Stories marked new were added in this revision; sto
 | GT-1 (new) | As a developer, I want Herd to read my repos and link commits, branches and pushes to the right task, so progress is tracked without logging anything. | Reads commits, branches, upstream status, worktrees and stashes with optional locks off. Never fetches unless switched on, never writes to a repo. Links events to tasks by the rules in Linking work to items. Unlinked work becomes a loose end. Integration-tested against real temp repos. | M1 | Done |
 | MR-1 | As a developer, I want every git repo under my code folders found automatically, so I never have to register repos one by one. | v1, configurable, off by default. Scans one or more user-set parent paths, with ignore patterns and scan depth. The first scan records no tasks and shows one review screen. Picks up new repos and drops removed ones on rescan. Tracks commits, pushes, worktrees and stashes across all found repos, building on GT-1. | M1 | Done |
 | HD-1 (updated) | As a developer, I want plans and config kept in a .herd folder in each repo, so they live with the code and can be versioned. | v1. The tool looks for a .herd folder at the root of each watched repo, including auto-discovered repos. Plan files and config files are read from it, in the shared item format. Repo config overrides machine-level defaults. Herd never creates a .herd folder without asking, and never writes auto-recorded or private items into one. Committing or ignoring .herd is documented as the user's choice. Changes to .herd files, including ones from git pull, show up without a restart. | M1 | Done |
-| SP-1 | As an engineer with several areas of work and life, I want to tag projects, notes and other items to one or more spaces, so I can focus on one area without the others leaking in. | v1, core and always available. Spaces are user-defined (for example Work, Personal, Org A, Org B). Projects, repos, plans, tasks and notes can be tagged to one or many spaces. Tags inherit from a project or parent folder unless overridden. Folder-to-space mapping in config auto-tags discovered repos and auto-recorded tasks. The board, Today strip, nudges, graph, search and Friday recap filter to the current space, with an All view. Stored as a spaces list in YAML front matter and .herd/config.yaml. | M1 | Done |
+| SP-1 | As an engineer with several areas of work and life, I want to tag projects, notes and other items to one or more spaces, so I can focus on one area without the others leaking in. | v1, core and always available. Spaces are user-defined (for example Work, Personal, Org A, Org B). Projects, repos, plans, tasks and notes can be tagged to one or many spaces. Tags inherit from a project or parent folder unless overridden. Folder-to-space mapping in config auto-tags discovered repos and auto-recorded tasks. The board, Today strip, nudges, the Plans inbox, search and Friday recap filter to the current space, with an All view. Stored as a spaces list in YAML front matter and .herd/config.yaml. | M1 | Done |
 | TU-1 | As a developer, I want a Go terminal UI, so I can run the whole tool from the terminal. | v1, ships with the core. Written in Go. Covers the Kanban board, Today strip, plan inbox, notes, loose ends and nudges. Fully keyboard-driven. Works on macOS, Linux and Windows. Rendering covered by golden-file tests. | M1 | Done |
 | SN-1 | As a developer, I want Herd to run fully on one machine, so I can use it without setting up a mesh or other nodes. | v1, core. A single daemon with the Go TUI and optional web UI covers every feature except those that compare machines (cross-machine divergence and duplicate repo detection). The mesh is opt-in and off by default. | M1 | Done |
 | SE-1 (new) | As a developer, I want to search everything Herd knows, so I can find that note or half-finished idea in seconds. | Full-text search over titles, bodies and tags of tasks, plans and notes, using the SQLite index. Filters by space, state, repo and type. Available in the TUI and web UI. | M1 | Done |
@@ -836,13 +822,12 @@ _Stories ready for tracking. Stories marked new were added in this revision; sto
 | TB-1 | As a developer, I want to put a time box on a task with a visible countdown, so I don't lose hours to one thing. | v1, configurable, off by default. Time box can be set per task. Countdown is visible while it runs. A running box holds other nudges. When time's up, a gentle prompt offers keep going, park or stop, landing after the next file save within a short grace period. The timer can be paused, extended or cancelled. | M2 | Done |
 | FS-1 (updated) | As a developer, I want the tool to notice when I finish saving a file, so nudges snooze while I'm working and land after a natural break. | Optional module, off by default and configurable. Uses a Go file-watching library over FSEvents, inotify and ReadDirectoryChangesW. Emits a save event on modify-close and on atomic rename-over saves, not on raw writes. Ignores Herd's own writes. Watched folders, ignore patterns and debounce are configurable. Never reads file contents. Tested on macOS, Linux and Windows. | M2 | Done |
 | WU-1 | As a developer, I want an optional web UI with live updates that works on my phone and desktop, so I can glance at my work from anywhere in the mesh. | v1, optional and off by default. Binds to localhost unless configured otherwise. Any mesh node can host it, and enabling it doesn't change that node's mesh setup. Updates in real time as state changes anywhere in the mesh. Simple layout with small, quick animations that respect reduced motion. Responsive across phone and desktop. | M3 | Done |
-| HO-1 | As a developer, I want to send a consolidated plan from the plan inbox or graph view to another tool, such as my editor or an AI tool like Codex, so I can carry on there without copying and pasting. | Send to tool button in the plan inbox and graph view. Exports the plan in the shared item format. Built-in clipboard, file and editor targets. Each other tool has one thin import adapter that reads that format. No tool-specific sender. | M3 | Done |
+| HO-1 | As a developer, I want to send a consolidated plan from the plan inbox to another tool, such as my editor or an AI tool like Codex, so I can carry on there without copying and pasting. | Send to tool in the terminal plan inbox; copy as Markdown in the web Plans view. Exports the plan in the shared item format. Built-in clipboard, file and editor targets. Each other tool has one thin import adapter that reads that format. No tool-specific sender. | M3 | Done |
 | MC-1 (new) | As a developer, I want other tools to report their plans into Herd through MCP, so plans made anywhere end up in one place. | Herd exposes a small local MCP server as a Source plugin. Tools can create or update plans and notes, always marked with the tool as author. Never overwrites a human-written item. Local only by default. | M3 | Done |
 | AI-1 (new) | As a developer who uses AI tools, I want Herd to notice plans, activity and token use in those tools, so AI work shows up next to everything else. | Optional Source plugins for Claude Code, Codex CLI and Cursor, each checked against what the tool actually exposes. Keeps metadata, plan text and token counts, never full transcripts. Each can be switched off. | M3 | Done |
 | GH-1 (new) | As a developer, I want merge requests and reviews that wait on me to show as Needs you, so I don't miss them. | Optional Source plugins for GitLab and GitHub, using a token you provide. Read-only. Off by default. Polling interval configurable. | M3 | Done |
 | TS-1 (updated) | As a developer, I want to see lines added and removed, and my AI token spend rolled up into one number if I use AI tools, so I can see what my work and spend produced. | Configurable, off by default. Lines added and lines removed tracked. Token spend, for people who use AI tools, tracked per tool and rolled up into one total. Lines are attributed to a tool only by co-author trailer or a linked session, and labelled approximate. No targets or streaks. A basic tracking element on the dashboard shows all three. | M3 | Done |
 | PM-1 (updated) | As a self-hoster, I want a Prometheus exporter plugin, so I can chart my code churn, nudges, plans, sessions and token spend in Grafana. | v1 plugin, off by default and configurable. Implements the Sink contract and ships as a single binary dropped into a plugin slot, running out of process like every plugin. Listens on localhost by default. Exposes /metrics with lines added, lines removed, nudge counts, item counts by state, loose ends, session activity and token spend. | M3 | Done |
-| PG-1 | As a developer, I want each plan to appear as one item in the graphs, with who created it, so I see plans rather than a scatter of sessions. | v1. Each task is a single node in the graph view and every chart, with its sessions, edits and hand-offs folded in. Each node lists its creator (a person, or a named tool such as an AI agent) and anyone else who worked on it. A filter shows human-created plans, tool-created plans, or both. | M3 | Done (teammates read from Git not built) |
 | MX-1 (new) | As a contributor, I want a Docker test mesh, so I can test syncing, divergence and partitions on one machine and in CI. | `task test:e2e` brings up a Compose fleet (a cert maker, a bare Git remote, three Herd nodes and a seeder), runs Go end-to-end tests against each node's local API, and tears down. Covers sync, nudge state, duplicate and diverged repos, a network partition with edits on both sides, and a node restart. mTLS by default, with a WireGuard profile. Uses the release container image. `task mesh:up`, `mesh:down`, `mesh:logs` and `mesh:partition` for hands-on poking. | M4 | Done |
 | TR-1 | As a self-hoster, I want mesh traffic to run over transport I already trust, so my machines talk securely without Herd maintaining its own encryption. | v1, only when the mesh is on. Mesh traffic runs over WireGuard or Tailscale, or mTLS when there's no tailnet. Herd does no custom encryption. Transport sits behind the transport plugin contract, so a crypto layer could be added later. Covered by MX-1. | M4 | Done |
 | SY-1 (new) | As a developer with more than one machine, I want my ~/.herd items and nudge state to sync between my machines, so I see the same picture everywhere. | Syncs ~/.herd items, nudge and snooze state, and repo state reports between listed peers. Never syncs repo .herd folders (Git does that) or machine config. Front-matter conflicts resolve last-writer-wins by hybrid logical clock. Concurrent body edits keep both versions and show a pick-or-merge card. Covered by MX-1. | M4 | Done |
@@ -958,6 +943,7 @@ HARD RULES
 | 16 Dec 2026 | The web UI was rebuilt around the keyboard. It loads everything it shows with one `GET /v1/snapshot` per change, redraws in place so focus, scroll and half-typed text survive live updates, and uses the TUI's keys, driven from one table that also feeds a command palette (⌘K or /) and the keys help. Cards and rows take focus, dialogs keep and return it, results are announced to screen readers, and confirmations happen in the page. Cards can be dragged between columns (KB-1), and parking asks for an optional return date. The Graph button is now the Plans view, and plans there are copied as Markdown or by path rather than sent to a tool; `herd send` still does that. | The old page rebuilt itself on every event and couldn't be driven from the keyboard. One request per change keeps it fast, and one keymap keeps the TUI and the web UI the same to learn. |
 | 16 Dec 2026 | Herd acts on the Git work it records. A commit or push linked by a sure rule (trailer, branch link, branch name, worktree; not repo focus, saves or sessions) moves a Captured, Planned or Going cold task to Moving, with one item.started notice and one-tap undo. Parked tasks come back to Moving on their return date. Sweep breadcrumbs name the branch, last commit, uncommitted files and latest note, and Herd only refreshes breadcrumbs it wrote itself. A task in a repo's `.herd` folder belongs to that repo for linking. A tool's plan on a branch an open task already owns becomes the tool's note under it. Unpushed commits and quiet worktrees on an open task's branch aren't loose ends. `herd add` in a repo links its repo and branch (never main, master or trunk; `--here=false` opts out), and `herd resume` with no task picks the one for the repo and branch you're in. | Removes the bookkeeping of moving tasks by hand while keeping a person's words and choices first. Guesses only count as activity, so a wrong guess never moves anything. |
 | 16 Dec 2026 | A task moves to Done when its branch is merged. Each sweep reads the task's repo with read-only Git and local refs only (never fetching): the linked branch must exist locally, not be named main, master, trunk or develop, be contained in the repo's trunk (a local main, else master, else trunk; never a guess from what is checked out), and its head must not be on the trunk's first-parent line, so a branch made from main with no work of its own never counts. Merges with a merge commit count however long ago they happened; fast-forward, squash and rebase merges aren't recognised. Only tasks the lifecycle lets go to Done move (today that is Moving); parked tasks never do. The move publishes one `item.finished` event (from, cause `merged`, repo, branch), writes the breadcrumb `merged into main` (or the trunk's name) only over an empty or Herd-written one, and can be undone once like a sweep. Herd remembers the branch head it acted on, so after an undo or a reopen the same merge never moves the task again; new work merged later does. It is off when commits are switched off as an activity source. | The board said merged work lands in Done; this makes it so without fighting the person. The first-parent rule tells real merged work from a branch that never left main using Git alone, so it also works for merges Herd didn't see happen. |
+| 17 Dec 2026 | Removed the plan graph, `herd graph` and `GET /v1/graph`. The web Plans inbox uses the existing snapshot and shows only open tasks with a written plan, like the terminal inbox. | The board already shows open tasks; Plans is for finding a written plan. |
 
 | Date | Change | Details |
 | --- | --- | --- |

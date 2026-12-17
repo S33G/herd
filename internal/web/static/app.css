@@ -170,7 +170,6 @@ kbd + kbd { margin-left: 2px; }
 .chip.pin { color: var(--accent); background: var(--sel); }
 .chip.auto { border: 1px dashed var(--line-strong); background: transparent; }
 .chip.box { color: var(--moving); }
-.chip.person { color: var(--text); }
 .chip.tool { color: var(--accent); }
 .chip.ok { color: var(--moving); }
 

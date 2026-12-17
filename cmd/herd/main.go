@@ -86,10 +86,6 @@ func init() {
 			{"--space <name>", "only this space"},
 			{"--state <state>", "only this state (repeatable)"},
 		}, cmdSearch},
-		{grpViews, "graph", "[--by people|tools] [--space s]", "each open plan once, by repo, with who made it and its notes", []option{
-			{"--by <who>", "filter by people or tools"},
-			{"--space <name>", "only this space"},
-		}, cmdGraph},
 
 		// Tasks & Workflow
 		{grpTasks, "add", "[--note] [--space s] [--tag t] [--parent ref] [--link k=v] [--here=false] <title>", "capture a task or note; in a repo, a task is linked to it", []option{

@@ -293,9 +293,11 @@ func (w *Watcher) rootOf(path string) string {
 	return best
 }
 
+// Keep looking when the budget fills exactly, until an eligible directory
+// is actually skipped and the limit warning has been logged.
 func (w *Watcher) addRoots(add func(string) error) {
 	for _, r := range w.opts.Roots() {
-		if w.fdLimited || w.budgetUsed >= w.maxWatches {
+		if w.fdLimited || (w.capLogged && w.budgetUsed >= w.maxWatches) {
 			return
 		}
 		w.addTree(filepath.Clean(r), add)
@@ -329,7 +331,7 @@ func (w *Watcher) addTree(dir string, add func(string) error) {
 		if err != nil {
 			return nil //nolint:nilerr // an unreadable folder is skipped, not fatal
 		}
-		if w.fdLimited || w.budgetUsed >= w.maxWatches {
+		if w.fdLimited || (w.capLogged && w.budgetUsed >= w.maxWatches) {
 			return filepath.SkipAll
 		}
 		if !d.IsDir() {

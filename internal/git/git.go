@@ -91,6 +91,16 @@ func Open(ctx context.Context, dir, bin string) (*Repo, error) {
 	return r, nil
 }
 
+// CommonDir returns the absolute path to the Git directory that holds
+// the shared refs, including when Path is a linked worktree.
+func (r *Repo) CommonDir(ctx context.Context) (string, error) {
+	out, err := r.run(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.FromSlash(strings.TrimRight(out, "\r\n")), nil
+}
+
 // Snapshot reads the repo's branches, worktrees, stashes and status.
 func (r *Repo) Snapshot(ctx context.Context) (Snapshot, error) {
 	s := Snapshot{Path: r.Path}

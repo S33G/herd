@@ -785,6 +785,12 @@ type ran struct {
 }
 
 func TestSendToToolFromThePlansScreen(t *testing.T) {
+	// The runner is fake, but clipboard discovery still checks PATH.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "wl-copy"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f := seeded()
 	var got []ran
 	m := start(t, f, tui.Options{Exec: func(argv []string, stdin string, done func(error) tea.Msg) tea.Cmd {

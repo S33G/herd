@@ -80,7 +80,7 @@ Zero telemetry. No accounts. Never phones home. Herd runs on your machine, and y
 
 ### Remembers so you don't have to
 
-- **Auto-recorded tasks.** Started a branch or pushed a fix without writing a task? With auto-recording on, Herd can record one for you to keep, edit or dismiss.
+- **Auto-recorded tasks.** Started a branch or pushed a fix without writing a task? With auto-recording on, Herd can record one for you to keep, edit or dismiss. Local branch changes in watched repos are picked up without waiting for a rescan; no Git hooks required.
 - **Pick up where you left off.** One tap shows your breadcrumb, branch, last commits, uncommitted changes and last note.
 - **Loose ends.** Forgotten worktrees, old stashes and unpushed commits get flagged. Never touched, never pruned, never deleted.
 - **Gentle nudges.** One at a time, snoozable, questions not alarms ("keep going, park it, or let it go?"), plus a three-line daily digest at a time you pick.
@@ -128,7 +128,7 @@ It's built for the keyboard and works with a screen reader:
 | <kbd>1</kbd>–<kbd>6</kbd> <kbd>,</kbd> | Board, Plans, Notes, Loose ends, Noticed, Recap, Settings |
 | <kbd>?</kbd> | Every key |
 
-You can also drag cards between columns, and on a phone swipe between them.
+You can also drag cards between columns, and on a phone swipe between them. The **Plans** view groups open tasks with a written plan by project. With hand-off enabled, copy a plan as Markdown or use `herd send <task> clipboard` from the command line.
 
 ## Configuration
 

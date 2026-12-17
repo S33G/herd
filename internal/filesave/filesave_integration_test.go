@@ -32,7 +32,8 @@ func TestRealSavesAreSeen(t *testing.T) {
 
 	// expect waits for a save of path, writing it again on each tick until
 	// one comes, since a folder made a moment ago may not be watched yet.
-	expect := func(path string) {
+	// A retry can leave a second notification for the previous file queued.
+	expect := func(path, previous string) {
 		t.Helper()
 		deadline := time.After(10 * time.Second)
 		for {
@@ -41,7 +42,9 @@ func TestRealSavesAreSeen(t *testing.T) {
 				if ev.Path == path {
 					return
 				}
-				t.Fatalf("save of %s, want %s", ev.Path, path)
+				if previous == "" || ev.Path != previous {
+					t.Fatalf("save of %s, want %s", ev.Path, path)
+				}
 			case <-deadline:
 				t.Fatalf("no save of %s", path)
 			case <-time.After(20 * time.Millisecond):
@@ -57,7 +60,7 @@ func TestRealSavesAreSeen(t *testing.T) {
 	if err := os.WriteFile(a, []byte("package a"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	expect(a)
+	expect(a, "")
 
 	sub := filepath.Join(root, "pkg")
 	if err := os.Mkdir(sub, 0o700); err != nil {
@@ -67,5 +70,5 @@ func TestRealSavesAreSeen(t *testing.T) {
 	if err := os.WriteFile(b, []byte("package pkg"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	expect(b)
+	expect(b, a)
 }

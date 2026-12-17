@@ -159,16 +159,18 @@ func TestFileSavesCountAsActivity(t *testing.T) {
 	}
 }
 
-// TestNewBranchesAreAutoRecorded runs the daemon with auto_record on: a
-// new branch with no task becomes an auto-recorded task, and nothing
-// that was there at the first look is recorded.
-func TestNewBranchesAreAutoRecorded(t *testing.T) {
+// TestNewBranchesAreAutoRecordedBeforePolling checks that creating a
+// branch without switching to it or committing is enough, and that
+// existing branches don't get recorded.
+func TestNewBranchesAreAutoRecordedBeforePolling(t *testing.T) {
 	home := shortHome(t)
 	repo := t.TempDir()
 	gitIn(t, repo, "init", "-q", "-b", "main")
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "start")
 	gitIn(t, repo, "branch", "already-here")
-	cfg := "modules:\n  auto_record: true\ngit:\n  repos: [" + filepath.ToSlash(repo) + "]\n"
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitIn(t, repo, "worktree", "add", "-q", linked, "already-here")
+	cfg := "modules:\n  auto_record: true\ngit:\n  repos: [" + filepath.ToSlash(linked) + "]\n"
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -181,9 +183,9 @@ func TestNewBranchesAreAutoRecorded(t *testing.T) {
 	for clk.Waiters() < 3 {
 		runtime.Gosched()
 	}
-	gitIn(t, repo, "switch", "-q", "-c", "feat/rate-limits")
-	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "token bucket")
+	gitIn(t, repo, "branch", "feat/rate-limits")
 
+	beforePoll := clk.Now().Add(time.Second)
 	deadline := time.After(10 * time.Second)
 	for {
 		card, _ := c.Auto(t.Context())
@@ -196,11 +198,11 @@ func TestNewBranchesAreAutoRecorded(t *testing.T) {
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("card %+v", card)
+			t.Fatalf("branch did not reach the auto-record card before polling: %+v", card)
 		case <-time.After(20 * time.Millisecond):
 		}
-		if clk.Waiters() >= 3 {
-			clk.Advance(30 * time.Second)
+		if clk.Waiters() >= 4 && clk.Now().Before(beforePoll) {
+			clk.Advance(250 * time.Millisecond)
 		}
 	}
 }

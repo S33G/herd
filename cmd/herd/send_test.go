@@ -31,6 +31,12 @@ func swapRun(t *testing.T) *fakeRun {
 }
 
 func TestSendCommand(t *testing.T) {
+	// The runner is fake, but clipboard discovery still checks PATH.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "wl-copy"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	home := shortHome(t)
 	out := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("modules:\n  handoff: true\n"), 0o600); err != nil {

@@ -25,7 +25,6 @@ const S = {
   view: views.includes(startView) ? startView : "board",
   space: pref.get("space", ""),
   parked: pref.get("parked", "0") === "1",
-  graphBy: pref.get("graphBy", ""),
   recapBy: pref.get("recapBy", "project"),
   recapBack: Number(pref.get("recapBack", "0")) || 0,
   settingsTab: pref.get("settingsTab", "general"),
@@ -42,7 +41,6 @@ const S = {
   returnFocus: null,
   toasts: [],
   nudgeKeys: false,
-  graph: null,
   recap: null,
   cfg: null,         // GET /v1/config reply
   draft: null,
@@ -62,7 +60,7 @@ let D = emptyDerived();
 function emptyDerived() {
   return {
     byId: new Map(), cols: [[], [], []], groups: [[], [], []], today: [], order: {},
-    notes: [], loose: [], noticed: [], openTasks: [], counts: {}, spaces: [],
+    plans: [], notes: [], loose: [], noticed: [], openTasks: [], counts: {}, spaces: [],
   };
 }
 
@@ -164,6 +162,11 @@ function derive() {
   d.order.board = d.cols.flat();
   d.openTasks = s.items.filter((it) => it.type === "task" && it.column !== "done" && !isHidden(repoOf(it)));
 
+  const plans = d.openTasks.filter((it) => it.plan && inSpace(it))
+    .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+  d.plans = L.groupByProject(plans, repoOf, isPinned);
+  d.order.plans = d.plans.flatMap((g) => g.items.map((it) => it.id));
+
   // Notes: the inbox, then notes under their task.
   const nc = notesCfg();
   const notes = s.items.filter((it) => it.type === "note" && inSpace(it) && !isHidden(repoOf(it)) &&
@@ -198,29 +201,6 @@ function derive() {
   const names = new Set((s.spaces || []).map((x) => x.name));
   for (const it of s.items) for (const sp of it.spaces || []) names.add(sp);
   d.spaces = [...names].sort((a, b) => a.localeCompare(b));
-  D = d;
-  derivePlans();
-}
-
-function derivePlans() {
-  const g = S.graph;
-  if (!g) { D.order.plans = []; D.plans = []; return; }
-  const nodes = new Map((g.plans || []).map((n) => [n.id, n]));
-  const notesBy = new Map();
-  for (const n of g.notes || []) {
-    if (!notesBy.has(n.parent)) notesBy.set(n.parent, []);
-    notesBy.get(n.parent).push(n);
-  }
-  D.plans = (g.repos || [])
-    .filter((r) => !isHidden(r.path))
-    .map((r, i) => [r, i])
-    .sort(([a, i], [b, j]) => Number(isPinned(b.path)) - Number(isPinned(a.path)) || i - j)
-    .map(([r]) => ({
-      key: r.path || "none", name: r.path ? r.name : "General", path: r.path,
-      items: r.plans.map((id) => nodes.get(id)).filter(Boolean).map((n) => ({ ...n, notesOn: notesBy.get(n.id) || [] })),
-    }))
-    .filter((grp) => grp.items.length);
-  D.order.plans = D.plans.flatMap((grp) => grp.items.map((n) => n.id));
 }
 
 // ─── Loading ────────────────────────────────────────────────────────────────
@@ -235,7 +215,6 @@ async function refresh() {
       const q = new URLSearchParams({ space: S.space });
       if (S.parked) q.set("parked", "1");
       const extra = [];
-      if (S.view === "plans") extra.push(loadGraph());
       if (S.view === "recap") extra.push(loadRecap());
       if (S.view === "settings" && S.settingsTab === "debug") extra.push(loadDebug());
       const snap = await api("GET", `/v1/snapshot?${q}`);
@@ -262,14 +241,6 @@ async function refresh() {
 
 function snapHasSpace(snap, name) {
   return (snap.spaces || []).some((s) => s.name === name) || snap.items.some((it) => (it.spaces || []).includes(name));
-}
-
-async function loadGraph() {
-  try {
-    const q = new URLSearchParams({ space: S.space, by: S.graphBy });
-    S.graph = await api("GET", `/v1/graph?${q}`);
-  } catch (err) { S.graph = { repos: [], plans: [], notes: [] }; toast(err.message); }
-  derivePlans();
 }
 
 async function loadRecap() {
@@ -631,7 +602,6 @@ function showView(v) {
   S.focusSel = true;
   if (v === "settings" && !S.cfg) loadConfig(true);
   if (v === "settings" && S.settingsTab === "debug") loadDebug().then(render);
-  if (v === "plans") loadGraph().then(() => { reconcileSelection(); render(); });
   if (v === "recap") loadRecap().then(render);
   render();
 }
@@ -1302,34 +1272,16 @@ function Empty(text) {
 }
 
 function PlansView() {
-  const by = h("label", { class: "inline" }, "Made by ",
-    h("select", { value: S.graphBy, onchange: (e) => { S.graphBy = e.target.value; pref.set("graphBy", S.graphBy); loadGraph().then(() => { reconcileSelection(); render(); }); } },
-      h("option", { value: "", selected: S.graphBy === "" }, "people and tools"),
-      h("option", { value: "people", selected: S.graphBy === "people" }, "people"),
-      h("option", { value: "tools", selected: S.graphBy === "tools" }, "tools")));
-  const head = PageHead("Plans", "Every open task by repo, with who made it and who else worked on it.", by);
-  if (!S.graph) return [head, Empty("Loading…")];
-  if (!D.plans.length) return [head, Empty("No open plans here.")];
-  return [head, h("div", { class: "groups" }, D.plans.map((g) => h("section", { key: g.key, class: "group-card" },
+  const head = PageHead("Plans", "Open tasks with a written plan, grouped by project.");
+  if (!D.plans.length) return [head, Empty('No plans yet. Add a "## Plan" section to a task or report a plan from another tool.')];
+  return [head, h("div", { class: "groups" }, D.plans.map((g) => h("section", { key: g.path || "none", class: "group-card" },
     GroupHead(g),
-    h("ul", { class: "rows" }, g.items.map((n) => {
-      const it = D.byId.get(n.id);
-      const folded = [
-        n.commits && L.plural(n.commits, "commit"), n.sessions && L.plural(n.sessions, "session"),
-        n.handoffs && `sent ${n.handoffs}×`, n.tokens && `${L.tokens(n.tokens)} tokens`,
-      ].filter(Boolean).join(" · ");
-      const who = L.shortAuthor(n.created_by);
-      return Row("plans", n.id, {
-        onopen: () => openSheet(n.id),
-        main: [Glyph(n.state, stateLabels[n.state]), h("span", { class: "title" }, n.title),
-          h("span", { class: ["chip", n.created_by === "you" ? "person" : "tool"] }, who),
-          n.worked_on && n.worked_on.length ? h("span", { class: "muted small" }, `also ${n.worked_on.map(L.shortAuthor).join(", ")}`) : null,
-          folded ? h("span", { class: "muted small" }, folded) : null,
-          n.notesOn.length ? h("span", { class: "muted small" }, L.plural(n.notesOn.length, "note")) : null,
-          it ? Age(it.updated) : null],
-        actions: n.plan && mods().handoff ? [Btn("Copy", () => copyPlan(n), { class: "ghost xs", title: "Copy as Markdown (y)" })] : null,
-      });
-    }))))), Legend([["Enter", "open"], ["y", "copy"], [">", "move right"]])];
+    h("ul", { class: "rows" }, g.items.map((it) => Row("plans", it.id, {
+      onopen: () => openSheet(it.id),
+      main: [Glyph(it.state, stateLabels[it.state]), h("span", { class: "title" }, it.title),
+        it.author && it.author !== "you" ? h("span", { class: "chip tool" }, L.shortAuthor(it.author)) : null, Age(it.updated)],
+      actions: mods().handoff ? [Btn("Copy", () => copyPlan(it), { class: "ghost xs", title: "Copy as Markdown (y)" })] : null,
+    })))))), Legend([["Enter", "open"], ...(mods().handoff ? [["y", "copy"]] : []), [">", "move right"]])];
 }
 
 function NotesView() {
@@ -1901,5 +1853,5 @@ root.addEventListener("touchend", (e) => {
 
 // ─── Start ──────────────────────────────────────────────────────────────────
 
-refresh().then(() => { S.focusSel = true; render(); if (S.view === "settings") loadConfig(true); if (S.view === "plans") loadGraph().then(render); if (S.view === "recap") loadRecap().then(render); });
+refresh().then(() => { S.focusSel = true; render(); if (S.view === "settings") loadConfig(true); if (S.view === "recap") loadRecap().then(render); });
 follow();

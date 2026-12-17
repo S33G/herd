@@ -28,7 +28,6 @@ import (
 	"herd/internal/config"
 	"herd/internal/contract"
 	"herd/internal/core"
-	"herd/internal/graph"
 	"herd/internal/index"
 	"herd/internal/item"
 	"herd/internal/lifecycle"
@@ -96,7 +95,6 @@ func NewServer(c *core.Core, clk clock.Clock, version string) *Server {
 	s.mux.HandleFunc("POST /v1/items/{ref}/timebox", s.timebox)
 	s.mux.HandleFunc("GET /v1/recap", s.recap)
 	s.mux.HandleFunc("GET /v1/churn", s.churn)
-	s.mux.HandleFunc("GET /v1/graph", s.graph)
 	s.mux.HandleFunc("GET /v1/auto", s.auto)
 	s.mux.HandleFunc("POST /v1/items/{ref}/keep", s.keep)
 	s.mux.HandleFunc("POST /v1/items/{ref}/dismiss", s.dismissAuto)
@@ -569,21 +567,6 @@ func (s *Server) churn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, wk)
-}
-
-func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f, err := graph.ParseFilter(q.Get("by"))
-	if err != nil {
-		badRequest(w, err)
-		return
-	}
-	g, err := s.core.Graph(r.Context(), q.Get("space"), f)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	reply(w, http.StatusOK, g)
 }
 
 func (s *Server) auto(w http.ResponseWriter, r *http.Request) {

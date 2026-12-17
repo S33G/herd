@@ -1,7 +1,7 @@
-// Package gitwatch turns changes in watched repos into events. It polls
-// each repo on the clock, compares snapshots and emits commits, new
-// branches and pushes. The first look at a repo is a baseline and emits
-// nothing, so old history never floods the board.
+// Package gitwatch turns changes in watched repos into events. It compares
+// snapshots on local ref changes and periodic polls, and emits commits,
+// new branches and pushes. The first look at a repo is a baseline and
+// emits nothing, so old history never floods the board.
 package gitwatch
 
 import (
@@ -71,54 +71,53 @@ func (w *Watcher) Describe() contract.Info {
 	}
 }
 
-// Start implements contract.Source: it polls until ctx is cancelled.
-func (w *Watcher) Start(ctx context.Context, emit func(contract.Event)) error {
-	for {
-		w.Poll(ctx, emit)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-w.opts.Clock.After(w.opts.Interval):
-		}
-	}
+// Poll looks at every repo once. Do not call it concurrently with Start
+// or another Poll.
+func (w *Watcher) Poll(ctx context.Context, emit func(contract.Event)) {
+	w.poll(ctx, emit, nil)
 }
 
-// Poll looks at every repo once. It is not safe to call from two
-// goroutines at once.
-func (w *Watcher) Poll(ctx context.Context, emit func(contract.Event)) {
+func (w *Watcher) poll(ctx context.Context, emit func(contract.Event), prepare func(string, Reader)) {
 	seen := map[string]bool{}
 	for _, path := range w.opts.Repos() {
 		if ctx.Err() != nil {
 			return
 		}
 		seen[path] = true
-		r, err := w.opts.Open(ctx, path)
-		if err != nil {
-			w.opts.Logf("git: %s: %v", path, err)
-			delete(w.snaps, path)
-			continue
-		}
-		snap, err := r.Snapshot(ctx)
-		if err != nil {
-			w.opts.Logf("git: %s: %v", path, err)
-			continue
-		}
-		old, known := w.snaps[path]
-		w.snaps[path] = snap
-		if !known {
-			continue
-		}
-		for _, e := range w.diff(ctx, r, old, snap) {
-			e.Source = "git"
-			e.Repo = path
-			e.Remote = snap.Remote
-			emit(e)
-		}
+		w.pollRepo(ctx, path, emit, prepare)
 	}
 	for path := range w.snaps {
 		if !seen[path] {
 			delete(w.snaps, path)
 		}
+	}
+}
+
+func (w *Watcher) pollRepo(ctx context.Context, path string, emit func(contract.Event), prepare func(string, Reader)) {
+	r, err := w.opts.Open(ctx, path)
+	if err != nil {
+		w.opts.Logf("git: %s: %v", path, err)
+		delete(w.snaps, path)
+		return
+	}
+	if prepare != nil {
+		prepare(path, r)
+	}
+	snap, err := r.Snapshot(ctx)
+	if err != nil {
+		w.opts.Logf("git: %s: %v", path, err)
+		return
+	}
+	old, known := w.snaps[path]
+	w.snaps[path] = snap
+	if !known {
+		return
+	}
+	for _, e := range w.diff(ctx, r, old, snap) {
+		e.Source = "git"
+		e.Repo = path
+		e.Remote = snap.Remote
+		emit(e)
 	}
 }
 

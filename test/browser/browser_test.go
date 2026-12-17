@@ -605,14 +605,49 @@ func TestOnAPhoneOneColumnShowsAtATime(t *testing.T) {
 	p.noErrors()
 }
 
+func TestPlansListsOnlyOpenTasksWithWrittenPlans(t *testing.T) {
+	h := startHerd(t)
+	seeded := h.seed()
+	for _, name := range []string{"search", "auth", "docs"} {
+		patch := map[string]any{"body": "## Plan\n\n- Write a test\n"}
+		if name == "search" {
+			patch["spaces"] = []string{"work"}
+		}
+		h.call("PATCH", "/v1/items/"+seeded[name].ID, patch, nil)
+	}
+	p := open(t, h, 1400, 900)
+	p.waitFor(".card.is-sel")
+	p.keys("2")
+	p.waitFor(".v-plans .row-item")
+	var titles []string
+	p.eval(`[...document.querySelectorAll('.v-plans .row-item .title')].map(el => el.textContent).sort()`, &titles)
+	if got := strings.Join(titles, ", "); got != "Move auth to the new session store, Search results page" {
+		t.Fatalf("plan titles = %q", got)
+	}
+	p.keys(kb.Enter)
+	p.waitFor(".sheet")
+	if got := p.text(".sheet"); !strings.Contains(got, "Write a test") {
+		t.Errorf("detail is missing the plan: %s", got)
+	}
+	p.keys(kb.Escape)
+	p.waitGone(".sheet")
+	p.keys("s")
+	p.eventually("Plans filters to the Work space", func() bool {
+		p.eval(`[...document.querySelectorAll('.v-plans .row-item .title')].map(el => el.textContent)`, &titles)
+		return strings.Join(titles, ", ") == "Search results page"
+	})
+	p.noErrors()
+}
+
 func TestEverySelectShowsItsValueAfterRedraws(t *testing.T) {
 	h := startHerd(t)
 	h.seed()
 	p := open(t, h, 1400, 900)
 	p.waitFor(".card.is-sel")
-	p.keys("2")
-	p.waitFor(".v-plans .row-item")
-	p.keys("j", "k")
+	p.keys("6")
+	p.waitFor(".v-recap select")
+	p.keys("1", "6")
+	p.waitFor(".v-recap select")
 	<-time.After(200 * time.Millisecond) //nolint:forbidigo // a few redraws
 	var blank []string
 	p.eval(`[...document.querySelectorAll("select")].filter((s) => s.selectedIndex < 0).map((s) => s.closest("label")?.textContent || s.outerHTML.slice(0, 80))`, &blank)
