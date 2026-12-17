@@ -19,12 +19,7 @@ func TestDetect(t *testing.T) {
 		want  autorecord.Draft
 		found bool
 	}{
-		{
-			"new repo",
-			contract.Event{Kind: contract.EventRepoCreated, Repo: "/code/gantry-ops"},
-			autorecord.Draft{Trigger: contract.EventRepoCreated, Key: "repo_created|/code/gantry-ops", Title: "Set up gantry-ops", State: lifecycle.Captured, Repo: "/code/gantry-ops"},
-			true,
-		},
+		{"new repos aren't tasks", contract.Event{Kind: contract.EventRepoCreated, Repo: "/code/gantry-ops"}, autorecord.Draft{}, false},
 		{
 			"new branch",
 			contract.Event{Kind: contract.EventBranchCreated, Repo: "/code/r", Branch: "feature/ops-api_v2"},

@@ -55,7 +55,7 @@ func (c *Core) recordAuto(ctx context.Context, ev contract.Event, tasks []item.I
 	}
 
 	links := map[string]string{"repo": d.Repo}
-	if d.Trigger != contract.EventRepoCreated && d.Branch != "" {
+	if d.Branch != "" {
 		links["branch"] = d.Branch
 	}
 	task, err := c.Add(ctx, AddRequest{Title: d.Title, Links: links, Origin: item.Auto})

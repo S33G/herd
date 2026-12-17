@@ -83,7 +83,7 @@ func TestAPushWithNoTaskIsAWin(t *testing.T) {
 	}
 }
 
-func TestANewRepoAfterTheFirstScanIsRecorded(t *testing.T) {
+func TestDiscoveryDoesNotCreateSetupTasks(t *testing.T) {
 	found := []string{"/code/a"}
 	r := newRigWith(t, func(o *core.Options) {
 		o.AutoRecord = true
@@ -97,12 +97,15 @@ func TestANewRepoAfterTheFirstScanIsRecorded(t *testing.T) {
 		t.Fatalf("the first scan recorded %v", pending)
 	}
 	found = append(found, "/code/gantry-ops")
-	if _, err := r.core.DiscoverRepos(ctx); err != nil {
-		t.Fatal(err)
+	scan, err := r.core.DiscoverRepos(ctx)
+	if err != nil || len(scan.Added) != 1 || scan.Added[0] != "/code/gantry-ops" {
+		t.Fatalf("rescan = %+v, %v", scan, err)
 	}
-	pending, _ := r.core.AutoTasks(ctx)
-	if len(pending) != 1 || pending[0].Title != "Set up gantry-ops" || pending[0].State != lifecycle.Captured {
-		t.Fatalf("pending = %+v", pending)
+	if pending, err := r.core.AutoTasks(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("rescan recorded %v, %v", pending, err)
+	}
+	if ends, err := r.core.LooseEnds(ctx); err != nil || len(ends) != 0 {
+		t.Fatalf("discovery left loose ends: %v, %v", ends, err)
 	}
 }
 

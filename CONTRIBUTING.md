@@ -2,8 +2,7 @@
 
 Thanks for stopping by. Whether you're fixing a typo or writing a plugin, you're welcome here.
 
-Herd is at the design stage, so the most useful contributions right now are thoughts on
-[HERD-PLAN.md](HERD-PLAN.md) and small, well-tested pieces of the first milestone (M0).
+Herd is in pre-release. [HERD-PLAN.md](HERD-PLAN.md) describes the design and tracks what's built.
 
 ## Setup
 
@@ -49,6 +48,12 @@ Herd never touches your own `~/.herd`.
 - Keep them small and about one thing.
 - Run `task check` first. The git hooks from `task setup` do this before each push.
 - Say which story from HERD-PLAN.md the change belongs to, if any.
+
+## Releases
+
+`task release:snapshot` builds the same archives as CI into `dist/` without publishing anything. CI uploads them and their SHA-256 checksums as the `herd-packages` artifact.
+
+To publish, push a SemVer tag on a commit that has passed CI. For example, `v0.1.0-rc.1` publishes a GitHub pre-release; `v0.1.0` publishes a stable release that the one-line installer can pick up. The tag-triggered workflow uses the built-in GitHub token to upload the archives and checksums; no separate publishing secret is needed.
 
 ## Coding agents
 

@@ -22,7 +22,7 @@ jobs:
       - name: golangci-lint
         run: go tool -modfile=tools/go.mod golangci-lint run ./...
       - name: shellcheck
-        run: shellcheck .githooks/*
+        run: shellcheck .githooks/* scripts/*.sh
       - name: markdownlint
         uses: DavidAnson/markdownlint-cli2-action@v20
         with:
@@ -87,7 +87,7 @@ jobs:
       - uses: go-task/setup-task@v1
       - run: task test:e2e
 
-  release:
+  packages:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -97,4 +97,20 @@ jobs:
         with:
           go-version: "1.26.x"
       - uses: go-task/setup-task@v1
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.16.0
+          install-only: true
       - run: task release:snapshot
+      - run: task test:install
+        env:
+          HERD_TEST_DIST: dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: herd-packages
+          path: |
+            dist/herd_*.tar.gz
+            dist/herd_*.zip
+            dist/checksums.txt
+          if-no-files-found: error
+          compression-level: 0

@@ -1,6 +1,6 @@
 // Package autorecord decides when work nobody wrote down becomes a task,
 // and what that task is called. It follows "Auto-recorded tasks: the
-// rules" in the plan: rule-based titles from repo names, branch names and
+// rules" in the plan: rule-based titles from branch names and
 // commit subjects, and a match against existing tasks before anything new
 // is made. It is pure; storing, batching and dismissal memory live in core.
 package autorecord
@@ -33,17 +33,13 @@ var mainBranches = map[string]bool{"main": true, "master": true, "trunk": true, 
 func MainBranch(b string) bool { return mainBranches[b] }
 
 // Detect says whether an event with no task behind it should become one:
-// a new repo, a new branch, or a push.
+// a new branch or a push.
 func Detect(ev contract.Event) (Draft, bool) {
 	if ev.Repo == "" {
 		return Draft{}, false
 	}
 	d := Draft{Trigger: ev.Kind, Repo: ev.Repo, Branch: ev.Branch}
 	switch ev.Kind {
-	case contract.EventRepoCreated:
-		d.Key = key(ev.Kind, ev.Repo)
-		d.Title = "Set up " + filepath.Base(ev.Repo)
-		d.State = lifecycle.Captured
 	case contract.EventBranchCreated:
 		if ev.Branch == "" || mainBranches[ev.Branch] {
 			return Draft{}, false

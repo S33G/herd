@@ -42,7 +42,7 @@ var activitySource = map[contract.EventKind]string{
 // can take back.
 func (c *Core) Record(ctx context.Context, ev contract.Event) (Recorded, error) {
 	r, err := c.record(ctx, ev)
-	if err != nil || ev.Kind == contract.EventSave || ev.Kind == contract.EventRepoCreated {
+	if err != nil || ev.Kind == contract.EventSave {
 		return r, err
 	}
 	if _, ok := activitySource[ev.Kind]; !ok {
@@ -64,14 +64,6 @@ func (c *Core) record(ctx context.Context, ev contract.Event) (Recorded, error) 
 		return c.notice(ctx, ev)
 	case contract.EventReview:
 		return c.review(ctx, ev)
-	}
-	if ev.Kind == contract.EventRepoCreated {
-		tasks, err := c.store.List(ctx, contract.Filter{Type: item.Task})
-		if err != nil {
-			return Recorded{}, err
-		}
-		r, _, err := c.recordAuto(ctx, ev, tasks)
-		return r, err
 	}
 	source, ok := activitySource[ev.Kind]
 	if !ok {

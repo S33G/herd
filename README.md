@@ -7,28 +7,50 @@
 A calm, self-hosted, local-first project and planning tool for engineers who juggle too many repos.<br>
 It remembers what you started, where it got to and what you finished, so you can pick up where you left off.
 
+[![CI](https://github.com/S33G/herd/actions/workflows/ci.yml/badge.svg)](https://github.com/S33G/herd/actions/workflows/ci.yml)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 ![Telemetry: none](https://img.shields.io/badge/telemetry-none-brightgreen)
 ![Built with Go](https://img.shields.io/badge/built%20with-Go-00ADD8)
 ![Licence: TBD](https://img.shields.io/badge/licence-TBD-lightgrey)
 
-```text
-herd   1 Board  2 Plans  3 Notes  4 Loose ends (1)                       space: All
+![Herd web board with a Today strip, Todo, Doing and Done columns, and a nudge](docs/images/herd-board.png)
 
-Today  ! Price tracker spike   ▶ Gantry ops API skeleton
-
-Todo (3)                     Doing (2)                     Done (1)
-›~ Home lab LLM bench…  5d    ▶ Gantry ops API skel…  2h    ✓ Turntable wiki page
- + Try the new termina…       ! Price tracker spike  26h
- ○ Cache layer plan
-```
+*Herd's web board, shown with sample data.*
 
 </div>
 
 > [!IMPORTANT]
-> **Herd is pre-release.** The features below are built and tested, but nothing is packaged yet, so build from source. Field names and file formats may still change. The full design lives in [HERD-PLAN.md](HERD-PLAN.md). Ideas and contributions are very welcome.
+> **Herd is pre-release.** Configuration and file formats may still change. See [HERD-PLAN.md](HERD-PLAN.md) for the design.
 
----
+## Install
+
+**Linux and macOS** (Intel and ARM64):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/S33G/herd/main/scripts/install.sh | sh
+```
+
+The [installer](scripts/install.sh) downloads the latest stable release, verifies its SHA-256 checksum, and puts `herd` in `~/.local/bin` without `sudo` or Go. Add `~/.local/bin` to your `PATH` if it isn't there already. Run the same command to upgrade, then restart the daemon.
+
+**Windows:** Download the matching `herd_windows_amd64.zip` or `herd_windows_arm64.zip` from [GitHub Releases](https://github.com/S33G/herd/releases), extract it, and add its folder to your `PATH`. The Releases page also has manual downloads for Linux and macOS, with `checksums.txt` for all platforms.
+
+> [!NOTE]
+> The one-line installer needs a published stable release. Until then, use the `herd-packages` artifact from a successful [CI run](https://github.com/S33G/herd/actions/workflows/ci.yml) (GitHub sign-in required), or clone the repo and run `task build` with Go 1.26 and [Task](https://taskfile.dev). The executable is in `bin/`.
+
+## Quick start
+
+Start `herd daemon` in one terminal. In another:
+
+```bash
+herd add "Price tracker spike"
+herd tui
+```
+
+To start the daemon at login, run `herd service install` and follow the instructions it prints. If you built from source and haven't put the binary on your `PATH`, use `./bin/herd` (or `.\bin\herd.exe` on Windows).
+
+Run `herd add` inside a Git repo to link the task to that repo and your current branch (except shared branches such as `main`); use `--here=false` to leave it unlinked. To watch more repos, list them under `git.repos` in [configuration](#configuration).
+
+Run `herd` with no arguments to list commands, `herd resume` to pick up the task on the current branch, or `herd recap` to export your week as Markdown.
 
 ## Why Herd?
 
@@ -58,7 +80,7 @@ Zero telemetry. No accounts. Never phones home. Herd runs on your machine, and y
 
 ### Remembers so you don't have to
 
-- **Auto-recorded tasks.** Created a repo, started a branch or pushed a fix without writing a task? Herd notices and records one, clearly marked so you can keep, edit or dismiss it. Rule-based by default; an optional local LLM can write nicer titles. Nothing goes to the cloud.
+- **Auto-recorded tasks.** Started a branch or pushed a fix without writing a task? With auto-recording on, Herd can record one for you to keep, edit or dismiss.
 - **Pick up where you left off.** One tap shows your breadcrumb, branch, last commits, uncommitted changes and last note.
 - **Loose ends.** Forgotten worktrees, old stashes and unpushed commits get flagged. Never touched, never pruned, never deleted.
 - **Gentle nudges.** One at a time, snoozable, questions not alarms ("keep going, park it, or let it go?"), plus a three-line daily digest at a time you pick.
@@ -89,43 +111,7 @@ File-save detection · time-boxing · quick-capture inbox · multi-repo auto-dis
 | **Loose end** | Work Herd found that isn't linked to a task, such as an old stash |
 | **Nudge** | One gentle question about one thing |
 
-## Quick start 🚀
-
-> [!NOTE]
-> Nothing is released yet, so build from source. You need Go and [Task](https://taskfile.dev).
-
-**On your laptop** (recommended, so Herd can see your repos directly):
-
-```bash
-task build
-```
-
-```bash
-./bin/herd service install   # start the daemon at login; or run `herd daemon` yourself
-```
-
-```bash
-herd add "Price tracker spike"
-herd tui
-```
-
-Run `herd add` inside a repo and the task is linked to that repo and branch (never main, master or trunk), so commits there move it along. `--here=false` leaves it unlinked.
-
-Run `herd` on its own to list every command, such as `herd nudge` for the one question Herd has for you, `herd digest`, `herd loose`, `herd auto` for the tasks Herd recorded for you, `herd resume <task>` to pick up where you left off (or just `herd resume` inside a repo, for the task on the branch you're in), `herd send <task> clipboard` to hand a plan to another tool, `herd graph` for each open plan by repo with who made it, and `herd recap` for the week as Markdown. The web UI's Plans view shows the same picture, with Copy on each plan.
-
-**On a home-lab box**, as a mesh node:
-
-```yaml
-services:
-  herd:
-    build: .                  # no published image yet
-    restart: unless-stopped
-    volumes:
-      - ./herd-home:/home/herd/.herd
-      - ~/code:/code:ro
-```
-
-### The web UI
+## The web UI
 
 Switch it on with `web.enabled: true` and open <http://127.0.0.1:7070>. It's one small page built into the binary: no build step, nothing loaded from elsewhere, and a strict content security policy. It follows the daemon's live feed, so changes from the TUI, the CLI or your commits show up straight away.
 
@@ -265,6 +251,20 @@ Turn on `modules.divergence` or `modules.duplicate_repos` and every machine repo
 herd-core: laptop ahead by 2 commits (2 unpushed) on main, devbox behind
 ```
 
+### Run on a home-lab box
+
+To run Herd in a container, build the image from this repo. GitHub Releases publishes binary archives, not container images.
+
+```yaml
+services:
+  herd:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - ./herd-home:/home/herd/.herd
+      - ~/code:/code:ro
+```
+
 ## Why not Jira, Linear, Taskwarrior or Obsidian?
 
 They're all great at what they do. Jira and Linear are built for teams coordinating work; Herd is just for you. Taskwarrior and Obsidian are wonderful if you keep them up to date by hand; Herd watches your repos so the picture stays current even on the days you don't. Plenty of people will use Herd alongside one of them.
@@ -294,9 +294,7 @@ Each contract is versioned, and plugins negotiate capabilities on start-up. Inte
 
 `herd-prometheus` ships with Herd as a Sink plugin. Pin it, switch metrics on, and Prometheus can scrape `http://127.0.0.1:9477/metrics`: items by state, loose ends, nudge answers, and, with those modules on, lines added and removed and token spend and session activity per AI tool.
 
-```bash
-task build:plugins && cp bin/herd-prometheus ~/.herd/plugins/
-```
+Extract `herd-prometheus` from the same release archive as `herd`, or build it with `task build:plugins`. Copy it into `~/.herd/plugins/` before pinning it.
 
 ```bash
 herd plugins describe herd-prometheus

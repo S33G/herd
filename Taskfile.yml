@@ -3,7 +3,8 @@
 version: "3"
 
 vars:
-  BIN: bin/herd
+  BIN: 'bin/herd{{if eq OS "windows"}}.exe{{end}}'
+  PLUGIN_BIN: 'bin/herd-prometheus{{if eq OS "windows"}}.exe{{end}}'
   VERSION:
     sh: git describe --tags --always --dirty 2>/dev/null || echo dev
   LINT: go tool -modfile=tools/go.mod golangci-lint
@@ -38,9 +39,9 @@ tasks:
   build:plugins:
     desc: Build the plugins that ship with Herd into bin/ (the Prometheus exporter)
     sources: ["**/*.go", go.mod]
-    generates: [bin/herd-prometheus]
+    generates: ["{{.PLUGIN_BIN}}"]
     cmds:
-      - go build -trimpath -ldflags "-s -w" -o bin/herd-prometheus ./cmd/herd-prometheus
+      - go build -trimpath -ldflags "-s -w" -o {{.PLUGIN_BIN}} ./cmd/herd-prometheus
 
   run:
     desc: Run herd with a throwaway home in .dev/, seeded with example items (never touches ~/.herd)
@@ -96,9 +97,9 @@ tasks:
 
   lint:shell:
     internal: true
-    status: ["! ls .githooks/* >/dev/null 2>&1 || ! command -v shellcheck >/dev/null"]
+    status: ["! command -v shellcheck >/dev/null"]
     cmds:
-      - shellcheck .githooks/*
+      - shellcheck .githooks/* scripts/*.sh
 
   test:
     desc: Fast unit tests (alias for test:unit)
@@ -108,6 +109,12 @@ tasks:
     desc: Unit tests with the race detector. No network, Docker or real clock
     cmds:
       - go test -race -count=1 ./...
+
+  test:install:
+    desc: Check the release installer with offline fixtures
+    platforms: [linux, darwin]
+    cmds:
+      - sh scripts/test-install.sh
 
   test:contract:
     desc: Plugin contract kits, run against the fakes, the stores, RPC plugins and the example
@@ -167,6 +174,7 @@ tasks:
     cmds:
       - task: lint
       - task: test:unit
+      - task: test:install
 
   mesh:up:
     desc: Start the three-node Docker test mesh and leave it running (WG=1 in the environment for WireGuard)
@@ -203,6 +211,11 @@ tasks:
       GORELEASER: '{{if eq OS "windows"}}goreleaser{{else}}$(command -v goreleaser || echo "go run github.com/goreleaser/goreleaser/v2@v2.16.0"){{end}}'
     cmds:
       - "{{.GORELEASER}} release --snapshot --clean"
+
+  release:publish:
+    desc: Publish the checked-out tag to GitHub Releases (requires GoReleaser and GITHUB_TOKEN)
+    cmds:
+      - goreleaser release --clean
 
   release:check:
     desc: Validate .goreleaser.yaml (needs a git remote)
